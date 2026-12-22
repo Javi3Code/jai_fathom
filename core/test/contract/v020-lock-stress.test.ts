@@ -129,7 +129,22 @@ const raceControl: {
   thief: LeaseRecord | null;
   competitor: LeaseRecord | null;
   onRemove: boolean;
-} = { armed: false, lock: "", thief: null, competitor: null, onRemove: false };
+  /** When set, the lock->trash rename fails with this errno (silent-release pin). */
+  renameError: string | null;
+  /** When set, the removal of the lock path fails with this errno (typed-error pin). */
+  rmError: string | null;
+  /** When true, the competitor's directory is left EMPTY (no owner.json yet). */
+  emptyCompetitor: boolean;
+} = {
+  armed: false,
+  lock: "",
+  thief: null,
+  competitor: null,
+  onRemove: false,
+  renameError: null,
+  rmError: null,
+  emptyCompetitor: false,
+};
 
 function isTrashPath(name: string): boolean {
   return name.includes(".releasing.");
@@ -175,7 +190,12 @@ function installCompetitor(lockPath: string): void {
     }
     try {
       mkdirSync(lockPath);
-      writeFileSync(join(lockPath, "owner.json"), JSON.stringify(competitor), "utf8");
+      // emptyCompetitor: the competitor's directory is created but its
+      // owner.json has NOT landed yet — the exact state in which a POSIX
+      // move-back rename would silently REPLACE the empty foreign dir.
+      if (!raceControl.emptyCompetitor) {
+        writeFileSync(join(lockPath, "owner.json"), JSON.stringify(competitor), "utf8");
+      }
     } catch {
       // already taken: the injection is a no-op
     }
@@ -206,6 +226,19 @@ vi.mock("node:fs", async (importOriginal) => {
     ...actual,
     renameSync(src: unknown, dest: unknown) {
       maybeThief(String(src), String(dest));
+      // Silent-release-failure injection: force the lock->trash rename to
+      // fail with the armed errno. The release must NOT treat a non-ENOENT
+      // failure as "vanished" and report success.
+      if (
+        raceControl.armed &&
+        raceControl.renameError !== null &&
+        String(src) === raceControl.lock &&
+        isTrashPath(String(dest))
+      ) {
+        throw Object.assign(new Error(`injected ${raceControl.renameError}`), {
+          code: raceControl.renameError,
+        });
+      }
       const result = (actual.renameSync as (s: unknown, d: unknown) => void)(src, dest);
       // R3 only: when a thief landed before the rename (the moved directory
       // holds a foreign record -> mismatch/restore branch), a competitor
@@ -221,6 +254,18 @@ vi.mock("node:fs", async (importOriginal) => {
       return result;
     },
     rmSync(target: unknown, options?: unknown) {
+      // Direct-removal injection: force the removal of the lock path to
+      // fail with the armed errno — the release must surface a typed error
+      // instead of reporting success.
+      if (
+        raceControl.armed &&
+        raceControl.rmError !== null &&
+        String(target) === raceControl.lock
+      ) {
+        throw Object.assign(new Error(`injected ${raceControl.rmError}`), {
+          code: raceControl.rmError,
+        });
+      }
       maybeCompetitorOnRemove(String(target));
       return (actual.rmSync as (t: unknown, o?: unknown) => void)(target, options);
     },
@@ -233,6 +278,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ...actual,
     async rename(src: unknown, dest: unknown) {
       maybeThief(String(src), String(dest));
+      // Async mirror of the silent-release-failure injection (see the sync
+      // mock above).
+      if (
+        raceControl.armed &&
+        raceControl.renameError !== null &&
+        String(src) === raceControl.lock &&
+        isTrashPath(String(dest))
+      ) {
+        throw Object.assign(new Error(`injected ${raceControl.renameError}`), {
+          code: raceControl.renameError,
+        });
+      }
       const result = await (actual.rename as (s: unknown, d: unknown) => Promise<void>)(src, dest);
       if (
         raceControl.armed &&
@@ -245,6 +302,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return result;
     },
     async rm(target: unknown, options?: unknown) {
+      // Async mirror of the direct-removal injection (see the sync mock).
+      if (
+        raceControl.armed &&
+        raceControl.rmError !== null &&
+        String(target) === raceControl.lock
+      ) {
+        throw Object.assign(new Error(`injected ${raceControl.rmError}`), {
+          code: raceControl.rmError,
+        });
+      }
       maybeCompetitorOnRemove(String(target));
       return (actual.rm as (t: unknown, o?: unknown) => Promise<void>)(target, options);
     },
@@ -427,6 +494,239 @@ describe("v0.20 release narrowing: the removal is gated inside the atomically-mo
 });
 
 // ---------------------------------------------------------------------------
+// Release hardening: no silent release failure, bounded trash reclaim, and
+// the move-back never replaces a concurrently-created lock dir
+// ---------------------------------------------------------------------------
+
+describe("v0.20 release hardening: a non-ENOENT rename failure is never reported as released", () => {
+  it("sync: the rename-to-trash failing (EACCES) with the direct removal also failing surfaces a typed lock_error and leaves the lock held", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-silent-sync"));
+    const leaseA = acquireLockSync(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.renameError = "EACCES";
+    raceControl.rmError = "EACCES";
+    try {
+      let error: unknown;
+      try {
+        releaseLockSync(lock, leaseA);
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(FathomStoreError);
+      expect((error as FathomStoreError).code).toBe("lock_error");
+      // The lock is STILL HELD: the caller must not believe it released.
+      expect(existsSync(lock)).toBe(true);
+      expect(readLease(lock)?.owner).toBe(leaseA.owner);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.renameError = null;
+      raceControl.rmError = null;
+    }
+  });
+
+  it("sync: the rename-to-trash failing (EACCES) falls back to a direct removal that really releases the lock", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-silent-fallback-sync"));
+    const leaseA = acquireLockSync(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.renameError = "EACCES";
+    // rmError stays null: the direct removal succeeds.
+    try {
+      expect(() => releaseLockSync(lock, leaseA)).not.toThrow();
+      expect(existsSync(lock)).toBe(false);
+      expect(trashDirs(lock)).toHaveLength(0);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.renameError = null;
+      raceControl.rmError = null;
+    }
+  });
+
+  it("async: the rename-to-trash failing (EACCES) with the direct removal also failing surfaces a typed lock_error and leaves the lock held", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-silent-async"));
+    const leaseA = await acquireLock(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.renameError = "EACCES";
+    raceControl.rmError = "EACCES";
+    try {
+      let error: unknown;
+      try {
+        await releaseLock(lock, leaseA);
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(FathomStoreError);
+      expect((error as FathomStoreError).code).toBe("lock_error");
+      expect(existsSync(lock)).toBe(true);
+      expect(readLease(lock)?.owner).toBe(leaseA.owner);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.renameError = null;
+      raceControl.rmError = null;
+    }
+  });
+
+  it("async: the rename-to-trash failing (EACCES) falls back to a direct removal that really releases the lock", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-silent-fallback-async"));
+    const leaseA = await acquireLock(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.renameError = "EACCES";
+    try {
+      await expect(releaseLock(lock, leaseA)).resolves.toBeUndefined();
+      expect(existsSync(lock)).toBe(false);
+      expect(trashDirs(lock)).toHaveLength(0);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.renameError = null;
+      raceControl.rmError = null;
+    }
+  });
+
+  it("sync: ENOENT is still treated as vanished (silent no-op, no throw) — the pre-existing semantics are preserved", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-enoent-sync"));
+    const leaseA = acquireLockSync(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.renameError = "ENOENT";
+    try {
+      // ENOENT means the lock vanished: the release stays a silent no-op.
+      expect(() => releaseLockSync(lock, leaseA)).not.toThrow();
+      // The injection threw before the real rename, so the directory is
+      // still on disk: clean it up explicitly.
+      rmSync(lock, { recursive: true, force: true });
+      expect(trashDirs(lock)).toHaveLength(0);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.renameError = null;
+      raceControl.rmError = null;
+    }
+  });
+});
+
+describe("v0.20 release hardening: bounded reclaim of .releasing.* trash residue", () => {
+  it("sync: acquire reclaims a stale .releasing.* trash directory (older than the stale window, record dead)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-residue-sync"));
+    // Simulate leaked residue: a trash directory older than the stale window
+    // whose owner record has expired — the state a dead release leaves behind.
+    const stale = `${lock}.releasing.4242.11111111-1111-4111-8111-111111111111`;
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(
+      join(stale, "owner.json"),
+      JSON.stringify({ owner: "dead:1", fencing: 1, expires: Date.now() - 60_000 }),
+      "utf8",
+    );
+    const old = (Date.now() - 60_000) / 1000;
+    utimesSync(stale, old, old);
+
+    const lease = acquireLockSync(lock); // triggers the bounded sweep
+    expect(existsSync(stale)).toBe(false); // residue reclaimed
+    expect(existsSync(lock)).toBe(true);
+    expect(readLease(lock)?.owner).toBe(lease.owner);
+    releaseLockSync(lock, lease);
+  });
+
+  it("sync: acquire NEVER reclaims a fresh trash directory (a concurrent release may still be using it)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-residue-fresh"));
+    // A trash directory created just now with a LIVE record: the sweep must
+    // leave it alone (a concurrent release is still using it).
+    const fresh = `${lock}.releasing.9999.22222222-2222-4222-8222-222222222222`;
+    mkdirSync(fresh, { recursive: true });
+    writeFileSync(
+      join(fresh, "owner.json"),
+      JSON.stringify({ owner: "live:1", fencing: 1, expires: Date.now() + 60_000 }),
+      "utf8",
+    );
+
+    const lease = acquireLockSync(lock);
+    expect(existsSync(fresh)).toBe(true); // fresh residue kept
+    expect(readLease(fresh)?.owner).toBe("live:1");
+    releaseLockSync(lock, lease);
+    rmSync(fresh, { recursive: true, force: true });
+  });
+});
+
+describe("v0.20 release hardening: the move-back never replaces a concurrently-created lock dir", () => {
+  it("sync: when the freed path is re-taken by an EMPTY foreign dir, the move-back is skipped and the foreign record stays in the trash", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-r3empty-sync"));
+    const leaseA = acquireLockSync(lock);
+
+    // The thief lands before the rename (the moved directory holds the
+    // thief's record -> mismatch branch), AND a competitor takes the freed
+    // path right after the rename but its owner.json has NOT landed yet
+    // (an EMPTY dir). A POSIX move-back rename would silently REPLACE the
+    // empty foreign dir; the release must instead skip the move-back.
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.thief = { owner: "thief:B5", fencing: 50, expires: Date.now() + 60_000 };
+    raceControl.competitor = { owner: "competitor:C5", fencing: 77, expires: Date.now() + 60_000 };
+    raceControl.emptyCompetitor = true;
+    try {
+      releaseLockSync(lock, leaseA);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.thief = null;
+      raceControl.competitor = null;
+      raceControl.emptyCompetitor = false;
+    }
+
+    // The empty competitor dir stands at the lock path — NOT replaced.
+    expect(existsSync(lock)).toBe(true);
+    expect(readLease(lock)).toBeNull();
+    // The thief's record was NOT destroyed and NOT moved back onto the
+    // occupant: it waits in the trash.
+    const trash = trashDirs(lock);
+    expect(trash).toHaveLength(1);
+    expect(readLease(trash[0] as string)?.owner).toBe("thief:B5");
+
+    rmSync(trash[0] as string, { recursive: true, force: true });
+    rmSync(lock, { recursive: true, force: true });
+  });
+
+  it("async: when the freed path is re-taken by an EMPTY foreign dir, the move-back is skipped and the foreign record stays in the trash", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-r3empty-async"));
+    const leaseA = await acquireLock(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.thief = { owner: "thief:B6", fencing: 50, expires: Date.now() + 60_000 };
+    raceControl.competitor = { owner: "competitor:C6", fencing: 77, expires: Date.now() + 60_000 };
+    raceControl.emptyCompetitor = true;
+    try {
+      await releaseLock(lock, leaseA);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.thief = null;
+      raceControl.competitor = null;
+      raceControl.emptyCompetitor = false;
+    }
+
+    expect(existsSync(lock)).toBe(true);
+    expect(readLease(lock)).toBeNull();
+    const trash = trashDirs(lock);
+    expect(trash).toHaveLength(1);
+    expect(readLease(trash[0] as string)?.owner).toBe("thief:B6");
+
+    rmSync(trash[0] as string, { recursive: true, force: true });
+    rmSync(lock, { recursive: true, force: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Adversarial stress: no lost updates, no corruption, no wedge
 // ---------------------------------------------------------------------------
 
@@ -560,6 +860,28 @@ describe("v0.20 stress: acquire/release churn with stale steals — no wedge, no
     expect(readFileSync(sceneFile, "utf8")).toBeTruthy();
     // JSON.parse never threw inside getScene; the raw file is valid JSON.
     expect(() => JSON.parse(readFileSync(sceneFile, "utf8"))).not.toThrow();
+
+    // No unbounded residue: whatever trash residue the mismatch/restore
+    // branch left behind under concurrency (the only place it can fire)
+    // is reclaimed by the bounded sweep once it ages past the stale window.
+    // Simulate the passage of time (backdate the residue dirs and expire
+    // their records), then one acquire triggers the sweep: residue cannot
+    // accumulate unbounded.
+    for (const dir of trashDirs(lock)) {
+      const aged = (Date.now() - 60_000) / 1000;
+      utimesSync(dir, aged, aged);
+      const residueLease = readLease(dir);
+      if (residueLease !== null) {
+        writeFileSync(
+          join(dir, "owner.json"),
+          JSON.stringify({ ...residueLease, expires: Date.now() - 1000 }),
+          "utf8",
+        );
+      }
+    }
+    const sweepLease = await acquireLock(lock);
+    await releaseLock(lock, sweepLease);
+    expect(trashDirs(lock)).toHaveLength(0);
   }, 120_000);
 });
 

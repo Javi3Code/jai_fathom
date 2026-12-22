@@ -67,8 +67,8 @@
  *    ownership check and the rename still lets the stale owner briefly move
  *    the new holder's lock and move it back: the new holder's in-flight
  *    operation may observe a missing lock and abort with `lock_lost` (a
- *    liveness blip — the record is restored and never destroyed, so no lost
- *    write).
+ *    liveness blip — the record is restored or left in the trash, never
+ *    destroyed, so no lost write).
  * 2. FENCING: `assertLockCurrent`'s ownership check and the caller's atomic
  *    write rename are NOT indivisible: a lease stolen in between can still
  *    land a write. Fencing reduces but does not eliminate this window.
@@ -92,7 +92,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdir, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { FathomStoreError } from "./errors.js";
 
@@ -398,9 +398,12 @@ function createLease(lockPath: string): LockLease {
 /**
  * Acquire the lock (sync): mkdir mutual exclusion + owner lease + fencing
  * token. Expired locks are stolen; live locks are waited for until
- * LOCK_TIMEOUT_MS (then the typed `lock_timeout` error).
+ * LOCK_TIMEOUT_MS (then the typed `lock_timeout` error). A bounded sweep
+ * first reclaims stale `.releasing.*` trash residue (v0.20 hardening) so
+ * leaked residue cannot accumulate unbounded.
  */
 export function acquireLockSync(lockPath: string): LockLease {
+  reclaimStaleTrashSync(lockPath);
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
     try {
@@ -424,6 +427,7 @@ export function acquireLockSync(lockPath: string): LockLease {
 
 /** Acquire the lock (async form; same lease discipline as the sync path). */
 export async function acquireLock(lockPath: string): Promise<LockLease> {
+  await reclaimStaleTrash(lockPath);
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   for (;;) {
     try {
@@ -530,6 +534,69 @@ function trashPathFor(lockPath: string): string {
 }
 
 /**
+ * Bounded reclaim of leaked `.releasing.*` trash residue (v0.20 hardening).
+ * A move-back collision can leave a foreign record in the trash, and a
+ * best-effort removal failure can leave the trash directory behind; without
+ * a sweep the residue would accumulate unbounded. One cheap readdir of the
+ * lock's parent removes trash directories that are BOTH older than the
+ * stale window AND hold no live owner record: a fresh trash directory (a
+ * concurrent release may still be using it) and a trash directory whose
+ * record is still live (a concurrent move-back may still restore it, and a
+ * live record is never destroyed) are both left alone. Best effort: residue
+ * that cannot be reclaimed never blocks a lock.
+ */
+function reclaimStaleTrashSync(lockPath: string): void {
+  const parent = dirname(lockPath);
+  const prefix = `${basename(lockPath)}.releasing.`;
+  let entries: string[];
+  try {
+    entries = readdirSync(parent);
+  } catch {
+    return; // parent unreadable: nothing to sweep
+  }
+  const now = Date.now();
+  for (const name of entries) {
+    if (!name.startsWith(prefix)) continue;
+    const trash = join(parent, name);
+    try {
+      const mtimeMs = statSync(trash).mtimeMs;
+      if (now - mtimeMs <= LOCK_STALE_MS) continue; // fresh: a concurrent release may still use it
+      const lease = readLease(trash);
+      if (lease !== null && lease.expires > now) continue; // live record: never destroy it
+      rmSync(trash, { recursive: true, force: true });
+    } catch {
+      // best effort: unreclaimable residue never blocks a lock
+    }
+  }
+}
+
+/** Async mirror of reclaimStaleTrashSync (same rules, awaitable removals). */
+async function reclaimStaleTrash(lockPath: string): Promise<void> {
+  const parent = dirname(lockPath);
+  const prefix = `${basename(lockPath)}.releasing.`;
+  let entries: string[];
+  try {
+    entries = await readdir(parent);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const name of entries) {
+    if (!name.startsWith(prefix)) continue;
+    const trash = join(parent, name);
+    try {
+      const mtimeMs = (await stat(trash)).mtimeMs;
+      if (now - mtimeMs <= LOCK_STALE_MS) continue;
+      const lease = readLease(trash);
+      if (lease !== null && lease.expires > now) continue;
+      await rm(trash, { recursive: true, force: true });
+    } catch {
+      // best effort: unreclaimable residue never blocks a lock
+    }
+  }
+}
+
+/**
  * Ownership-checked release (sync): read `owner.json` and remove the lock
  * ONLY when the owner token matches. A stale owner's release (its lease was
  * stolen) leaves the live holder's lock untouched — the key fix for the
@@ -545,10 +612,16 @@ function trashPathFor(lockPath: string): string {
  * lock); it can never see a half-removed lock, and the removal can never
  * destroy a directory that is not this holder's. If the directory was
  * replaced between the ownership check and the rename (a steal landed in
- * that window), it is moved back where it was and NEVER removed; if the
- * move-back collides with a concurrent acquirer that took the freed path,
- * the foreign record stays in the trash (never destroyed) and the acquirer's
- * lock stands.
+ * that window), it is moved back where it was and NEVER removed — but only
+ * when the lock path is still free: before the move-back the destination is
+ * checked, and when a concurrent acquirer has taken the freed path (even an
+ * EMPTY directory, which a POSIX rename would silently replace) the
+ * move-back is skipped and the foreign record stays in the trash (never
+ * destroyed) while the acquirer's lock stands. A rename-to-trash failure
+ * that is NOT ENOENT (EACCES/EPERM/EIO/EMFILE...) never reports success:
+ * the lock directory is still in place, so the release re-verifies ownership
+ * and falls back to a direct removal; if that also fails it throws the typed
+ * `lock_error` and leaves the lock held (the lease expires on its own).
  */
 export function releaseLockSync(lockPath: string, lease: LockLease): void {
   const current = readLease(lockPath);
@@ -563,8 +636,28 @@ export function releaseLockSync(lockPath: string, lease: LockLease): void {
   const trash = trashPathFor(lockPath);
   try {
     renameSync(lockPath, trash);
-  } catch {
-    return; // vanished between the check and the rename: nothing to remove
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return; // vanished between the check and the rename: nothing to remove
+    }
+    // Non-ENOENT failure (EACCES/EPERM/EIO/EMFILE...): the lock directory
+    // is STILL IN PLACE — never report success. Best effort: re-verify
+    // ownership (a steal may have landed in the window) and remove the lock
+    // directly; if that fails too, surface the typed error and leave the
+    // lock held — the lease expires on its own.
+    const recheck = readLease(lockPath);
+    if (recheck !== null && recheck.owner === lease.owner) {
+      try {
+        rmSync(lockPath, { recursive: true, force: true });
+        return;
+      } catch {
+        // fall through: surface the typed error below
+      }
+    }
+    throw new FathomStoreError(
+      `cannot release lock ${lockPath}: ${(error as Error).message}`,
+      "lock_error",
+    );
   }
   const moved = readLease(trash);
   if (moved !== null && moved.owner === lease.owner) {
@@ -577,14 +670,28 @@ export function releaseLockSync(lockPath: string, lease: LockLease): void {
     return;
   }
   // The directory was replaced between the check and the rename (a steal
-  // landed in that window): move it back where it was and NEVER remove it —
+  // landed in that window): restore it where it was and NEVER remove it —
   // a stale owner's release leaves the live holder's lock untouched.
+  // Before restoring, check the destination: a concurrent acquirer may
+  // have taken the freed path in the meantime, and a rename onto an
+  // existing directory would (POSIX) silently replace a still-empty foreign
+  // lock dir. When the path is occupied, do NOT restore: the foreign record
+  // stays in the trash (never destroyed) and the occupant's lock stands.
+  let destOccupied = false;
   try {
-    renameSync(trash, lockPath);
+    statSync(lockPath);
+    destOccupied = true;
   } catch {
-    // The move-back collided with a concurrent acquirer that took the freed
-    // path: the foreign record stays in the trash (never destroyed) and the
-    // acquirer's lock stands.
+    // path free: the move-back may proceed
+  }
+  if (!destOccupied) {
+    try {
+      renameSync(trash, lockPath);
+    } catch {
+      // The move-back raced with a concurrent acquirer that took the freed
+      // path between this check and the rename: the foreign record stays
+      // in the trash (never destroyed) and the acquirer's lock stands.
+    }
   }
 }
 
@@ -600,8 +707,27 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
   const trash = trashPathFor(lockPath);
   try {
     await rename(lockPath, trash);
-  } catch {
-    return; // vanished between the check and the rename: nothing to remove
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return; // vanished between the check and the rename: nothing to remove
+    }
+    // Non-ENOENT failure: the lock directory is STILL IN PLACE — never
+    // report success. Best effort: re-verify ownership and remove the lock
+    // directly; if that fails too, surface the typed error and leave the
+    // lock held (the lease expires on its own). See releaseLockSync.
+    const recheck = readLease(lockPath);
+    if (recheck !== null && recheck.owner === lease.owner) {
+      try {
+        await rm(lockPath, { recursive: true, force: true });
+        return;
+      } catch {
+        // fall through: surface the typed error below
+      }
+    }
+    throw new FathomStoreError(
+      `cannot release lock ${lockPath}: ${(error as Error).message}`,
+      "lock_error",
+    );
   }
   const moved = readLease(trash);
   if (moved !== null && moved.owner === lease.owner) {
@@ -612,11 +738,27 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
     }
     return;
   }
+  // The directory was replaced between the check and the rename (a steal
+  // landed in that window): restore it where it was and NEVER remove it —
+  // but only when the lock path is still free (a POSIX rename onto an
+  // existing directory would silently replace a still-empty foreign lock
+  // dir). When the path is occupied, the foreign record stays in the trash
+  // (never destroyed) and the occupant's lock stands. See releaseLockSync.
+  let destOccupied = false;
   try {
-    await rename(trash, lockPath);
+    await stat(lockPath);
+    destOccupied = true;
   } catch {
-    // move-back collided: the foreign record stays in the trash (never
-    // destroyed) and the concurrent acquirer's lock stands
+    // path free: the move-back may proceed
+  }
+  if (!destOccupied) {
+    try {
+      await rename(trash, lockPath);
+    } catch {
+      // The move-back raced with a concurrent acquirer that took the freed
+      // path between this check and the rename: the foreign record stays
+      // in the trash (never destroyed) and the acquirer's lock stands.
+    }
   }
 }
 
