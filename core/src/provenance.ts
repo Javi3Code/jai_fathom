@@ -405,28 +405,82 @@ export function buildSceneHistory(
   const page = ordered.slice(0, limit);
   const truncated = total > limit;
 
+  // v0.18 complexity (O-notation pass): the spine links are built from a
+  // ONE-PASS index of the command window instead of a per-record rescan of
+  // the whole window. The old step was O(page × C) — every history record
+  // re-scanned every command entry to find its matches; the indexed build is
+  // O(C + Σ k·log k): one pass over the window (C) to index it, then a
+  // per-record merge over only that record's k matches (the sort is over the
+  // matched candidates, never over the whole window). OUTPUT-IDENTICAL: the
+  // same matches (payload reference / exact command id / command kind), in
+  // LOG order (the window position), deduped by command_id (the first
+  // occurrence in log order wins), link-only shape — pinned by
+  // test/contract/v018-complexity.test.ts (operation-count) and the
+  // v09-provenance / v017-consistency spine-matcher pins (behavior).
+  /** One window reference: its log position (for the log-order merge) + entry. */
+  interface SpineRef {
+    pos: number;
+    entry: CommandLogEntry;
+  }
+  /** record_id -> the window positions whose payload references it. */
+  const byPayloadReference = new Map<string, SpineRef[]>();
+  /** command id / kind -> the window positions a command-sourced trace matches. */
+  const byTraceReference = new Map<string, SpineRef[]>();
+  const indexRef = (
+    index: Map<string, SpineRef[]>,
+    key: string,
+    pos: number,
+    entry: CommandLogEntry,
+  ): void => {
+    const refs = index.get(key);
+    if (refs === undefined) {
+      index.set(key, [{ pos, entry }]);
+    } else {
+      refs.push({ pos, entry });
+    }
+  };
+  const windowSize = commandEntries.length;
+  for (let pos = 0; pos < windowSize; pos += 1) {
+    const entry = commandEntries[pos];
+    // v0.10 T2 (B1): null-safe payload — the pure domain never trusts its
+    // input: a stored entry with a null/absent payload (a hand-edited log;
+    // the MCP read path validates the payload shape, but buildSceneHistory
+    // is a public domain function) renders without throwing — the entry
+    // simply matches no payload reference.
+    const payload = (entry.payload ?? {}) as Record<string, unknown>;
+    // A payload reference matches when the value IS the record id: a
+    // non-string value never equals a string record_id (the `===` semantics
+    // of the old per-entry scan), so only string values are indexed.
+    for (const key of [payload.source, payload.target, payload.relation_id]) {
+      if (typeof key === "string") {
+        indexRef(byPayloadReference, key, pos, entry);
+      }
+    }
+    // A trace reference matches the entry's exact command id or its kind.
+    indexRef(byTraceReference, entry.command_id, pos, entry);
+    indexRef(byTraceReference, entry.kind, pos, entry);
+  }
+
   const entries: SceneHistoryEntry[] = page.map((record) => {
     const traceSourceId =
       record.provenance_trace?.source_kind === "command"
         ? record.provenance_trace.source_id
         : undefined;
+    // The record's matches: payload references (keyed by the record id)
+    // UNION trace references (keyed by the trace's source id), merged in LOG
+    // order (the window position) and deduped by command_id — the first
+    // occurrence in log order wins, exactly the old per-entry scan's output.
+    // Sorting the (small) candidate list by position reconstructs the log
+    // order the old single pass over the window produced.
+    const candidates: SpineRef[] = [
+      ...(byPayloadReference.get(record.record_id) ?? []),
+      ...(traceSourceId !== undefined ? byTraceReference.get(traceSourceId) ?? [] : []),
+    ];
+    candidates.sort((a, b) => a.pos - b.pos);
     const seen = new Set<string>();
     const commands: SceneHistoryCommandLink[] = [];
-    for (const entry of commandEntries) {
-      // v0.10 T2 (B1): null-safe payload — the pure domain never trusts its
-      // input: a stored entry with a null/absent payload (a hand-edited log;
-      // the MCP read path validates the payload shape, but buildSceneHistory
-      // is a public domain function) renders without throwing — the entry
-      // simply matches no payload reference.
-      const payload = (entry.payload ?? {}) as Record<string, unknown>;
-      const byPayloadReference =
-        payload.source === record.record_id ||
-        payload.target === record.record_id ||
-        payload.relation_id === record.record_id;
-      const byTraceReference =
-        traceSourceId !== undefined &&
-        (entry.command_id === traceSourceId || entry.kind === traceSourceId);
-      if ((byPayloadReference || byTraceReference) && !seen.has(entry.command_id)) {
+    for (const { entry } of candidates) {
+      if (!seen.has(entry.command_id)) {
         seen.add(entry.command_id);
         commands.push({
           command_id: entry.command_id,
