@@ -370,6 +370,65 @@ describe("v0.10 T5 E1: buildOrgChart is a single-pass indexed build (output-iden
       decided_handoffs: 1,
     });
   });
+
+  // L9 follow-up (recorded at the T5 close): the E1 edge cases the single-pass
+  // indexed build must keep handling. The EMPTY graph is already pinned in
+  // v08-org-chart.test.ts («renders an empty chart for a board without org
+  // chart state» — members [] + all-zero totals); the SELF-LOOP guard is
+  // pinned there at the mutator level («rejects a self-link ...» —
+  // addDelegationLink errors invalid_input). What was NOT pinned against the
+  // single-pass build: the DISCONNECTED member (no links/handoffs at all —
+  // the indexed counters must still render it with zero counts) and the
+  // hand-stored SELF-LOOP (unreachable through the mutator; the single pass
+  // must count it consistently — in AND out on the same member, attribution
+  // intact, no crash).
+  it("PIN (L9): disconnected members render with zero counts; a hand-stored self-loop counts in+out on the same member", () => {
+    let board = createBoard();
+    board.spaces.push({ space_id: "page:org", kind: "primary", title: "Org", status: "open" });
+    board = addAdapter(board, {
+      adapter_id: "adp:alpha",
+      kind: "mcp",
+      endpoint: "http://127.0.0.1:1",
+      capabilities: [],
+      owner: "operator",
+      permissions: [],
+    });
+    const s1r = openSession(board, {
+      adapter_id: "adp:alpha",
+      originating_space_id: "page:org",
+      scope_keys: ["A1"],
+      goal: "first",
+    });
+    board = s1r.board;
+    // Hand-store a self-loop (the mutator rejects it; a stored 0.3.0 document
+    // could carry one — the single-pass build must handle it consistently).
+    board.delegation_links = [
+      {
+        link_id: "dlg:self",
+        from: "adp:alpha",
+        to: "adp:alpha",
+        created_at: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+
+    const chart = buildOrgChart(board);
+    // The disconnected session: rendered (board order) with zero counts.
+    const s1 = chart.members.find((m) => m.member_id === s1r.session.session_id)!;
+    expect(s1).toBeDefined();
+    expect(s1.delegation_links_in).toBe(0);
+    expect(s1.delegation_links_out).toBe(0);
+    expect(s1.pending_handoffs_in).toBe(0);
+    expect(s1.pending_handoffs_out).toBe(0);
+    expect(s1.decided_handoffs_in).toBe(0);
+    expect(s1.decided_handoffs_out).toBe(0);
+    // The self-loop: counted in AND out on the same member, one living link.
+    const alpha = chart.members.find((m) => m.member_id === "adp:alpha")!;
+    expect(alpha.delegation_links_in).toBe(1);
+    expect(alpha.delegation_links_out).toBe(1);
+    expect(chart.totals.delegation_links).toBe(1);
+    expect(chart.totals.pending_handoffs).toBe(0);
+    expect(chart.totals.decided_handoffs).toBe(0);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -442,6 +501,41 @@ describe("v0.10 T5 E2: the proposal-priority registry is bounded (oldest evicted
     });
     expect(state.classes.soft.pending_proposals).toBe(1); // fill-000 (evicted → default)
     expect(state.classes.realtime.pending_proposals).toBe(1); // newest
+  });
+
+  it("PIN (L9): the eviction tie-break is deterministic — equal set_at evicts the earliest-inserted; a re-set reorders the victim by set_at", () => {
+    // Fill the registry to the cap with IDENTICAL set_at timestamps: the
+    // documented tie-break (insertion order — the earliest-inserted among
+    // equal timestamps goes first, the strict `<` scan keeps the first
+    // minimum) picks a stable, deterministic victim.
+    let board = createBoard();
+    for (let i = 0; i < 500; i += 1) {
+      board = setPriority(
+        board,
+        { entity_id: `prp:fill-${String(i).padStart(3, "0")}`, priority: "realtime" },
+        REGISTRY_BASE,
+      );
+    }
+    const next = setPriority(board, { entity_id: "prp:newest", priority: "realtime" }, REGISTRY_BASE + 1);
+    const registry = next.proposal_priorities ?? [];
+    expect(registry.length).toBe(500);
+    // The documented victim: fill-000 (earliest-inserted among the tie).
+    expect(registry.some((entry) => entry.proposal_id === "prp:fill-000")).toBe(false);
+    // Stable order: the splice keeps the remaining insertion order.
+    expect(registry[0].proposal_id).toBe("prp:fill-001");
+    expect(registry.some((entry) => entry.proposal_id === "prp:fill-499")).toBe(true);
+    expect(registry.some((entry) => entry.proposal_id === "prp:newest")).toBe(true);
+
+    // The tie-break keys on the set_at VALUE, not position: re-setting an
+    // entry refreshes its set_at, so the NEXT eviction moves to the next
+    // earliest among the remaining tie (fill-002 — fill-001 was re-set).
+    const reSet = setPriority(next, { entity_id: "prp:fill-001", priority: "deferred" }, REGISTRY_BASE + 2);
+    const next2 = setPriority(reSet, { entity_id: "prp:newest2", priority: "realtime" }, REGISTRY_BASE + 3);
+    const registry2 = next2.proposal_priorities ?? [];
+    expect(registry2.length).toBe(500);
+    expect(registry2.some((entry) => entry.proposal_id === "prp:fill-002")).toBe(false);
+    expect(registry2.some((entry) => entry.proposal_id === "prp:fill-001")).toBe(true);
+    expect(registry2.find((entry) => entry.proposal_id === "prp:fill-001")?.priority).toBe("deferred");
   });
 });
 

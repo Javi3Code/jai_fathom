@@ -402,6 +402,86 @@ describe("v0.10 T6.1: the prp: inverse appends the restored entry when a concurr
 });
 
 // ---------------------------------------------------------------------------
+// L11 follow-up (recorded at the T6.1 close): the SHIFTED-INDEX interleaving —
+// a concurrent writer's commit lands between this call's board write and its
+// command log append and SHIFTS the target's registry index (a pre-target
+// entry is removed while the writer appends its own). The surgical inverse
+// must re-resolve the target by id on the LATER board (never a stale/captured
+// index) and undo ONLY this call's change: the other writer's appended entry
+// survives, the target's previous class is restored at the resolved position —
+// the failure is attributed to THIS call only (no resurrection, no dropped
+// entry).
+// ---------------------------------------------------------------------------
+describe("v0.10 L11 follow-up: the shifted-index interleaving leaves the registry intact", () => {
+  it("a concurrent writer's shifted commit between the board write and the log append does not drop or resurrect entries", async () => {
+    // A pending proposal (the target) whose registry entry EXISTS pre-call
+    // (the restore path: previousCopy !== undefined), PRECEDED by one other
+    // entry. The corrupt command log fails the strict cmd:priority-set
+    // record AFTER the board write; when the log lock is taken, concurrent
+    // writer B commits: it REMOVES the pre-target entry (shifting the target's
+    // index down) and APPENDS its own entry — the compensated registry no
+    // longer matches the layout the call saw (the shifted-index interleaving).
+    seedBoard();
+    seedScene();
+    let scene = getScene(scenesDir, "page:invariants");
+    scene = proposeAction(scene, {
+      change_kind: "create",
+      target: "B1",
+      preview: "add a node",
+      origin: "agent:architect",
+      payload: CREATE_PAYLOAD,
+    });
+    saveScene(scenesDir, scene);
+    const proposalId = scene.semantic_layer.agent_actions[0].proposal_id;
+
+    // The pre-call registry: one OTHER entry, then the target's previous
+    // entry (soft — the class the compensation must restore).
+    const setAt = new Date().toISOString();
+    const seeded = getBoard(scenesDir);
+    seeded.proposal_priorities = [
+      { proposal_id: "prp:other-one", priority: "deferred", set_at: setAt },
+      { proposal_id: proposalId, priority: "soft", set_at: setAt },
+    ];
+    saveBoard(scenesDir, seeded);
+
+    writeFileSync(commandLogFilePath(scenesDir), "{ not json", "utf8");
+    // Concurrent writer B (a direct board write — the A2 interleaving
+    // technique): remove the pre-target entry AND append its own. The target's
+    // index shifts from 1 (the layout at build time) to 0 on the compensated
+    // board.
+    armLogProbe(() => {
+      const board = getBoard(scenesDir);
+      board.proposal_priorities = [
+        ...(board.proposal_priorities ?? []).filter((entry) => entry.proposal_id !== "prp:other-one"),
+        { proposal_id: "prp:other-two", priority: "realtime", set_at: new Date().toISOString() },
+      ];
+      saveBoard(scenesDir, board);
+    });
+
+    const result = await call("_priority_set", {
+      entity_id: proposalId,
+      priority: "realtime",
+      actor: "operator",
+    });
+    // The failure is attributed to THIS call only.
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("invalid_json");
+
+    // The registry is intact: B's appended entry survives (never dropped by a
+    // stale-index or whole-array restore), the target's PREVIOUS class
+    // (soft — not the new realtime) is restored at its RESOLVED position, and
+    // this call's entry is not resurrected twice. The exact layout pins the
+    // id-resolved surgery on the shifted board.
+    const after = getBoard(scenesDir);
+    const registry = after.proposal_priorities ?? [];
+    expect(registry.map((entry) => [entry.proposal_id, entry.priority])).toEqual([
+      [proposalId, "soft"],
+      ["prp:other-two", "realtime"],
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // T2 WARNINGs (deferred from L4): the post-commit event-expired recording.
 // ---------------------------------------------------------------------------
 describe("v0.10 T6 T2-WARNING: the post-commit event-expired recording", () => {
