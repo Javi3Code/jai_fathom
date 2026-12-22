@@ -483,24 +483,31 @@ describe("listInbox: board-wide decision queue", () => {
     expect(inbox.totals.proposals).toBe(1);
   });
 
-  it("surfaces an unreadable scenes directory as scenes_dir_unreadable instead of a successful empty inbox", () => {
-    // v0.7 hardening: an unreadable scenes directory is a typed error, never
-    // a successful empty inbox. w+x without r: the board read (by exact file
-    // name) still succeeds, but the directory listing fails with EACCES.
-    saveSceneWithProposal("page:inbox-a", PROPOSAL_CREATED_AT, "Visible proposal");
-    saveBoard(scenesDir, boardWithSpaces("page:inbox-a"));
-    chmodSync(scenesDir, 0o300);
-    let thrown: unknown;
-    try {
-      listInbox(scenesDir, {}, NOW);
-    } catch (error) {
-      thrown = error;
-    } finally {
-      chmodSync(scenesDir, 0o700); // restore so the teardown rmSync works
-    }
-    expect(thrown).toBeInstanceOf(FathomStoreError);
-    expect((thrown as { code: string }).code).toBe("scenes_dir_unreadable");
-  });
+  // POSIX-only simulation: chmod w+x-without-r makes the directory listing
+  // fail with EACCES. Windows does not enforce directory mode bits for the
+  // owner (the listing would succeed and the typed error never fires), so
+  // this pin runs on linux/macos only.
+  (process.platform === "win32" ? it.skip : it)(
+    "surfaces an unreadable scenes directory as scenes_dir_unreadable instead of a successful empty inbox",
+    () => {
+      // v0.7 hardening: an unreadable scenes directory is a typed error, never
+      // a successful empty inbox. w+x without r: the board read (by exact file
+      // name) still succeeds, but the directory listing fails with EACCES.
+      saveSceneWithProposal("page:inbox-a", PROPOSAL_CREATED_AT, "Visible proposal");
+      saveBoard(scenesDir, boardWithSpaces("page:inbox-a"));
+      chmodSync(scenesDir, 0o300);
+      let thrown: unknown;
+      try {
+        listInbox(scenesDir, {}, NOW);
+      } catch (error) {
+        thrown = error;
+      } finally {
+        chmodSync(scenesDir, 0o700); // restore so the teardown rmSync works
+      }
+      expect(thrown).toBeInstanceOf(FathomStoreError);
+      expect((thrown as { code: string }).code).toBe("scenes_dir_unreadable");
+    },
+  );
 
   it("surfaces a corrupt scene file as its typed error instead of hiding the space", () => {
     saveBoard(scenesDir, boardWithSpaces("page:inbox-a"));

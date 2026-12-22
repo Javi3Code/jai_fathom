@@ -46,7 +46,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import {
@@ -479,9 +479,14 @@ describe("v0.15 lease: multiprocess stress (tolerant)", () => {
       // child performs OPS read-modify-write updateScene ops, each adding a
       // uniquely-keyed node. Every write must land.
       const childScript = [
-        `import { updateScene, addElement } from ${JSON.stringify(join(CORE_DIR, "src", "index.ts"))};`,
+        // file: URL, not a raw path: on Windows an absolute path (D:\...) is
+        // not a valid ESM specifier (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+        `import { updateScene, addElement } from ${JSON.stringify(pathToFileURL(join(CORE_DIR, "src", "index.ts")).href)};`,
         `const HUMAN = { kind: "human", origin: "operator" };`,
-        `const [scenesDir, spaceId, childArg, opsArg] = process.argv.slice(2);`,
+        // The parent spawns this via `node --eval 'import(<file-url>)'`: with
+        // --eval argv[1] is the first user arg (no entry path); filter
+        // "[eval]" for node versions that insert it as a placeholder.
+        `const [scenesDir, spaceId, childArg, opsArg] = process.argv.slice(1).filter((a) => a !== "[eval]");`,
         `const child = Number(childArg);`,
         `const ops = Number(opsArg);`,
         `async function main() {`,
@@ -508,7 +513,16 @@ describe("v0.15 lease: multiprocess stress (tolerant)", () => {
         Array.from({ length: CHILDREN }, (_, c) =>
           execFileAsync(
             process.execPath,
-            ["--import", "tsx", childScriptPath, scenesDir, space, String(c), String(OPS)],
+            // Cross-platform ESM entry: on Windows a raw absolute path is not
+            // a valid ESM URL (ERR_UNSUPPORTED_ESM_URL_SCHEME), and tsx's
+            // resolver rejects a file-URL entry (ERR_MODULE_NOT_FOUND); a
+            // dynamic import of the file URL inside --eval works on every OS.
+            // cwd stays CORE_DIR so `--import tsx` resolves the tsx package.
+            [
+              "--import", "tsx",
+              "--eval", `import(${JSON.stringify(pathToFileURL(childScriptPath).href)})`,
+              scenesDir, space, String(c), String(OPS),
+            ],
             { cwd: CORE_DIR, timeout: 90_000 },
           ),
         ),

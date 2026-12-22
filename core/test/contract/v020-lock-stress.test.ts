@@ -41,8 +41,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import {
@@ -321,7 +321,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 /** Every `.releasing.` trash directory left in the parent of `lockPath`. */
 function trashDirs(lockPath: string): string[] {
   const parent = dirname(lockPath);
-  const base = lockPath.split("/").pop() as string;
+  // basename(), not split("/"): on Windows the lock path uses backslash
+  // separators, so a "/" split would return the whole path and never match
+  // a trash directory name.
+  const base = basename(lockPath);
   return readdirSync(parent)
     .filter((name) => name.startsWith(base) && isTrashPath(name))
     .map((name) => join(parent, name));
@@ -785,8 +788,13 @@ describe("v0.20 stress: acquire/release churn with stale steals — no wedge, no
 
     // A background thief: periodically backdates the live lock's lease and
     // mtime so contenders can steal it mid-churn (the >30s-operation state).
+    // Hard deadline: the loop must terminate even if `stop` is never set (a
+    // writer rejecting, or the test being interrupted) — a dangling setTimeout
+    // chain would keep the test worker's event loop alive forever and hang
+    // the whole suite (the macOS CI timeout).
+    const thiefDeadline = Date.now() + 150_000;
     const thief = (async () => {
-      while (!stop) {
+      while (!stop && Date.now() < thiefDeadline) {
         await sleep(40);
         try {
           const lease = readLease(lock);
@@ -845,9 +853,14 @@ describe("v0.20 stress: acquire/release churn with stale steals — no wedge, no
       })(),
     );
 
-    await Promise.all(writers);
-    stop = true;
-    await thief;
+    try {
+      await Promise.all(writers);
+    } finally {
+      // The thief always stops: a rejecting writer (e.g. a release that
+      // surfaces a typed lock_error) must never leave its loop dangling.
+      stop = true;
+      await thief;
+    }
 
     // No wedge: every acquire resolved — success or a CLEAN typed timeout.
     expect(corruption).toBeNull();
@@ -961,9 +974,14 @@ describe("v0.20 stress: multiprocess contention (tolerant)", () => {
       // child performs OPS read-modify-write updateScene ops, each adding a
       // uniquely-keyed node. Every write must land.
       const childScript = [
-        `import { updateScene, addElement } from ${JSON.stringify(join(CORE_DIR, "src", "index.ts"))};`,
+        // file: URL, not a raw path: on Windows an absolute path (D:\...) is
+        // not a valid ESM specifier (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+        `import { updateScene, addElement } from ${JSON.stringify(pathToFileURL(join(CORE_DIR, "src", "index.ts")).href)};`,
         `const HUMAN = { kind: "human", origin: "operator" };`,
-        `const [scenesDir, spaceId, childArg, opsArg] = process.argv.slice(2);`,
+        // The parent spawns this via `node --eval 'import(<file-url>)'`: with
+        // --eval argv[1] is the first user arg (no entry path); filter
+        // "[eval]" for node versions that insert it as a placeholder.
+        `const [scenesDir, spaceId, childArg, opsArg] = process.argv.slice(1).filter((a) => a !== "[eval]");`,
         `const child = Number(childArg);`,
         `const ops = Number(opsArg);`,
         `async function main() {`,
@@ -990,7 +1008,16 @@ describe("v0.20 stress: multiprocess contention (tolerant)", () => {
         Array.from({ length: CHILDREN }, (_, c) =>
           execFileAsync(
             process.execPath,
-            ["--import", "tsx", childScriptPath, scenesDir, space, String(c), String(OPS)],
+            // Cross-platform ESM entry: on Windows a raw absolute path is not
+            // a valid ESM URL (ERR_UNSUPPORTED_ESM_URL_SCHEME), and tsx's
+            // resolver rejects a file-URL entry (ERR_MODULE_NOT_FOUND); a
+            // dynamic import of the file URL inside --eval works on every OS.
+            // cwd stays CORE_DIR so `--import tsx` resolves the tsx package.
+            [
+              "--import", "tsx",
+              "--eval", `import(${JSON.stringify(pathToFileURL(childScriptPath).href)})`,
+              scenesDir, space, String(c), String(OPS),
+            ],
             { cwd: CORE_DIR, timeout: 90_000 },
           ),
         ),
