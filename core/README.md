@@ -31,6 +31,10 @@ This package is also usable as a plain library: import it, build and mutate scen
 pure functions, manage the board, persist them through the atomic locked stores, and
 expose them over MCP for external agents (see the Agent Card, `agent-card.json`).
 
+**Platform support.** The core store/lock is developed and CI-tested on Linux and
+macOS. Windows is not yet supported for the lock-based store: the rename/rmdir-based
+userspace lock is not yet portable, pending a portability pass.
+
 ## What's new in 0.9
 
 **T1 (provenance and version chain)** bumps the scene contract to **0.5.0** with

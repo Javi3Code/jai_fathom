@@ -13,7 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # windows-latest is intentionally excluded pending lock portability:
+        # the rename/rmdir-based userspace lock is not yet Windows-compatible
+        # (EPERM / delete-pending semantics). Do not re-add it blindly until
+        # the lock portability pass lands.
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
