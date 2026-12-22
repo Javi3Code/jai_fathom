@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### Internal version mapping
+
+The code, tests and design records reference internal hardening iteration versions
+(v0.10 through v0.19). These are **internal iteration labels, not public releases**:
+they are folded into the public releases below — the v0.10 hardening ships in 0.1.0,
+and the v0.11–v0.19 hardening iterations (lease-based locking, bulk scene assembly,
+complexity pins, interaction-matrix suites, and the rest) ship in 0.1.1. The public
+version sequence is only 0.1.0 → 0.1.1; the internal labels exist so code comments,
+tests and design records can cite the iteration that introduced a change.
+
 ## [0.1.1] — 2026-12-22
 
 Hardening and design iteration after the first public release.
