@@ -1,6 +1,6 @@
 {
   "name": "@fathom/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "FATHOM semantic core: two-layer scene contract, stable element keys, agent proposals, atomic scene store",
   "license": "Apache-2.0-NC",

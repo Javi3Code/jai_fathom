@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] — 2026-12-22
+
+Hardening and design iteration after the first public release.
+
+### Added
+
+- **Lease-based lock** (`core/src/lock.ts`): owner token, monotonic fencing token,
+  renewal heartbeat, and ownership-checked release — a stale owner can no longer delete
+  a live holder's lock or write after losing the lease; shared by scene, board and
+  command log. Hardened against orphaned-lock wedging and damaged fencing sidecars.
+- **Bulk O(N) scene assembly** (`buildSceneBulk`) closing the large-scale construction gap.
+- **Enforced canvas-decoupling invariant**: a boundary fitness test proves `core/src` never
+  imports renderer/DOM APIs; the JSON scene contract is the only coupling point.
+- **Scale/consistency demonstrations** (v012/v014/v017): integrity and bounded growth at
+  scale, and compaction vs provenance/version/routine interaction invariants.
+- **Design system**: T17 «lifecycle», T18 «renderer-swap», T19 «datasheet die» (liquid-glass
+  relief futurism).
+
 ## [0.1.0] — 2026-12-22
 
 First public release. FATHOM — the intelligent thinking space: a canvas where humans and
@@ -26,4 +44,5 @@ diagrams, and ends as a designed system.
   door, orbital composition, custom relation-glyph system, and flocking agent motes.
 - Apache 2.0-NC license and third-party notices.
 
+[0.1.1]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.0
