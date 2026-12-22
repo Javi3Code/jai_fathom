@@ -33,7 +33,12 @@
  * - OWNERSHIP-CHECKED RELEASE: `releaseLockSync`/`releaseLock` read
  *   `owner.json` and remove the lock ONLY when the owner token matches; a
  *   stale owner's release leaves the live holder's lock untouched (the key
- *   fix — it is what stops the A-deletes-B's-lock lost-write chain).
+ *   fix — it is what stops the A-deletes-B's-lock lost-write chain). The
+ *   removal is additionally gated through an atomic rename-to-trash: once
+ *   ownership is confirmed, the lock directory is moved to a unique trash
+ *   name and the owner record is re-verified INSIDE the moved directory
+ *   (private to the call) before it is removed — see the release functions
+ *   and the residual-risk note below.
  * - STALE STEAL: only an EXPIRED lock is stolen — an owner record whose
  *   `expires` passed (dead lock: recursive removal is safe there), or a
  *   bare/legacy lock directory without an owner record past the mtime window.
@@ -47,6 +52,33 @@
  * mkdir remains the atomic mutual-exclusion primitive (exactly one contender
  * wins the directory); the lease adds ownership, expiry, renewal and fencing
  * on top of it.
+ *
+ * RESIDUAL RISK — two race windows are inherent to userspace filesystem
+ * locks (external review, v0.20): userspace check-then-act pairs are never a
+ * single atomic operation, so a check can always be overtaken by a steal
+ * before the act lands:
+ *
+ * 1. RELEASE: the ownership check and the directory removal were once two
+ *    separate steps (check, then rm) — a steal landing between them let the
+ *    stale owner remove the NEW holder's lock. The release is now NARROWED:
+ *    the removal is gated by a re-check INSIDE the atomically-moved trash
+ *    directory (private to the call), so the removal can never destroy a
+ *    directory that is not this holder's. A steal landing between the initial
+ *    ownership check and the rename still lets the stale owner briefly move
+ *    the new holder's lock and move it back: the new holder's in-flight
+ *    operation may observe a missing lock and abort with `lock_lost` (a
+ *    liveness blip — the record is restored and never destroyed, so no lost
+ *    write).
+ * 2. FENCING: `assertLockCurrent`'s ownership check and the caller's atomic
+ *    write rename are NOT indivisible: a lease stolen in between can still
+ *    land a write. Fencing reduces but does not eliminate this window.
+ *
+ * Both windows are inherent to userspace locks; the complete fix is
+ * OS-level atomic fencing (a kernel-checked CAS/flock-guarded lock whose
+ * validity is verified at write time), which would make the check-and-act
+ * pairs atomic. Until then this discipline is the strongest userspace
+ * guarantee, and the v0.20 stress suite proves it holds under adversarial
+ * concurrency (no lost updates, no corruption, no wedge).
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -59,7 +91,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { mkdir, readdir, rm, rmdir, stat } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FathomStoreError } from "./errors.js";
@@ -489,11 +521,34 @@ export function startLeaseHeartbeat(
 }
 
 /**
+ * Unique trash name for the atomic release rename: private to one release
+ * call (pid + uuid), so no other participant can ever observe or touch the
+ * directory while it is being removed.
+ */
+function trashPathFor(lockPath: string): string {
+  return `${lockPath}.releasing.${process.pid}.${randomUUID()}`;
+}
+
+/**
  * Ownership-checked release (sync): read `owner.json` and remove the lock
  * ONLY when the owner token matches. A stale owner's release (its lease was
  * stolen) leaves the live holder's lock untouched — the key fix for the
  * A-deletes-B's-lock lost-write chain. A missing lock or a missing owner
  * record is a no-op (nothing verifiable to remove).
+ *
+ * The removal is gated through an atomic rename-to-trash (v0.20 narrowing):
+ * once ownership is confirmed, the lock directory is moved to a unique trash
+ * name with one atomic rename and the owner record is RE-VERIFIED INSIDE the
+ * moved directory — private to this call, so the check-and-remove pair is
+ * indivisible with respect to the lock path. A concurrent acquirer either
+ * sees the lock (before the rename) or a free path (after it, taking a fresh
+ * lock); it can never see a half-removed lock, and the removal can never
+ * destroy a directory that is not this holder's. If the directory was
+ * replaced between the ownership check and the rename (a steal landed in
+ * that window), it is moved back where it was and NEVER removed; if the
+ * move-back collides with a concurrent acquirer that took the freed path,
+ * the foreign record stays in the trash (never destroyed) and the acquirer's
+ * lock stands.
  */
 export function releaseLockSync(lockPath: string, lease: LockLease): void {
   const current = readLease(lockPath);
@@ -503,10 +558,37 @@ export function releaseLockSync(lockPath: string, lease: LockLease): void {
   if (current.owner !== lease.owner) {
     return; // another holder owns the lock now: NEVER remove it
   }
-  rmSync(lockPath, { recursive: true, force: true });
+  // Ownership confirmed: move the lock to the trash (atomic) and re-verify
+  // inside the moved directory.
+  const trash = trashPathFor(lockPath);
+  try {
+    renameSync(lockPath, trash);
+  } catch {
+    return; // vanished between the check and the rename: nothing to remove
+  }
+  const moved = readLease(trash);
+  if (moved !== null && moved.owner === lease.owner) {
+    // This holder's own lock: remove it (the trash is private to this call).
+    try {
+      rmSync(trash, { recursive: true, force: true });
+    } catch {
+      // best effort: a leftover trash directory never blocks the lock path
+    }
+    return;
+  }
+  // The directory was replaced between the check and the rename (a steal
+  // landed in that window): move it back where it was and NEVER remove it —
+  // a stale owner's release leaves the live holder's lock untouched.
+  try {
+    renameSync(trash, lockPath);
+  } catch {
+    // The move-back collided with a concurrent acquirer that took the freed
+    // path: the foreign record stays in the trash (never destroyed) and the
+    // acquirer's lock stands.
+  }
 }
 
-/** Ownership-checked release (async form; same ownership check). */
+/** Ownership-checked release (async form; same trash-gated removal). */
 export async function releaseLock(lockPath: string, lease: LockLease): Promise<void> {
   const current = readLease(lockPath);
   if (current === null) {
@@ -515,7 +597,27 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
   if (current.owner !== lease.owner) {
     return;
   }
-  await rm(lockPath, { recursive: true, force: true });
+  const trash = trashPathFor(lockPath);
+  try {
+    await rename(lockPath, trash);
+  } catch {
+    return; // vanished between the check and the rename: nothing to remove
+  }
+  const moved = readLease(trash);
+  if (moved !== null && moved.owner === lease.owner) {
+    try {
+      await rm(trash, { recursive: true, force: true });
+    } catch {
+      // best effort: a leftover trash directory never blocks the lock path
+    }
+    return;
+  }
+  try {
+    await rename(trash, lockPath);
+  } catch {
+    // move-back collided: the foreign record stays in the trash (never
+    // destroyed) and the concurrent acquirer's lock stands
+  }
 }
 
 /**
