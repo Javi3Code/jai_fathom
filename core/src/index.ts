@@ -174,6 +174,21 @@ export {
 // Referential integrity check (shared by the builders and the scene store)
 export { assertSceneIntegrity } from "./scene.js";
 
+// Bulk scene assembly (v0.14, the additive bulk path for the v0.12 scale
+// audit item C): assembles a valid Scene from descriptor arrays in a single
+// O(N) pass — no per-element structuredClone of the whole scene, no
+// per-element whole-scene validation — with the builders' per-item guards and
+// typed error codes, and the ONE boundary validation (finalize:
+// assertSceneIntegrity + validateScene) that keeps validate-before-write
+// (INV-13) at the write boundary. Additive: the frozen 40-tool MCP surface
+// and the pure-builder signatures/behavior are untouched.
+export {
+  buildSceneBulk,
+  type BuildSceneBulkInput,
+  type BulkElementInput,
+  type BulkRelationInput,
+} from "./bulk.js";
+
 // Stable element keys (ADR 0010)
 export {
   KEY_PATTERN,
