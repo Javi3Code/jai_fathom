@@ -486,6 +486,17 @@ export function removeElement(scene: Scene, elementId: string): Scene {
   if (!element) {
     throw new FathomIntegrityError(`unknown element: '${elementId}'`, "unknown_element");
   }
+  // v0.12 scale: the typed-relation dangling check is CONSTANT work — it does
+  // not depend on `other` — so the scan is hoisted out of the per-element
+  // reference loop below. It used to re-scan the whole relations collection
+  // once per element (O(elements × relations) for a constant check; ~17ms at
+  // 1k×2k, quadratic-unfriendly at the audit's 10k×100k scale). The first
+  // referencing relation in collection order is found once, and the throw
+  // keeps its original position in the loop (after each element's own
+  // reference checks), so the error precedence is unchanged.
+  const referencedByRelation = (clone.semantic_layer.relations ?? []).find(
+    (relation) => relation.source === elementId || relation.target === elementId,
+  );
   for (const other of allElements(clone)) {
     if (other.id === elementId) continue;
     if (other.category === "edges") {
@@ -524,13 +535,11 @@ export function removeElement(scene: Scene, elementId: string): Scene {
     // v0.8 T2: a typed relation may not be left dangling — the element stays
     // until the relation is removed first (the same convention as edges,
     // comments, containers and derives_from).
-    for (const relation of clone.semantic_layer.relations ?? []) {
-      if (relation.source === elementId || relation.target === elementId) {
-        throw new FathomIntegrityError(
-          `cannot remove '${elementId}': relation '${relation.relation_id}' references it`,
-          "dangling_reference",
-        );
-      }
+    if (referencedByRelation !== undefined) {
+      throw new FathomIntegrityError(
+        `cannot remove '${elementId}': relation '${referencedByRelation.relation_id}' references it`,
+        "dangling_reference",
+      );
     }
   }
 
