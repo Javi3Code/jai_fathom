@@ -313,9 +313,12 @@ export function recordCommand(scenesDir: string, input: RecordCommandInput): Com
   // Renewal heartbeat (v0.16): uniform lease discipline across every write
   // path. The append body is synchronous (a timer cannot preempt it), so the
   // heartbeat is a bounded no-op here; it renews if the operation ever yields
-  // and keeps the discipline identical to the async scene/board paths.
-  const stopHeartbeat = lockHelpers.startLeaseHeartbeat(lock, lease);
+  // and keeps the discipline identical to the async scene/board paths. The
+  // heartbeat start lives INSIDE the guarded region (R3-003): if it ever
+  // throws, the finally still releases the lease — no leak.
+  let stopHeartbeat: (() => void) | undefined;
   try {
+    stopHeartbeat = lockHelpers.startLeaseHeartbeat(lock, lease);
     const log = readLogOrEmpty(logFile);
     const commandId = input.command_id !== undefined ? input.command_id : `clog:${randomUUID()}`;
     if (log.entries.some((entry) => entry.command_id === commandId)) {
@@ -333,7 +336,7 @@ export function recordCommand(scenesDir: string, input: RecordCommandInput): Com
     lockHelpers.writeAtomicChecked(lock, lease, logFile, log);
     return entry;
   } finally {
-    stopHeartbeat();
+    stopHeartbeat?.();
     lockHelpers.releaseLockSync(lock, lease);
   }
 }
@@ -627,8 +630,11 @@ export function compactCommandLog(
   // Renewal heartbeat (v0.16): the compaction body (anchor scan + rewrite)
   // is synchronous, so the heartbeat is a bounded no-op here; it keeps the
   // lease discipline uniform across every write path (see recordCommand).
-  const stopHeartbeat = lockHelpers.startLeaseHeartbeat(lock, lease);
+  // The heartbeat start lives INSIDE the guarded region (R3-003): if it ever
+  // throws, the finally still releases the lease — no leak.
+  let stopHeartbeat: (() => void) | undefined;
   try {
+    stopHeartbeat = lockHelpers.startLeaseHeartbeat(lock, lease);
     // v0.10 T1 (A3): the anchor scan (S4) runs UNDER the log lock. The
     // previous pre-lock scan was a TOCTOU window: a concurrent scene write
     // committing an anchor between the scan and the log rewrite would have
@@ -675,7 +681,7 @@ export function compactCommandLog(
       total_after: kept.length,
     };
   } finally {
-    stopHeartbeat();
+    stopHeartbeat?.();
     lockHelpers.releaseLockSync(lock, lease);
   }
 }

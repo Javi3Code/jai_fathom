@@ -52,8 +52,10 @@ import { promisify } from "node:util";
 import {
   FathomStoreError,
   boardFilePath,
+  compactCommandLog,
   createBoard,
   getScene,
+  recordCommand,
   saveBoard,
   saveScene,
   sceneFilePath,
@@ -103,10 +105,11 @@ vi.mock("../../src/lock.js", async (importOriginal) => {
 
 /**
  * Reclaim race-injection control (R3-002): when `inject` is armed for a
- * target directory, the mocked `readdirSync` simulates a concurrent acquirer
- * writing a valid owner.json into that directory right after the reclaim's
- * readdir — the exact interleaving the reclaim re-validation must survive
- * (the caller observed "no valid owner"; the directory now holds a LIVE one).
+ * target directory, the mocked `readdirSync` (sync path) and `readdir`
+ * (async path) simulate a concurrent acquirer writing a valid owner.json
+ * into that directory right after the reclaim's readdir — the exact
+ * interleaving the reclaim re-validation must survive (the caller observed
+ * "no valid owner"; the directory now holds a LIVE one).
  */
 const raceControl: {
   inject: boolean;
@@ -132,6 +135,42 @@ vi.mock("node:fs", async (importOriginal) => {
         // The concurrent acquirer's write lands between the caller's
         // "no valid owner" observation and the reclaim's readdir.
         actual.writeFileSync(
+          join(target, "owner.json"),
+          JSON.stringify(raceControl.record),
+          "utf8",
+        );
+      }
+      return result;
+    },
+  } as typeof actual;
+});
+
+/**
+ * Async mirror of the race injection above: the async reclaim
+ * (`reclaimUnownedLock` in lock.ts) reads the directory with the PROMISES
+ * `readdir`, so the same race must be injectable there to exercise the
+ * async re-validation branch (the sync pin alone never touches it).
+ */
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async readdir(target: unknown, options?: unknown) {
+      const result = await (actual.readdir as (p: unknown, o?: unknown) => Promise<string[]>)(
+        target,
+        options,
+      );
+      if (
+        raceControl.inject &&
+        raceControl.record !== null &&
+        typeof target === "string" &&
+        target === raceControl.target
+      ) {
+        // The concurrent acquirer's write lands between the caller's
+        // "no valid owner" observation and the reclaim's readdir. The
+        // top-level writeFileSync (node:fs, real via the sync mock's
+        // spread): the promises module has no writeFileSync.
+        writeFileSync(
           join(target, "owner.json"),
           JSON.stringify(raceControl.record),
           "utf8",
@@ -587,6 +626,42 @@ describe("v0.16 hardening: unowned stale lock dirs are reclaimable (no wedging)"
 
     rmSync(lock, { recursive: true, force: true });
   }, 20_000);
+
+  it("the ASYNC reclaim does NOT destroy a concurrent acquirer's valid owner.json (R3-002, async path)", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-reclaim-race-async"));
+    mkdirSync(lock);
+    makeLockStale(lock); // stale bare dir: the async steal observes "no valid owner"
+
+    // Arm the same race against the ASYNC reclaim (`reclaimUnownedLock`):
+    // between the caller's "no valid owner" observation and the reclaim's
+    // readdir, a concurrent acquirer writes a VALID, LIVE owner.json.
+    const concurrentOwner = "concurrent:async-acquirer";
+    raceControl.target = lock;
+    raceControl.record = { owner: concurrentOwner, fencing: 42, expires: Date.now() + 60_000 };
+    raceControl.inject = true;
+
+    let error: unknown;
+    try {
+      await acquireLock(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      raceControl.inject = false;
+      raceControl.record = null;
+      raceControl.target = "";
+    }
+
+    // The async re-validation refused to destroy a CURRENT owner record:
+    // the contender times out instead of stealing a live lock, and the
+    // concurrent holder's record survives intact.
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_timeout");
+    expect(readLease(lock)?.owner).toBe(concurrentOwner);
+    expect(readLease(lock)?.expires).toBeGreaterThan(Date.now());
+
+    rmSync(lock, { recursive: true, force: true });
+  }, 20_000);
 });
 
 describe("v0.16 hardening: the fencing sidecar is recoverable", () => {
@@ -742,6 +817,46 @@ describe("v0.16 hardening: the renewal heartbeat keeps a live operation alive", 
     let error: unknown;
     try {
       await updateBoard(scenesDir, (b) => b);
+    } catch (e) {
+      error = e;
+    } finally {
+      heartbeatControl.fail = false;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("heartbeat-start-boom");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("recordCommand releases the lease even when the heartbeat start throws (R3-003)", () => {
+    const lock = documentLockPath(join(scenesDir, "command-log.json"));
+
+    heartbeatControl.fail = true;
+    let error: unknown;
+    try {
+      recordCommand(scenesDir, { kind: "cmd:probe", actor: "tester", payload: {} });
+    } catch (e) {
+      error = e;
+    } finally {
+      heartbeatControl.fail = false;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("heartbeat-start-boom");
+
+    // The heartbeat start is inside the guarded region: the finally always
+    // releases the lease — a throwing heartbeat start never leaks the lock.
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("compactCommandLog releases the lease even when the heartbeat start throws (R3-003)", () => {
+    // Seed a real log first (compaction of a missing log never takes the
+    // lock), with the heartbeat control disarmed.
+    recordCommand(scenesDir, { kind: "cmd:seed", actor: "tester", payload: {} });
+    const lock = documentLockPath(join(scenesDir, "command-log.json"));
+
+    heartbeatControl.fail = true;
+    let error: unknown;
+    try {
+      compactCommandLog(scenesDir, { keep: 1 });
     } catch (e) {
       error = e;
     } finally {
