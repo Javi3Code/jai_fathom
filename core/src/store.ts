@@ -180,8 +180,11 @@ export async function updateScene(
   const sceneFile = sceneFilePath(scenesDir, spaceId);
   const lock = lockPathFor(sceneFile);
   const lease = await acquireLock(lock);
-  const stopHeartbeat = startLeaseHeartbeat(lock, lease);
+  let stopHeartbeat: (() => void) | undefined;
   try {
+    // The heartbeat start lives INSIDE the guarded region (R3-003): if it
+    // ever throws, the finally still releases the lease — no leak.
+    stopHeartbeat = startLeaseHeartbeat(lock, lease);
     const current = getScene(scenesDir, spaceId);
     const next = await mutate(current);
     const result = validateScene(next);
@@ -195,7 +198,7 @@ export async function updateScene(
     writeAtomicChecked(lock, lease, sceneFile, next);
     return next;
   } finally {
-    stopHeartbeat();
+    stopHeartbeat?.();
     await releaseLock(lock, lease);
   }
 }

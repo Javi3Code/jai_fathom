@@ -21,10 +21,12 @@
  *   file next to the lock (`<lock>.fence`), returned by acquire. The write
  *   path calls `assertLockCurrent` (or `writeAtomicChecked` in store.ts)
  *   BEFORE writing: a stale owner that lost the lease aborts with the typed
- *   `lock_lost` error instead of writing. A MISSING/DAMAGED sidecar never
- *   fails the live owner (v0.16): the owner record is the authority and the
- *   sidecar is re-seeded to the holder's token; only a sidecar BELOW the
- *   holder's token is a genuine staleness signal.
+ *   `lock_lost` error instead of writing. The sidecar never contradicts a
+ *   confirmed-current owner record (v0.16/v0.17): a MISSING/DAMAGED sidecar
+ *   or a positive value BELOW the holder's token is recoverable — the owner
+ *   record is the authority, the holder stays current and the sidecar is
+ *   re-seeded to the holder's token. Only a SUPERSEDED owner (owner record
+ *   no longer current) aborts.
  * - RENEWAL: `renewLockSync`/`renewLock` (heartbeat) extend `expires` for a
  *   live holder — long operations renew so they are not stolen. Renewal by a
  *   non-owner throws `lock_lost` and leaves the holder's lease untouched.
@@ -205,6 +207,12 @@ function isLockRemnant(name: string): boolean {
  * remnant (the leftovers of a dead process's own writes); foreign content
  * keeps the v0.11 safety — a stale directory holding foreign content is
  * never destroyed (the writer times out instead).
+ *
+ * Re-validation at reclaim time (R3-002): a concurrent acquirer may have
+ * written a valid owner.json between the caller's "no valid owner"
+ * observation and this readdir. The directory is only removed when it still
+ * holds no CURRENT valid owner record (absent, malformed or expired); a
+ * live owner record aborts the reclaim — a live record is never destroyed.
  */
 function reclaimUnownedLockSync(lockPath: string): boolean {
   let entries: string[];
@@ -214,6 +222,12 @@ function reclaimUnownedLockSync(lockPath: string): boolean {
     return false; // vanished or unreadable: the retry loop handles both
   }
   if (entries.every(isLockRemnant)) {
+    // Re-validate at reclaim time (R3-002): only remove when the directory
+    // still holds no CURRENT valid owner record.
+    const lease = readLease(lockPath);
+    if (lease !== null && lease.expires > Date.now()) {
+      return false; // a live owner appeared: never destroy it
+    }
     // Empty (rmdir semantics) or lock-owned remnants only: safe to reclaim.
     try {
       rmSync(lockPath, { recursive: true, force: true });
@@ -278,6 +292,12 @@ async function reclaimUnownedLock(lockPath: string): Promise<boolean> {
     return false;
   }
   if (entries.every(isLockRemnant)) {
+    // Re-validate at reclaim time (R3-002): only remove when the directory
+    // still holds no CURRENT valid owner record.
+    const lease = readLease(lockPath);
+    if (lease !== null && lease.expires > Date.now()) {
+      return false; // a live owner appeared: never destroy it
+    }
     try {
       await rm(lockPath, { recursive: true, force: true });
       return true;
@@ -500,10 +520,17 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
 
 /**
  * Fencing check: verify the lease is STILL current before writing. Throws the
- * typed `lock_lost` error when the owner record is gone, belongs to another
- * owner (the lease was stolen), or the fencing counter has moved past this
- * holder's token. Every document write path calls this before its atomic
- * write, so a stale owner aborts instead of writing (no lost writes).
+ * typed `lock_lost` error when the owner record is gone or belongs to another
+ * owner (the lease was stolen — a SUPERSEDED owner is the only abort case).
+ * Every document write path calls this before its atomic write, so a stale
+ * owner aborts instead of writing (no lost writes).
+ *
+ * The fencing sidecar never contradicts a confirmed-current owner record
+ * (R3-001): once the owner record above confirms this holder IS current, a
+ * missing/damaged sidecar or a positive value BELOW the holder's token is
+ * recoverable — the sidecar is re-seeded to the holder's token (restoring
+ * monotonicity) and the check passes. Only a superseded owner (owner record
+ * no longer current) aborts.
  */
 export function assertLockCurrent(lockPath: string, lease: LockLease): void {
   const current = readLease(lockPath);
@@ -519,22 +546,17 @@ export function assertLockCurrent(lockPath: string, lease: LockLease): void {
       "lock_lost",
     );
   }
+  // The owner record above is the authority and confirms this holder IS
+  // current: the sidecar must never contradict it (R3-001). A missing/
+  // damaged sidecar (v0.16) or a positive value BELOW the holder's token
+  // (R3-001) is recoverable — re-seed the sidecar to the holder's token
+  // instead of failing the live owner's own fencing check.
   const fence = readFenceTokenRaw(lockPath);
-  if (fence === null) {
-    // The sidecar is missing or damaged (v0.16 hardening): the owner record
-    // above is the authority and this holder IS current — re-seed the
-    // sidecar to the holder's token (restoring monotonicity) instead of
-    // failing the live owner's own fencing check forever.
+  if (fence === null || fence < lease.fencing) {
     try {
       atomicWriteFile(fenceFile(lockPath), String(lease.fencing));
     } catch {
       // best effort: the check passes either way
     }
-  } else if (fence < lease.fencing) {
-    // A sidecar BELOW the holder's token is a genuine staleness signal.
-    throw new FathomStoreError(
-      `lock ${lockPath} fencing token is stale (${lease.fencing}): aborting the write`,
-      "lock_lost",
-    );
   }
 }

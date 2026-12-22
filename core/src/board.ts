@@ -419,15 +419,18 @@ export async function updateBoard(
   const boardFile = boardFilePath(scenesDir);
   const lock = documentLockPath(boardFile);
   const lease = await lockHelpers.acquireLock(lock);
-  const stopHeartbeat = startLeaseHeartbeat(lock, lease);
+  let stopHeartbeat: (() => void) | undefined;
   try {
+    // The heartbeat start lives INSIDE the guarded region (R3-003): if it
+    // ever throws, the finally still releases the lease — no leak.
+    stopHeartbeat = startLeaseHeartbeat(lock, lease);
     const current = getBoard(scenesDir);
     const next = await mutate(current);
     validateBoardOrThrow(next, "mutate produced an invalid board; stored file left untouched");
     lockHelpers.writeAtomicChecked(lock, lease, boardFile, next);
     return next;
   } finally {
-    stopHeartbeat();
+    stopHeartbeat?.();
     await lockHelpers.releaseLock(lock, lease);
   }
 }

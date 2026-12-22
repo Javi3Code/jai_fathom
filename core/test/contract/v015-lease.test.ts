@@ -51,9 +51,13 @@ import { promisify } from "node:util";
 
 import {
   FathomStoreError,
+  boardFilePath,
+  createBoard,
   getScene,
+  saveBoard,
   saveScene,
   sceneFilePath,
+  updateBoard,
   updateScene,
   type Scene,
 } from "../../src/index.js";
@@ -75,6 +79,68 @@ const execFileAsync = promisify(execFile);
 const CORE_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** tsx availability gates the multiprocess stress (tolerant in CI). */
 const HAS_TSX = existsSync(join(CORE_DIR, "node_modules", "tsx"));
+
+/**
+ * Heartbeat-start failure control (R3-003): when `fail` is armed, the mocked
+ * `startLeaseHeartbeat` throws — proving the heartbeat start lives INSIDE the
+ * guarded region (the finally always releases the lease: no leak even when
+ * the heartbeat start itself throws).
+ */
+const heartbeatControl = { fail: false };
+
+vi.mock("../../src/lock.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/lock.js")>();
+  return {
+    ...actual,
+    startLeaseHeartbeat: (...args: Parameters<typeof actual.startLeaseHeartbeat>) => {
+      if (heartbeatControl.fail) {
+        throw new Error("heartbeat-start-boom");
+      }
+      return actual.startLeaseHeartbeat(...args);
+    },
+  } as typeof actual;
+});
+
+/**
+ * Reclaim race-injection control (R3-002): when `inject` is armed for a
+ * target directory, the mocked `readdirSync` simulates a concurrent acquirer
+ * writing a valid owner.json into that directory right after the reclaim's
+ * readdir — the exact interleaving the reclaim re-validation must survive
+ * (the caller observed "no valid owner"; the directory now holds a LIVE one).
+ */
+const raceControl: {
+  inject: boolean;
+  target: string;
+  record: { owner: string; fencing: number; expires: number } | null;
+} = { inject: false, target: "", record: null };
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readdirSync(target: unknown, options?: unknown) {
+      const result = (actual.readdirSync as (p: unknown, o?: unknown) => string[])(
+        target,
+        options,
+      );
+      if (
+        raceControl.inject &&
+        raceControl.record !== null &&
+        typeof target === "string" &&
+        target === raceControl.target
+      ) {
+        // The concurrent acquirer's write lands between the caller's
+        // "no valid owner" observation and the reclaim's readdir.
+        actual.writeFileSync(
+          join(target, "owner.json"),
+          JSON.stringify(raceControl.record),
+          "utf8",
+        );
+      }
+      return result;
+    },
+  } as typeof actual;
+});
 
 let scenesDir: string;
 
@@ -485,6 +551,42 @@ describe("v0.16 hardening: unowned stale lock dirs are reclaimable (no wedging)"
 
     rmSync(lock, { recursive: true, force: true });
   }, 20_000);
+
+  it("reclaim does NOT destroy a concurrent acquirer's valid owner.json (R3-002)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-reclaim-race"));
+    mkdirSync(lock);
+    makeLockStale(lock); // stale bare dir: the steal observes "no valid owner"
+
+    // Arm the race: between the caller's "no valid owner" observation and
+    // the reclaim's readdir, a concurrent acquirer writes a VALID, LIVE
+    // owner.json into the directory.
+    const concurrentOwner = "concurrent:acquirer";
+    raceControl.target = lock;
+    raceControl.record = { owner: concurrentOwner, fencing: 42, expires: Date.now() + 60_000 };
+    raceControl.inject = true;
+
+    let error: unknown;
+    try {
+      acquireLockSync(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      raceControl.inject = false;
+      raceControl.record = null;
+      raceControl.target = "";
+    }
+
+    // The reclaim re-validated at reclaim time and refused to destroy a
+    // CURRENT owner record: the contender times out instead of stealing a
+    // live lock, and the concurrent holder's record survives intact.
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_timeout");
+    expect(readLease(lock)?.owner).toBe(concurrentOwner);
+    expect(readLease(lock)?.expires).toBeGreaterThan(Date.now());
+
+    rmSync(lock, { recursive: true, force: true });
+  }, 20_000);
 });
 
 describe("v0.16 hardening: the fencing sidecar is recoverable", () => {
@@ -510,25 +612,27 @@ describe("v0.16 hardening: the fencing sidecar is recoverable", () => {
     releaseLockSync(lock, lease);
   });
 
-  it("a genuinely stale fencing token STILL aborts (the check is not weakened)", () => {
-    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-fence-stale"));
+  it("a live owner with a NUMERIC-LOW fence sidecar stays current and re-seeds (R3-001)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-fence-low"));
     // Two acquire/release cycles so the current token is >= 2.
     const first = acquireLockSync(lock);
     releaseLockSync(lock, first);
     const lease = acquireLockSync(lock);
     expect(lease.fencing).toBeGreaterThan(1);
 
-    // A sidecar BELOW the holder's token is a real staleness signal.
+    // The sidecar holds a positive number BELOW the holder's token. The
+    // owner record above confirms this holder IS current: the sidecar must
+    // never contradict a confirmed-current owner record, so the live owner
+    // stays current and the sidecar is re-seeded to the holder's token.
     writeFileSync(`${lock}.fence`, "1", "utf8");
-    let error: unknown;
-    try {
-      assertLockCurrent(lock, lease);
-      expect.unreachable();
-    } catch (e) {
-      error = e;
-    }
-    expect(error).toBeInstanceOf(FathomStoreError);
-    expect((error as FathomStoreError).code).toBe("lock_lost");
+    expect(() => assertLockCurrent(lock, lease)).not.toThrow();
+    expect(Number(readFileSync(`${lock}.fence`, "utf8"))).toBe(lease.fencing);
+
+    // The live owner's checked write lands: the fencing check no longer
+    // fails a confirmed-current holder over its own sidecar.
+    const probeFile = join(scenesDir, "fence-low-probe.json");
+    lockHelpers.writeAtomicChecked(lock, lease, probeFile, { ok: true });
+    expect(readFileSync(probeFile, "utf8")).toContain('"ok": true');
     releaseLockSync(lock, lease);
   });
 });
@@ -606,5 +710,45 @@ describe("v0.16 hardening: the renewal heartbeat keeps a live operation alive", 
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("updateScene releases the lease even when the heartbeat start throws (R3-003)", async () => {
+    const space = "page:lease-heartbeat-guard";
+    saveScene(scenesDir, makeScene(space));
+    const lock = documentLockPath(sceneFilePath(scenesDir, space));
+
+    heartbeatControl.fail = true;
+    let error: unknown;
+    try {
+      await updateScene(scenesDir, space, (s) => s);
+    } catch (e) {
+      error = e;
+    } finally {
+      heartbeatControl.fail = false;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("heartbeat-start-boom");
+
+    // The heartbeat start is inside the guarded region: the finally always
+    // releases the lease — a throwing heartbeat start never leaks the lock.
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("updateBoard releases the lease even when the heartbeat start throws (R3-003)", async () => {
+    saveBoard(scenesDir, createBoard());
+    const lock = documentLockPath(boardFilePath(scenesDir));
+
+    heartbeatControl.fail = true;
+    let error: unknown;
+    try {
+      await updateBoard(scenesDir, (b) => b);
+    } catch (e) {
+      error = e;
+    } finally {
+      heartbeatControl.fail = false;
+    }
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("heartbeat-start-boom");
+    expect(existsSync(lock)).toBe(false);
   });
 });
