@@ -135,6 +135,20 @@ const raceControl: {
   rmError: string | null;
   /** When true, the competitor's directory is left EMPTY (no owner.json yet). */
   emptyCompetitor: boolean;
+  /**
+   * When set, mkdir on the lock path fails with this errno (acquire-path
+   * pin): the transient Windows failure (EPERM/EBUSY/EACCES — the path is
+   * occupied by a delete-pending lock directory) that the acquire must treat
+   * as contended instead of surfacing a hard error.
+   */
+  acquireMkdirError: { code: string; failFirst: number } | null;
+  /**
+   * When set, rm on the lock path OR its `.releasing.*` trash directories
+   * fails with this errno (acquire-path pin): the transient Windows removal
+   * failure (an open handle on the directory) that the stale-steal removal
+   * and the reclaim sweep must retry with the bounded release treatment.
+   */
+  acquireRmError: { code: string; failFirst: number } | null;
 } = {
   armed: false,
   lock: "",
@@ -144,10 +158,46 @@ const raceControl: {
   renameError: null,
   rmError: null,
   emptyCompetitor: false,
+  acquireMkdirError: null,
+  acquireRmError: null,
 };
 
 function isTrashPath(name: string): boolean {
   return name.includes(".releasing.");
+}
+
+/** True when the target is the armed lock path or one of its trash directories. */
+function isArmedRmTarget(target: string): boolean {
+  const rc = raceControl;
+  if (!rc.armed || rc.acquireRmError === null || rc.lock === "") return false;
+  return target === rc.lock || target.startsWith(`${rc.lock}.releasing.`);
+}
+
+/** Consume one acquire-rm injection failure (throws the armed errno). */
+function consumeAcquireRmError(): void {
+  const rc = raceControl;
+  if (rc.acquireRmError !== null && rc.acquireRmError.failFirst > 0) {
+    rc.acquireRmError.failFirst -= 1;
+    throw Object.assign(new Error(`injected ${rc.acquireRmError.code}`), {
+      code: rc.acquireRmError.code,
+    });
+  }
+}
+
+/** Consume one acquire-mkdir injection failure (throws the armed errno). */
+function consumeAcquireMkdirError(target: string): void {
+  const rc = raceControl;
+  if (
+    rc.armed &&
+    rc.acquireMkdirError !== null &&
+    rc.acquireMkdirError.failFirst > 0 &&
+    target === rc.lock
+  ) {
+    rc.acquireMkdirError.failFirst -= 1;
+    throw Object.assign(new Error(`injected ${rc.acquireMkdirError.code}`), {
+      code: rc.acquireMkdirError.code,
+    });
+  }
 }
 
 /**
@@ -224,6 +274,10 @@ vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
+    mkdirSync(target: unknown, options?: unknown) {
+      consumeAcquireMkdirError(String(target));
+      return (actual.mkdirSync as (t: unknown, o?: unknown) => void)(target, options);
+    },
     renameSync(src: unknown, dest: unknown) {
       maybeThief(String(src), String(dest));
       // Silent-release-failure injection: force the lock->trash rename to
@@ -254,6 +308,12 @@ vi.mock("node:fs", async (importOriginal) => {
       return result;
     },
     rmSync(target: unknown, options?: unknown) {
+      // Acquire-path injection: force the removal of the lock path (or its
+      // trash directories) to fail with the armed transient errno — the
+      // stale-steal removal and the reclaim sweep must retry it (bounded).
+      if (isArmedRmTarget(String(target))) {
+        consumeAcquireRmError();
+      }
       // Direct-removal injection: force the removal of the lock path to
       // fail with the armed errno — the release must surface a typed error
       // instead of reporting success.
@@ -276,6 +336,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    async mkdir(target: unknown, options?: unknown) {
+      consumeAcquireMkdirError(String(target));
+      return (actual.mkdir as (t: unknown, o?: unknown) => Promise<void>)(target, options);
+    },
     async rename(src: unknown, dest: unknown) {
       maybeThief(String(src), String(dest));
       // Async mirror of the silent-release-failure injection (see the sync
@@ -302,6 +366,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       return result;
     },
     async rm(target: unknown, options?: unknown) {
+      // Async mirror of the acquire-path injection (see the sync mock).
+      if (isArmedRmTarget(String(target))) {
+        consumeAcquireRmError();
+      }
       // Async mirror of the direct-removal injection (see the sync mock).
       if (
         raceControl.armed &&
@@ -658,6 +726,203 @@ describe("v0.20 release hardening: bounded reclaim of .releasing.* trash residue
     expect(readLease(fresh)?.owner).toBe("live:1");
     releaseLockSync(lock, lease);
     rmSync(fresh, { recursive: true, force: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Acquire hardening (Windows): the acquire path NEVER surfaces a raw fs
+// error. Transient EPERM/EBUSY/EACCES (an open handle on the lock directory,
+// a delete-pending directory) is retried with the SAME bounded treatment as
+// the release; a stale lock that cannot be stolen is treated as still held
+// and the acquire ends in the typed lock_timeout — never a raw error, never
+// a hard lock_error. POSIX first-attempt behavior is unchanged (the retries
+// only fire on the transient Windows-style errnos).
+// ---------------------------------------------------------------------------
+
+describe("v0.20 acquire hardening: transient Windows fs errors are retried, then end typed", () => {
+  it("sync: a transient mkdir failure (EBUSY — a delete-pending lock dir) is treated as contended: the acquire waits and lands once the holder releases", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-mkdir-retry"));
+    const holder = await acquireLock(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    // The contender's first mkdir fails with the transient Windows errno
+    // (the path is occupied by a delete-pending lock directory). The acquire
+    // must treat it as CONTENDED (the lock is held) and keep waiting — not
+    // surface a hard error — and land once the holder releases.
+    raceControl.acquireMkdirError = { code: "EBUSY", failFirst: 1 };
+    // The holder releases shortly after the contender starts waiting.
+    const releaser = setTimeout(() => releaseLockSync(lock, holder), 100);
+    try {
+      const lease = await acquireLock(lock);
+      expect(readLease(lock)?.owner).toBe(lease.owner);
+      releaseLockSync(lock, lease);
+    } finally {
+      clearTimeout(releaser);
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireMkdirError = null;
+    }
+    expect(existsSync(lock)).toBe(false);
+  }, 20_000);
+
+  it("sync: a persistent transient mkdir failure (EACCES) ends in a typed lock_timeout, never a raw fs error", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-mkdir-timeout"));
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.acquireMkdirError = { code: "EACCES", failFirst: Infinity };
+    let error: unknown;
+    try {
+      acquireLockSync(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireMkdirError = null;
+    }
+    // The failure is the TYPED timeout (the path stays occupied by something
+    // unstealable): never a raw fs error, never a hard lock_error.
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_timeout");
+    // Nothing was ever created at the lock path.
+    expect(existsSync(lock)).toBe(false);
+  }, 20_000);
+
+  it("sync: a stale steal whose removal fails transiently (EPERM) is retried and the acquire succeeds", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-steal-retry-sync"));
+    // A dead holder's expired lock: the steal's removal is the operation
+    // under test. The first two removal attempts fail with the transient
+    // Windows errno (an open handle); the retry succeeds and the acquire
+    // lands — the raw fs error is never surfaced.
+    const holder = acquireLockSync(lock);
+    expireLease(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.acquireRmError = { code: "EPERM", failFirst: 2 };
+    try {
+      const lease = acquireLockSync(lock);
+      expect(readLease(lock)?.owner).toBe(lease.owner);
+      expect(lease.owner).not.toBe(holder.owner);
+      releaseLockSync(lock, lease);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireRmError = null;
+    }
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("async: a stale steal whose removal fails transiently (EBUSY) is retried and the acquire succeeds", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-steal-retry-async"));
+    const holder = await acquireLock(lock);
+    expireLease(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.acquireRmError = { code: "EBUSY", failFirst: 2 };
+    try {
+      const lease = await acquireLock(lock);
+      expect(readLease(lock)?.owner).toBe(lease.owner);
+      expect(lease.owner).not.toBe(holder.owner);
+      await releaseLock(lock, lease);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireRmError = null;
+    }
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("sync: a stale lock that cannot be stolen (persistent EPERM) ends in a typed lock_timeout with the lock intact", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-unstealable-sync"));
+    const holder = acquireLockSync(lock);
+    expireLease(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    // Every removal attempt fails: the steal can never succeed. The acquire
+    // must treat the lock as STILL HELD and end in the typed lock_timeout —
+    // never the raw fs error.
+    raceControl.acquireRmError = { code: "EPERM", failFirst: Infinity };
+    let error: unknown;
+    try {
+      acquireLockSync(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireRmError = null;
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_timeout");
+    // The unstealable lock was NOT destroyed: it stands for its holder.
+    expect(existsSync(lock)).toBe(true);
+    expect(readLease(lock)?.owner).toBe(holder.owner);
+    releaseLockSync(lock, readLease(lock) as unknown as LockLease);
+  }, 20_000);
+
+  it("async: a stale lock that cannot be stolen (persistent EBUSY) ends in a typed lock_timeout with the lock intact", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-unstealable-async"));
+    const holder = await acquireLock(lock);
+    expireLease(lock);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.acquireRmError = { code: "EBUSY", failFirst: Infinity };
+    let error: unknown;
+    try {
+      await acquireLock(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireRmError = null;
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_timeout");
+    expect(existsSync(lock)).toBe(true);
+    expect(readLease(lock)?.owner).toBe(holder.owner);
+    await releaseLock(lock, readLease(lock) as unknown as LockLease);
+  }, 20_000);
+
+  it("sync: the reclaim sweep retries a transient removal failure (EPERM) and reclaims the stale trash residue", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:v020-acquire-sweep-retry"));
+    // Leaked residue: a trash directory older than the stale window whose
+    // owner record has expired. Its removal fails transiently twice (an open
+    // handle): the sweep must retry it (bounded) and reclaim the residue.
+    const stale = `${lock}.releasing.4242.33333333-3333-4333-8333-333333333333`;
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(
+      join(stale, "owner.json"),
+      JSON.stringify({ owner: "dead:2", fencing: 1, expires: Date.now() - 60_000 }),
+      "utf8",
+    );
+    const old = (Date.now() - 60_000) / 1000;
+    utimesSync(stale, old, old);
+
+    raceControl.armed = true;
+    raceControl.lock = lock;
+    raceControl.acquireRmError = { code: "EPERM", failFirst: 2 };
+    try {
+      const lease = acquireLockSync(lock); // triggers the bounded sweep
+      expect(existsSync(stale)).toBe(false); // residue reclaimed after the retry
+      expect(existsSync(lock)).toBe(true);
+      expect(readLease(lock)?.owner).toBe(lease.owner);
+      releaseLockSync(lock, lease);
+    } finally {
+      raceControl.armed = false;
+      raceControl.lock = "";
+      raceControl.acquireRmError = null;
+    }
+    expect(existsSync(lock)).toBe(false);
   });
 });
 

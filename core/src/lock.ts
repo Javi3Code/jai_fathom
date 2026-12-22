@@ -121,6 +121,67 @@ const RELEASE_RETRY_ATTEMPTS = 3;
 /** Delay between release retries (the transient handle closes in ms). */
 const RELEASE_RETRY_DELAY_MS = 25;
 
+/**
+ * True when an fs error is one of the transient Windows-style failures:
+ * EPERM/EBUSY/EACCES — a handle is still open on the directory (an antivirus
+ * scanner, a concurrent writer's temp file), or the directory is in
+ * delete-pending state (removed, but a handle keeps it alive: Windows then
+ * fails mkdir/rm with EPERM/EACCES instead of EEXIST/ENOENT). ENOENT is
+ * NEVER transient here: a vanished path is a real state, not a retryable
+ * condition. POSIX operations on free paths succeed on the first attempt,
+ * so the bounded retry below never fires there.
+ */
+function isTransientFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+/**
+ * Run `operation` with the SAME bounded retry as the release path
+ * (RELEASE_RETRY_ATTEMPTS / RELEASE_RETRY_DELAY_MS), retrying ONLY on the
+ * transient EPERM/EBUSY/EACCES. Returns null on success, or the LAST error
+ * when the operation ultimately failed (transient retries exhausted, or a
+ * non-transient error): callers treat a non-null result as "the lock is
+ * still held / the cleanup is best-effort failed" and NEVER surface the raw
+ * fs error. The acquire path routes every removal through this helper, so a
+ * Windows transient failure ends in the typed lock_timeout (the wait loop
+ * keeps the lock treated as held) instead of a raw error.
+ */
+function retryTransientSync(operation: () => void): unknown {
+  let lastError: unknown = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      operation();
+      return null;
+    } catch (error) {
+      if (!isTransientFsError(error) || attempt >= RELEASE_RETRY_ATTEMPTS) {
+        lastError = error;
+        break;
+      }
+      sleepSync(RELEASE_RETRY_DELAY_MS);
+    }
+  }
+  return lastError;
+}
+
+/** Async mirror of retryTransientSync (same bounded retry, awaitable op). */
+async function retryTransient(operation: () => Promise<void>): Promise<unknown> {
+  let lastError: unknown = null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await operation();
+      return null;
+    } catch (error) {
+      if (!isTransientFsError(error) || attempt >= RELEASE_RETRY_ATTEMPTS) {
+        lastError = error;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RELEASE_RETRY_DELAY_MS));
+    }
+  }
+  return lastError;
+}
+
 /** The lease handle returned by acquire: owner identity + fencing token + expiry. */
 export interface LockLease {
   /** Unique owner id: `${process.pid}:${randomUUID()}`. */
@@ -225,7 +286,12 @@ function readFenceTokenRaw(lockPath: string): number | null {
  */
 function nextFenceToken(lockPath: string): number {
   const next = readFenceToken(lockPath) + 1;
-  atomicWriteFile(fenceFile(lockPath), String(next));
+  // Bounded retry of the sidecar write (Windows resilience — see
+  // retryTransientSync): a transient EPERM/EBUSY/EACCES is retried instead
+  // of failing the acquire; a persistent failure still surfaces (the acquire
+  // loop wraps it into the typed lock_error). POSIX first-attempt unchanged.
+  const error = retryTransientSync(() => atomicWriteFile(fenceFile(lockPath), String(next)));
+  if (error !== null) throw error;
   return next;
 }
 
@@ -275,20 +341,15 @@ function reclaimUnownedLockSync(lockPath: string): boolean {
       return false; // a live owner appeared: never destroy it
     }
     // Empty (rmdir semantics) or lock-owned remnants only: safe to reclaim.
-    try {
-      rmSync(lockPath, { recursive: true, force: true });
-      return true;
-    } catch {
-      return false;
-    }
+    // The removal is retried on the transient Windows errnos (bounded, same
+    // treatment as the release); a failure means the lock is STILL HELD —
+    // the acquire wait loop continues and ends in the typed lock_timeout.
+    // The raw fs error is never surfaced.
+    return retryTransientSync(() => rmSync(lockPath, { recursive: true, force: true })) === null;
   }
   // Foreign content (v0.11 pin): empty-dir-only removal, never recursive.
-  try {
-    rmdirSync(lockPath);
-    return true;
-  } catch {
-    return false;
-  }
+  // (A non-empty dir fails with ENOTEMPTY — not transient: no retry.)
+  return retryTransientSync(() => rmdirSync(lockPath)) === null;
 }
 
 /**
@@ -316,12 +377,11 @@ function stealIfStaleSync(lockPath: string): boolean {
     if (lease.expires > now) {
       return false; // live owner: never steal
     }
-    try {
-      rmSync(lockPath, { recursive: true, force: true });
-      return true;
-    } catch {
-      return false;
-    }
+    // Dead lock: recursive removal is safe. The removal is retried on the
+    // transient Windows errnos (bounded, same treatment as the release); if
+    // it ultimately fails the lock is STILL HELD — the acquire wait loop
+    // continues and ends in the typed lock_timeout, never the raw fs error.
+    return retryTransientSync(() => rmSync(lockPath, { recursive: true, force: true })) === null;
   }
   if (now - mtimeMs > LOCK_STALE_MS) {
     return reclaimUnownedLockSync(lockPath);
@@ -344,19 +404,13 @@ async function reclaimUnownedLock(lockPath: string): Promise<boolean> {
     if (lease !== null && lease.expires > Date.now()) {
       return false; // a live owner appeared: never destroy it
     }
-    try {
-      await rm(lockPath, { recursive: true, force: true });
-      return true;
-    } catch {
-      return false;
-    }
+    // Bounded retry on the transient Windows errnos (same treatment as the
+    // sync path); a failure means the lock is STILL HELD — the acquire wait
+    // loop continues and ends in the typed lock_timeout, never a raw error.
+    return (await retryTransient(() => rm(lockPath, { recursive: true, force: true }))) === null;
   }
-  try {
-    await rmdir(lockPath); // foreign content: empty-dir-only (v0.11 pin)
-    return true;
-  } catch {
-    return false;
-  }
+  // Foreign content: empty-dir-only (v0.11 pin); ENOTEMPTY is not transient.
+  return (await retryTransient(() => rmdir(lockPath))) === null;
 }
 
 /** Async mirror of stealIfStaleSync (same rules, awaitable removals). */
@@ -373,12 +427,10 @@ async function stealIfStale(lockPath: string): Promise<boolean> {
     if (lease.expires > now) {
       return false;
     }
-    try {
-      await rm(lockPath, { recursive: true, force: true });
-      return true;
-    } catch {
-      return false;
-    }
+    // Dead lock: recursive removal is safe. Bounded retry on the transient
+    // Windows errnos; a failure means the lock is STILL HELD — the acquire
+    // wait loop continues and ends in the typed lock_timeout, never raw.
+    return (await retryTransient(() => rm(lockPath, { recursive: true, force: true }))) === null;
   }
   if (now - mtimeMs > LOCK_STALE_MS) {
     return reclaimUnownedLock(lockPath);
@@ -391,9 +443,14 @@ function createLease(lockPath: string): LockLease {
   const owner = `${process.pid}:${randomUUID()}`;
   const fencing = nextFenceToken(lockPath);
   const expires = Date.now() + LOCK_STALE_MS;
-  try {
-    atomicWriteFile(ownerFile(lockPath), JSON.stringify({ owner, fencing, expires }));
-  } catch (error) {
+  // Bounded retry of the owner-record write (Windows resilience — see
+  // retryTransientSync): a transient EPERM/EBUSY/EACCES is retried instead
+  // of failing the acquire; a persistent failure keeps the typed lock_error
+  // below. POSIX first-attempt unchanged.
+  const writeError = retryTransientSync(() =>
+    atomicWriteFile(ownerFile(lockPath), JSON.stringify({ owner, fencing, expires })),
+  );
+  if (writeError !== null) {
     // The owner record could not be written: remove the bare lock we just
     // created (best effort) so it does not linger as an unowned directory.
     try {
@@ -402,7 +459,7 @@ function createLease(lockPath: string): LockLease {
       // ignore: a stale bare lock is stolen by the next writer
     }
     throw new FathomStoreError(
-      `cannot record lock owner for ${lockPath}: ${(error as Error).message}`,
+      `cannot record lock owner for ${lockPath}: ${(writeError as Error).message}`,
       "lock_error",
     );
   }
@@ -415,6 +472,17 @@ function createLease(lockPath: string): LockLease {
  * LOCK_TIMEOUT_MS (then the typed `lock_timeout` error). A bounded sweep
  * first reclaims stale `.releasing.*` trash residue (v0.20 hardening) so
  * leaked residue cannot accumulate unbounded.
+ *
+ * The acquire NEVER surfaces a raw fs error (Windows hardening): every
+ * removal it performs (the stale steal, the reclaim sweep) is retried on
+ * the transient EPERM/EBUSY/EACCES with the same bounded treatment as the
+ * release, and a mkdir failure with one of those errnos — the delete-pending
+ * state a removed-but-still-open lock directory leaves on Windows, where
+ * mkdir fails with EPERM/EACCES instead of EEXIST — is treated as CONTENDED
+ * (the lock is still held): the wait loop continues and the acquire ends in
+ * the typed `lock_timeout`. Only a genuinely non-transient mkdir failure
+ * (ENOENT — the parent is gone, ENOSPC, EROFS...) still throws the typed
+ * `lock_error`. POSIX first-attempt behavior is unchanged.
  */
 export function acquireLockSync(lockPath: string): LockLease {
   reclaimStaleTrashSync(lockPath);
@@ -422,19 +490,42 @@ export function acquireLockSync(lockPath: string): LockLease {
   for (;;) {
     try {
       mkdirSync(lockPath);
-      return createLease(lockPath);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST" && !isTransientFsError(error)) {
         throw new FathomStoreError(
           `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
           "lock_error",
         );
       }
-      stealIfStaleSync(lockPath);
+      if (code === "EEXIST") {
+        stealIfStaleSync(lockPath);
+      }
+      // EEXIST (contended) or a transient EPERM/EBUSY/EACCES (Windows:
+      // delete-pending lock dir): the lock is contended or stale-but-
+      // unstealable — treat it as STILL HELD and keep waiting; the acquire
+      // ends in the typed lock_timeout, never a raw fs error.
       if (Date.now() >= deadline) {
         throw new FathomStoreError(`timed out acquiring lock ${lockPath}`, "lock_timeout");
       }
       sleepSync(LOCK_RETRY_MS);
+      continue;
+    }
+    // mkdir won the mutual exclusion: record the owner lease. A failure
+    // here is NOT a contention signal (this caller HOLDS the lock now): it
+    // surfaces as the typed lock_error — never a raw fs error, never treated
+    // as contended. (The bare lock is reclaimed as stale once its window
+    // passes; the owner-record failure inside createLease removes it.)
+    try {
+      return createLease(lockPath);
+    } catch (error) {
+      if (error instanceof FathomStoreError) {
+        throw error; // already typed (the owner-record failure)
+      }
+      throw new FathomStoreError(
+        `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
+        "lock_error",
+      );
     }
   }
 }
@@ -447,19 +538,39 @@ export async function acquireLock(lockPath: string): Promise<LockLease> {
     try {
       // mkdir is atomic: exactly one contender wins.
       await mkdir(lockPath);
-      return createLease(lockPath);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST" && !isTransientFsError(error)) {
         throw new FathomStoreError(
           `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
           "lock_error",
         );
       }
-      await stealIfStale(lockPath);
+      if (code === "EEXIST") {
+        await stealIfStale(lockPath);
+      }
+      // EEXIST (contended) or a transient EPERM/EBUSY/EACCES (Windows:
+      // delete-pending lock dir): treat the lock as STILL HELD and keep
+      // waiting; the acquire ends in the typed lock_timeout, never raw.
       if (Date.now() >= deadline) {
         throw new FathomStoreError(`timed out acquiring lock ${lockPath}`, "lock_timeout");
       }
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      continue;
+    }
+    // mkdir won: record the owner lease. A failure here is NOT a contention
+    // signal (this caller HOLDS the lock now): it surfaces as the typed
+    // lock_error — never a raw fs error. See acquireLockSync.
+    try {
+      return await createLease(lockPath);
+    } catch (error) {
+      if (error instanceof FathomStoreError) {
+        throw error; // already typed (the owner-record failure)
+      }
+      throw new FathomStoreError(
+        `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
+        "lock_error",
+      );
     }
   }
 }
@@ -577,7 +688,10 @@ function reclaimStaleTrashSync(lockPath: string): void {
       if (now - mtimeMs <= LOCK_STALE_MS) continue; // fresh: a concurrent release may still use it
       const lease = readLease(trash);
       if (lease !== null && lease.expires > now) continue; // live record: never destroy it
-      rmSync(trash, { recursive: true, force: true });
+      // Bounded retry of the removal (transient Windows errnos — an open
+      // handle on the trash dir); the result is ignored either way: the
+      // sweep is best-effort and NEVER propagates a raw fs error.
+      retryTransientSync(() => rmSync(trash, { recursive: true, force: true }));
     } catch {
       // best effort: unreclaimable residue never blocks a lock
     }
@@ -603,7 +717,9 @@ async function reclaimStaleTrash(lockPath: string): Promise<void> {
       if (now - mtimeMs <= LOCK_STALE_MS) continue;
       const lease = readLease(trash);
       if (lease !== null && lease.expires > now) continue;
-      await rm(trash, { recursive: true, force: true });
+      // Bounded retry (transient Windows errnos); best-effort: the sweep
+      // never propagates a raw fs error (see reclaimStaleTrashSync).
+      await retryTransient(() => rm(trash, { recursive: true, force: true }));
     } catch {
       // best effort: unreclaimable residue never blocks a lock
     }
