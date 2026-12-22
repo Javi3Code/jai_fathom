@@ -17,10 +17,11 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  rmdirSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { FathomStoreError, FathomValidationError } from "./errors.js";
@@ -29,7 +30,14 @@ import { formatValidationErrors, validateScene } from "./schema.js";
 import type { LegacyScene010, LegacyScene020, LegacyScene030, Scene } from "./types.js";
 import { upgradeScene } from "./upgrade.js";
 
-/** A lock older than this is considered stale and may be stolen. */
+/**
+ * A lock older than this is considered stale and may be stolen.
+ *
+ * Known limitation (time-based stale stealing): a holder that runs longer
+ * than this window can have its lock stolen, letting a second writer proceed
+ * concurrently. A lease-renewal or fencing-token scheme would be the complete
+ * fix; that is out of scope here.
+ */
 const LOCK_STALE_MS = 30_000;
 /** Give up acquiring a lock after this long. */
 const LOCK_TIMEOUT_MS = 10_000;
@@ -83,7 +91,9 @@ function stealIfStaleSync(lockPath: string): void {
       // Only an empty lock directory is removable; a held lock is not empty
       // in practice only if a holder wrote into it (we never do), so the
       // non-recursive rmdir fails safely when the lock is genuinely held.
-      rmSync(lockPath);
+      // (rmSync without recursive would throw EISDIR on ANY directory, so
+      // rmdirSync is the correct empty-dir-only removal.)
+      rmdirSync(lockPath);
     }
   } catch {
     // Lock vanished or is held; the retry loop handles both.
@@ -119,10 +129,16 @@ async function acquireLock(lockPath: string): Promise<void> {
       try {
         const { mtimeMs } = await stat(lockPath);
         if (Date.now() - mtimeMs > LOCK_STALE_MS) {
-          await rm(lockPath, { recursive: true, force: true });
+          // Only an empty lock directory is removable; a held lock is not empty
+          // in practice only if a holder wrote into it (we never do), so the
+          // non-recursive rmdir fails safely when the lock is genuinely held.
+          // Mirrors stealIfStaleSync (audit finding: the async steal must not
+          // use recursive+force removal; rm without recursive would throw
+          // EISDIR on ANY directory, so rmdir is the correct removal).
+          await rmdir(lockPath);
         }
       } catch {
-        // Lock vanished; retry the mkdir.
+        // Lock vanished or is held; the retry loop handles both.
       }
       if (Date.now() >= deadline) {
         throw new FathomStoreError(`timed out acquiring lock ${lockPath}`, "lock_timeout");
