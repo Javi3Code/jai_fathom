@@ -21,7 +21,10 @@
  *   file next to the lock (`<lock>.fence`), returned by acquire. The write
  *   path calls `assertLockCurrent` (or `writeAtomicChecked` in store.ts)
  *   BEFORE writing: a stale owner that lost the lease aborts with the typed
- *   `lock_lost` error instead of writing.
+ *   `lock_lost` error instead of writing. A MISSING/DAMAGED sidecar never
+ *   fails the live owner (v0.16): the owner record is the authority and the
+ *   sidecar is re-seeded to the holder's token; only a sidecar BELOW the
+ *   holder's token is a genuine staleness signal.
  * - RENEWAL: `renewLockSync`/`renewLock` (heartbeat) extend `expires` for a
  *   live holder — long operations renew so they are not stolen. Renewal by a
  *   non-owner throws `lock_lost` and leaves the holder's lease untouched.
@@ -31,9 +34,12 @@
  *   fix — it is what stops the A-deletes-B's-lock lost-write chain).
  * - STALE STEAL: only an EXPIRED lock is stolen — an owner record whose
  *   `expires` passed (dead lock: recursive removal is safe there), or a
- *   bare/legacy lock directory without an owner record past the mtime window
- *   (empty-directory-only removal, preserving the v0.11 non-recursive steal
- *   safety pin). A LIVE lock (owner record with a future `expires`) is NEVER
+ *   bare/legacy lock directory without an owner record past the mtime window.
+ *   A stale unowned directory is reclaimed when it is empty or holds only the
+ *   lock's own write remnants (temp files / malformed owner.json — the v0.16
+ *   wedging fix: a dead process's leftovers never lock out every writer);
+ *   foreign content keeps the v0.11 non-recursive steal safety (never
+ *   destroyed). A LIVE lock (owner record with a future `expires`) is NEVER
  *   stolen, regardless of mtime.
  *
  * mkdir remains the atomic mutual-exclusion primitive (exactly one contender
@@ -44,13 +50,14 @@ import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   rmdirSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { mkdir, rm, rmdir, stat } from "node:fs/promises";
+import { mkdir, readdir, rm, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FathomStoreError } from "./errors.js";
@@ -145,6 +152,25 @@ function readFenceToken(lockPath: string): number {
 }
 
 /**
+ * Read the fencing sidecar as a positive integer, or `null` when it is
+ * missing, empty or non-numeric. Unlike readFenceToken (which collapses
+ * every unreadable state to 0 for counter allocation), `null` lets the
+ * fencing check tell a DAMAGED sidecar (recoverable — the owner record is
+ * the authority) from a genuinely stale token (a real staleness signal).
+ */
+function readFenceTokenRaw(lockPath: string): number | null {
+  try {
+    const text = readFileSync(fenceFile(lockPath), "utf8").trim();
+    if (text === "") return null;
+    const value = Number(text);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return Math.floor(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Allocate the next fencing token (sidecar counter, strictly increasing).
  * Called only AFTER mkdir wins, so successful acquires are serialized by the
  * lock itself and the counter is monotonic across processes.
@@ -156,6 +182,56 @@ function nextFenceToken(lockPath: string): number {
 }
 
 /**
+ * True when a leftover inside a lock directory is a remnant of the lock's
+ * OWN owner-record writes — the record file itself (possibly malformed after
+ * a crash) or one of its atomic-write temp files (`owner.json.<pid>.<uuid>.tmp`,
+ * left behind when a process died between write and rename). Foreign content
+ * (anything else) is NOT a remnant: the v0.11 non-recursive steal safety
+ * still protects a stale directory holding foreign content.
+ */
+const LOCK_REMNANT_PATTERN =
+  /^owner\.json(\.[0-9]+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp)?$/;
+
+function isLockRemnant(name: string): boolean {
+  return LOCK_REMNANT_PATTERN.test(name);
+}
+
+/**
+ * Reclaim a stale lock directory that has NO valid owner record (v0.16
+ * hardening — the wedging fix). A crash mid-create can leave the directory
+ * non-empty (a temp remnant, or a malformed `owner.json`); the old
+ * empty-only rmdir then failed forever and every writer locked out until
+ * manual cleanup. The directory is reclaimed when EVERY entry is a lock
+ * remnant (the leftovers of a dead process's own writes); foreign content
+ * keeps the v0.11 safety — a stale directory holding foreign content is
+ * never destroyed (the writer times out instead).
+ */
+function reclaimUnownedLockSync(lockPath: string): boolean {
+  let entries: string[];
+  try {
+    entries = readdirSync(lockPath);
+  } catch {
+    return false; // vanished or unreadable: the retry loop handles both
+  }
+  if (entries.every(isLockRemnant)) {
+    // Empty (rmdir semantics) or lock-owned remnants only: safe to reclaim.
+    try {
+      rmSync(lockPath, { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  // Foreign content (v0.11 pin): empty-dir-only removal, never recursive.
+  try {
+    rmdirSync(lockPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Steal an EXPIRED lock (sync). Returns true when the lock was removed.
  *
  * - Owner record present and live (`expires` in the future): NEVER stolen,
@@ -163,9 +239,9 @@ function nextFenceToken(lockPath: string): number {
  * - Owner record present and expired: dead lock — recursive removal is safe
  *   there (the holder is gone; fencing protects it from writing anyway).
  * - Owner record missing (bare/legacy lock): steal only when the mtime is
- *   stale, and only an EMPTY directory is removable (rmdir semantics — the
- *   v0.11 non-recursive steal safety pin: a stale lock directory holding
- *   foreign content is never destroyed).
+ *   stale; the directory is then reclaimed when it is empty or holds only
+ *   the lock's own write remnants (v0.16 wedging fix), while foreign content
+ *   keeps the v0.11 non-recursive steal safety (never destroyed).
  */
 function stealIfStaleSync(lockPath: string): boolean {
   let mtimeMs: number;
@@ -188,14 +264,33 @@ function stealIfStaleSync(lockPath: string): boolean {
     }
   }
   if (now - mtimeMs > LOCK_STALE_MS) {
-    try {
-      rmdirSync(lockPath); // empty-dir-only removal (v0.11 pin)
-      return true;
-    } catch {
-      return false; // non-empty or vanished: the retry loop handles both
-    }
+    return reclaimUnownedLockSync(lockPath);
   }
   return false;
+}
+
+/** Async mirror of reclaimUnownedLockSync (same rules, awaitable removals). */
+async function reclaimUnownedLock(lockPath: string): Promise<boolean> {
+  let entries: string[];
+  try {
+    entries = await readdir(lockPath);
+  } catch {
+    return false;
+  }
+  if (entries.every(isLockRemnant)) {
+    try {
+      await rm(lockPath, { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    await rmdir(lockPath); // foreign content: empty-dir-only (v0.11 pin)
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Async mirror of stealIfStaleSync (same rules, awaitable removals). */
@@ -220,12 +315,7 @@ async function stealIfStale(lockPath: string): Promise<boolean> {
     }
   }
   if (now - mtimeMs > LOCK_STALE_MS) {
-    try {
-      await rmdir(lockPath); // empty-dir-only removal (v0.11 pin)
-      return true;
-    } catch {
-      return false;
-    }
+    return reclaimUnownedLock(lockPath);
   }
   return false;
 }
@@ -334,6 +424,51 @@ export async function renewLock(lockPath: string, lease: LockLease): Promise<voi
 }
 
 /**
+ * Renewal heartbeat interval: a third of the stale window, so a live holder
+ * renews well before its lease can expire (three missed beats would be
+ * needed to lose the lease).
+ */
+export const LOCK_RENEW_INTERVAL_MS = Math.floor(LOCK_STALE_MS / 3);
+
+/**
+ * Start a renewal heartbeat for a live holder (v0.16: the renewal wiring).
+ * Every `intervalMs` the lease's `expires` is extended, so a long operation
+ * is never stolen mid-flight. Returns a stop function; callers MUST stop it
+ * (the write paths do so in their `finally`).
+ *
+ * Cheap and bounded: one interval per operation, cleared when the operation
+ * ends. If the renewal fails (the lease is gone or belongs to another owner),
+ * the heartbeat stops itself quietly — it never throws into the timer and
+ * never writes; the operation's own fencing check (`assertLockCurrent`, via
+ * `writeAtomicChecked`) aborts it with the typed `lock_lost` error.
+ */
+export function startLeaseHeartbeat(
+  lockPath: string,
+  lease: LockLease,
+  intervalMs: number = LOCK_RENEW_INTERVAL_MS,
+): () => void {
+  let stopped = false;
+  const timer = setInterval(() => {
+    if (stopped) return;
+    try {
+      renewLockSync(lockPath, lease);
+    } catch {
+      // The lease is gone or was lost to another owner: stop heartbeating.
+      // The write path's fencing check aborts the operation (lock_lost).
+      stopped = true;
+      clearInterval(timer);
+    }
+  }, intervalMs);
+  // Never hold the event loop open just for a heartbeat.
+  const unref = (timer as unknown as { unref?: () => void }).unref;
+  if (typeof unref === "function") unref.call(timer);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
+/**
  * Ownership-checked release (sync): read `owner.json` and remove the lock
  * ONLY when the owner token matches. A stale owner's release (its lease was
  * stolen) leaves the live holder's lock untouched — the key fix for the
@@ -384,7 +519,19 @@ export function assertLockCurrent(lockPath: string, lease: LockLease): void {
       "lock_lost",
     );
   }
-  if (readFenceToken(lockPath) < lease.fencing) {
+  const fence = readFenceTokenRaw(lockPath);
+  if (fence === null) {
+    // The sidecar is missing or damaged (v0.16 hardening): the owner record
+    // above is the authority and this holder IS current — re-seed the
+    // sidecar to the holder's token (restoring monotonicity) instead of
+    // failing the live owner's own fencing check forever.
+    try {
+      atomicWriteFile(fenceFile(lockPath), String(lease.fencing));
+    } catch {
+      // best effort: the check passes either way
+    }
+  } else if (fence < lease.fencing) {
+    // A sidecar BELOW the holder's token is a genuine staleness signal.
     throw new FathomStoreError(
       `lock ${lockPath} fencing token is stale (${lease.fencing}): aborting the write`,
       "lock_lost",

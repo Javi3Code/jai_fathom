@@ -25,6 +25,7 @@ import {
   releaseLockSync,
   renewLock,
   renewLockSync,
+  startLeaseHeartbeat,
   type LockLease,
 } from "./lock.js";
 import { assertSceneIntegrity } from "./scene.js";
@@ -92,6 +93,7 @@ export const lockHelpers = {
   releaseLock,
   renewLockSync,
   renewLock,
+  startLeaseHeartbeat,
   assertLockCurrent,
   writeAtomic,
   writeAtomicChecked,
@@ -161,21 +163,27 @@ export function getScene(scenesDir: string, spaceId: string): Scene {
  * the stored file byte-identical (the write happens only after validation).
  * Concurrent calls for the same space serialize on the lease lock; neither
  * write is lost. A stored legacy scene is lifted to 0.4.0 on load, so the
- * write stores 0.4.0. Long-running operations may heartbeat with
- * `renewLock` (lock.ts) so the lease is not stolen mid-operation.
+ * write stores 0.4.0.
+ *
+ * Renewal heartbeat (v0.16): the mutate may be async (a `Promise<Scene>` is
+ * awaited), and a renewal heartbeat runs around the operation's lifetime — a
+ * long operation renews its lease periodically (`startLeaseHeartbeat`,
+ * lock.ts) so it is not stolen mid-flight. The heartbeat is cheap and
+ * bounded: one interval, stopped in the `finally`.
  */
 export async function updateScene(
   scenesDir: string,
   spaceId: string,
-  mutate: (scene: Scene) => Scene,
+  mutate: (scene: Scene) => Scene | Promise<Scene>,
 ): Promise<Scene> {
   mkdirSync(scenesDir, { recursive: true });
   const sceneFile = sceneFilePath(scenesDir, spaceId);
   const lock = lockPathFor(sceneFile);
   const lease = await acquireLock(lock);
+  const stopHeartbeat = startLeaseHeartbeat(lock, lease);
   try {
     const current = getScene(scenesDir, spaceId);
-    const next = mutate(current);
+    const next = await mutate(current);
     const result = validateScene(next);
     if (!result.valid) {
       throw new FathomValidationError(
@@ -187,6 +195,7 @@ export async function updateScene(
     writeAtomicChecked(lock, lease, sceneFile, next);
     return next;
   } finally {
+    stopHeartbeat();
     await releaseLock(lock, lease);
   }
 }

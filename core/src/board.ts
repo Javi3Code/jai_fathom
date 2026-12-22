@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { FathomIntegrityError, FathomStoreError, FathomValidationError } from "./errors.js";
+import { startLeaseHeartbeat } from "./lock.js";
 import { documentLockPath, lockHelpers } from "./store.js";
 import { formatValidationErrors, validateBoard } from "./schema.js";
 import { upgradeBoard } from "./upgrade.js";
@@ -405,23 +406,28 @@ export function getBoard(scenesDir: string): Board {
  * release (async form, mirrors updateScene). The load step lifts a stored
  * 0.2.0 board to 0.3.0 in memory (getBoard), so the next write stores 0.3.0.
  * An invalid mutate result throws and leaves the stored board byte-identical;
- * concurrent calls serialize on the board lease lock.
+ * concurrent calls serialize on the board lease lock. The mutate may be
+ * async, and a renewal heartbeat runs around the operation's lifetime (v0.16,
+ * `startLeaseHeartbeat`): a long board operation renews its lease so it is
+ * not stolen mid-flight.
  */
 export async function updateBoard(
   scenesDir: string,
-  mutate: (board: Board) => Board,
+  mutate: (board: Board) => Board | Promise<Board>,
 ): Promise<Board> {
   mkdirSync(scenesDir, { recursive: true });
   const boardFile = boardFilePath(scenesDir);
   const lock = documentLockPath(boardFile);
   const lease = await lockHelpers.acquireLock(lock);
+  const stopHeartbeat = startLeaseHeartbeat(lock, lease);
   try {
     const current = getBoard(scenesDir);
-    const next = mutate(current);
+    const next = await mutate(current);
     validateBoardOrThrow(next, "mutate produced an invalid board; stored file left untouched");
     lockHelpers.writeAtomicChecked(lock, lease, boardFile, next);
     return next;
   } finally {
+    stopHeartbeat();
     await lockHelpers.releaseLock(lock, lease);
   }
 }
