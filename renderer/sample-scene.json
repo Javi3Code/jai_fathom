@@ -1,0 +1,228 @@
+{
+  "scene_id": "scn:95716c59-6d5a-489d-bd4f-625f67acc348",
+  "schema_version": "0.6.0",
+  "space_id": "page:fathom-demo",
+  "visual_layer": {
+    "elements": {}
+  },
+  "semantic_layer": {
+    "nodes": [
+      {
+        "id": "el:vision",
+        "semantic_type": "concept",
+        "title": "FATHOM vision",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.129Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "nodes",
+        "key": "V1"
+      },
+      {
+        "id": "el:canvas-core",
+        "semantic_type": "component",
+        "title": "Canvas core",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "nodes",
+        "key": "C1"
+      },
+      {
+        "id": "el:agent-loop",
+        "semantic_type": "system",
+        "title": "Agent loop",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "nodes",
+        "key": "S1"
+      },
+      {
+        "id": "el:adr-renderer",
+        "semantic_type": "task",
+        "title": "Renderer ADR",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "nodes",
+        "key": "T1"
+      }
+    ],
+    "edges": [
+      {
+        "id": "el:e-dep",
+        "semantic_type": "dependency",
+        "title": "depends on",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "edges",
+        "source": "el:canvas-core",
+        "target": "el:vision",
+        "relation": "dependency"
+      },
+      {
+        "id": "el:e-comm",
+        "semantic_type": "communication",
+        "title": "proposes to",
+        "provenance": {
+          "kind": "agent",
+          "origin": "fathom-agent"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "edges",
+        "source": "el:agent-loop",
+        "target": "el:vision",
+        "relation": "communication"
+      }
+    ],
+    "containers": [],
+    "documents": [
+      {
+        "id": "el:odd-doc",
+        "semantic_type": "spec",
+        "title": "odd/tasks/fathom-planteamiento.md",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "documents"
+      }
+    ],
+    "media": [],
+    "agent_actions": [
+      {
+        "id": "el:6eeab47f-4caa-4956-9460-f23a1ba07d5b",
+        "category": "agent_actions",
+        "semantic_type": "proposal",
+        "title": "Create node 'Proposal gate' (task) anchored to V1",
+        "provenance": {
+          "kind": "agent",
+          "origin": "fathom-agent"
+        },
+        "created_at": "2026-12-22T17:01:30.175Z",
+        "proposal_id": "prp:b94cb422-a6c5-4ff7-ad46-3962d13625aa",
+        "state": "pending",
+        "change_kind": "create",
+        "target": "V1",
+        "preview": "Create node 'Proposal gate' (task) anchored to V1",
+        "origin": "fathom-agent",
+        "payload": {
+          "category": "nodes",
+          "input": {
+            "semantic_type": "task",
+            "title": "Proposal gate",
+            "provenance": {
+              "kind": "agent",
+              "origin": "fathom-agent"
+            }
+          }
+        }
+      }
+    ],
+    "comments": [
+      {
+        "id": "el:note-1",
+        "semantic_type": "note",
+        "title": "note",
+        "provenance": {
+          "kind": "agent",
+          "origin": "fathom-agent"
+        },
+        "provenance_trace": {
+          "source_kind": "manual",
+          "created_at": "2026-12-22T17:01:30.130Z"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "category": "comments",
+        "anchor": "el:vision",
+        "body": "Start messy, end designed."
+      }
+    ],
+    "keys": {
+      "counters": {
+        "V": 1,
+        "C": 1,
+        "S": 1,
+        "T": 1
+      },
+      "tombstones": {},
+      "aliases": []
+    },
+    "relations": [
+      {
+        "relation_id": "relrec:829b0b9f-859a-4561-98ac-5cfc3b1464de",
+        "rel_type": "rel:claim-evidence",
+        "source": "el:odd-doc",
+        "target": "el:vision",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "label": "evidence"
+      },
+      {
+        "relation_id": "relrec:4705adaa-d034-43d1-a9c8-6b0c5ade1cc6",
+        "rel_type": "rel:derives",
+        "source": "el:adr-renderer",
+        "target": "el:canvas-core",
+        "provenance": {
+          "kind": "human",
+          "origin": "javi"
+        },
+        "created_at": "2026-12-22T17:01:30.130Z",
+        "label": "derives from",
+        "crystallization": {
+          "crystallized_at": "2026-12-22T17:01:30.174Z",
+          "evidence": [
+            {
+              "command_id": "clog:sample-0001",
+              "observed_at": "2026-12-22T00:00:00.000Z"
+            }
+          ],
+          "state": "crystal"
+        }
+      }
+    ]
+  }
+}
