@@ -309,7 +309,7 @@ export function recordCommand(scenesDir: string, input: RecordCommandInput): Com
   mkdirSync(scenesDir, { recursive: true });
   const logFile = commandLogFilePath(scenesDir);
   const lock = documentLockPath(logFile);
-  lockHelpers.acquireLockSync(lock);
+  const lease = lockHelpers.acquireLockSync(lock);
   try {
     const log = readLogOrEmpty(logFile);
     const commandId = input.command_id !== undefined ? input.command_id : `clog:${randomUUID()}`;
@@ -325,10 +325,10 @@ export function recordCommand(scenesDir: string, input: RecordCommandInput): Com
       recorded_at: new Date().toISOString(),
     };
     log.entries.push(entry);
-    lockHelpers.writeAtomic(logFile, log);
+    lockHelpers.writeAtomicChecked(lock, lease, logFile, log);
     return entry;
   } finally {
-    lockHelpers.releaseLockSync(lock);
+    lockHelpers.releaseLockSync(lock, lease);
   }
 }
 
@@ -617,7 +617,7 @@ export function compactCommandLog(
   }
 
   const lock = documentLockPath(logFile);
-  lockHelpers.acquireLockSync(lock);
+  const lease = lockHelpers.acquireLockSync(lock);
   try {
     // v0.10 T1 (A3): the anchor scan (S4) runs UNDER the log lock. The
     // previous pre-lock scan was a TOCTOU window: a concurrent scene write
@@ -655,7 +655,7 @@ export function compactCommandLog(
     // keeps the STORED schema_version (a foreign log is never relabeled by
     // the compaction — the same respect as the append path).
     if (removed > 0) {
-      lockHelpers.writeAtomic(logFile, { schema_version: log.schema_version, entries: kept });
+      lockHelpers.writeAtomicChecked(lock, lease, logFile, { schema_version: log.schema_version, entries: kept });
     }
     return {
       keep,
@@ -665,6 +665,6 @@ export function compactCommandLog(
       total_after: kept.length,
     };
   } finally {
-    lockHelpers.releaseLockSync(lock);
+    lockHelpers.releaseLockSync(lock, lease);
   }
 }

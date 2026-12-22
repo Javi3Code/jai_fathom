@@ -356,21 +356,22 @@ function validateBoardOrThrow(board: Board, prefix: string): void {
 }
 
 /**
- * Validate then write the board atomically under a lock (same discipline as
- * the scene store, INV-13). Throws FathomValidationError when the document
- * does not satisfy the board schema and FathomIntegrityError when it is not
- * referentially integral; nothing is written in either case.
+ * Validate then write the board atomically under the shared lease lock
+ * (same discipline as the scene store, INV-13 / v0.15: owner token + fencing
+ * token + ownership-checked release). Throws FathomValidationError when the
+ * document does not satisfy the board schema and FathomIntegrityError when it
+ * is not referentially integral; nothing is written in either case.
  */
 export function saveBoard(scenesDir: string, board: Board): void {
   validateBoardOrThrow(board, "refusing to write invalid board");
   mkdirSync(scenesDir, { recursive: true });
   const boardFile = boardFilePath(scenesDir);
   const lock = documentLockPath(boardFile);
-  lockHelpers.acquireLockSync(lock);
+  const lease = lockHelpers.acquireLockSync(lock);
   try {
-    lockHelpers.writeAtomic(boardFile, board);
+    lockHelpers.writeAtomicChecked(lock, lease, boardFile, board);
   } finally {
-    lockHelpers.releaseLockSync(lock);
+    lockHelpers.releaseLockSync(lock, lease);
   }
 }
 
@@ -400,11 +401,11 @@ export function getBoard(scenesDir: string): Board {
 }
 
 /**
- * Lock -> load -> mutate -> validate -> atomic write -> release (async form,
- * mirrors updateScene). The load step lifts a stored 0.2.0 board to 0.3.0 in
- * memory (getBoard), so the next write stores 0.3.0. An invalid mutate result
- * throws and leaves the stored board byte-identical; concurrent calls
- * serialize on the board lock.
+ * Lease -> load -> mutate -> validate -> fencing-checked atomic write ->
+ * release (async form, mirrors updateScene). The load step lifts a stored
+ * 0.2.0 board to 0.3.0 in memory (getBoard), so the next write stores 0.3.0.
+ * An invalid mutate result throws and leaves the stored board byte-identical;
+ * concurrent calls serialize on the board lease lock.
  */
 export async function updateBoard(
   scenesDir: string,
@@ -413,14 +414,14 @@ export async function updateBoard(
   mkdirSync(scenesDir, { recursive: true });
   const boardFile = boardFilePath(scenesDir);
   const lock = documentLockPath(boardFile);
-  await lockHelpers.acquireLock(lock);
+  const lease = await lockHelpers.acquireLock(lock);
   try {
     const current = getBoard(scenesDir);
     const next = mutate(current);
     validateBoardOrThrow(next, "mutate produced an invalid board; stored file left untouched");
-    lockHelpers.writeAtomic(boardFile, next);
+    lockHelpers.writeAtomicChecked(lock, lease, boardFile, next);
     return next;
   } finally {
-    await lockHelpers.releaseLock(lock);
+    await lockHelpers.releaseLock(lock, lease);
   }
 }

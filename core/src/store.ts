@@ -1,48 +1,36 @@
 /**
  * Scene persistence (INV-13): validate before writing, atomic writes
- * (temp file + rename) under a mkdir-based lock with stale-safe retry.
+ * (temp file + rename) under the shared lease-based lock (core/src/lock.ts,
+ * contract v0.15): owner token + fencing token + renewal + ownership-checked
+ * release. The lock discipline lives in lock.ts and is shared with the board
+ * store (board.ts) and the command log (command-log.ts) so every document
+ * follows one discipline (INV-13).
  *
  * File naming is frozen: `<scenesDir>/<encodeURIComponent(spaceId)>.json`.
  *
  * Contract v0.4: reads upgrade a stored 0.1.0, 0.2.0 or 0.3.0 scene to 0.4.0
  * on the fly (upgradeScene — the lift adds the typed relations collection
- * empty) and writes always store 0.4.0. The lock and atomic-write helpers are
- * shared with the board store (board.ts) so both documents follow one
- * discipline (INV-13).
+ * empty) and writes always store 0.4.0.
  */
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  rmdirSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { mkdir, rm, rmdir, stat } from "node:fs/promises";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { FathomStoreError, FathomValidationError } from "./errors.js";
+import {
+  acquireLock,
+  acquireLockSync,
+  assertLockCurrent,
+  releaseLock,
+  releaseLockSync,
+  renewLock,
+  renewLockSync,
+  type LockLease,
+} from "./lock.js";
 import { assertSceneIntegrity } from "./scene.js";
 import { formatValidationErrors, validateScene } from "./schema.js";
 import type { LegacyScene010, LegacyScene020, LegacyScene030, Scene } from "./types.js";
 import { upgradeScene } from "./upgrade.js";
-
-/**
- * A lock older than this is considered stale and may be stolen.
- *
- * Known limitation (time-based stale stealing): a holder that runs longer
- * than this window can have its lock stolen, letting a second writer proceed
- * concurrently. A lease-renewal or fencing-token scheme would be the complete
- * fix; that is out of scope here.
- */
-const LOCK_STALE_MS = 30_000;
-/** Give up acquiring a lock after this long. */
-const LOCK_TIMEOUT_MS = 10_000;
-/** Retry interval while waiting for a lock. */
-const LOCK_RETRY_MS = 25;
 
 /** Frozen file naming: encodeURIComponent(spaceId) + ".json". */
 export function sceneFilePath(scenesDir: string, spaceId: string): string {
@@ -53,115 +41,9 @@ function lockPathFor(sceneFile: string): string {
   return `${sceneFile}.lock`;
 }
 
-/** Internal (shared with board.ts, not part of the public API): lock path of a document file. */
+/** Internal (shared with board.ts/command-log.ts, not part of the public API): lock path of a document file. */
 export function documentLockPath(documentFile: string): string {
   return lockPathFor(documentFile);
-}
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-function acquireLockSync(lockPath: string): void {
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  for (;;) {
-    try {
-      mkdirSync(lockPath);
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw new FathomStoreError(
-          `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
-          "lock_error",
-        );
-      }
-      stealIfStaleSync(lockPath);
-      if (Date.now() >= deadline) {
-        throw new FathomStoreError(`timed out acquiring lock ${lockPath}`, "lock_timeout");
-      }
-      sleepSync(LOCK_RETRY_MS);
-    }
-  }
-}
-
-function stealIfStaleSync(lockPath: string): void {
-  try {
-    const { mtimeMs } = statSync(lockPath);
-    if (Date.now() - mtimeMs > LOCK_STALE_MS) {
-      // Only an empty lock directory is removable; a held lock is not empty
-      // in practice only if a holder wrote into it (we never do), so the
-      // non-recursive rmdir fails safely when the lock is genuinely held.
-      // (rmSync without recursive would throw EISDIR on ANY directory, so
-      // rmdirSync is the correct empty-dir-only removal.)
-      rmdirSync(lockPath);
-    }
-  } catch {
-    // Lock vanished or is held; the retry loop handles both.
-  }
-}
-
-// rmSync is only ever used on the lock directory itself; the sync/async
-// split keeps saveScene synchronous and updateScene awaitable.
-
-/** Internal (shared with board.ts, not part of the public API). */
-export const lockHelpers = {
-  acquireLockSync,
-  releaseLockSync,
-  acquireLock,
-  releaseLock,
-  writeAtomic,
-};
-
-async function acquireLock(lockPath: string): Promise<void> {
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  for (;;) {
-    try {
-      // mkdir is atomic: exactly one contender wins.
-      await mkdir(lockPath);
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw new FathomStoreError(
-          `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
-          "lock_error",
-        );
-      }
-      try {
-        const { mtimeMs } = await stat(lockPath);
-        if (Date.now() - mtimeMs > LOCK_STALE_MS) {
-          // Only an empty lock directory is removable; a held lock is not empty
-          // in practice only if a holder wrote into it (we never do), so the
-          // non-recursive rmdir fails safely when the lock is genuinely held.
-          // Mirrors stealIfStaleSync (audit finding: the async steal must not
-          // use recursive+force removal; rm without recursive would throw
-          // EISDIR on ANY directory, so rmdir is the correct removal).
-          await rmdir(lockPath);
-        }
-      } catch {
-        // Lock vanished or is held; the retry loop handles both.
-      }
-      if (Date.now() >= deadline) {
-        throw new FathomStoreError(`timed out acquiring lock ${lockPath}`, "lock_timeout");
-      }
-      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
-    }
-  }
-}
-
-async function releaseLock(lockPath: string): Promise<void> {
-  try {
-    await rm(lockPath, { recursive: true, force: true });
-  } catch {
-    // Best effort; a stale lock is stolen by the next writer.
-  }
-}
-
-function releaseLockSync(lockPath: string): void {
-  try {
-    rmSync(lockPath, { recursive: true, force: true });
-  } catch {
-    // Best effort.
-  }
 }
 
 function writeAtomic(sceneFile: string, value: unknown): void {
@@ -179,6 +61,41 @@ function writeAtomic(sceneFile: string, value: unknown): void {
     throw new FathomStoreError(`atomic write failed: ${(error as Error).message}`, "write_error");
   }
 }
+
+/**
+ * The checked document write (v0.15): verify the lease is still current
+ * (owner + fencing — `assertLockCurrent`) BEFORE the atomic write, so a stale
+ * owner that lost the lease aborts with the typed `lock_lost` error instead
+ * of writing. Every document write path (scene, board, command log) goes
+ * through this one function.
+ */
+function writeAtomicChecked(
+  lockPath: string,
+  lease: LockLease,
+  documentFile: string,
+  value: unknown,
+): void {
+  assertLockCurrent(lockPath, lease);
+  writeAtomic(documentFile, value);
+}
+
+/**
+ * Internal (shared with board.ts/command-log.ts, not part of the public API):
+ * the shared lock discipline (lease lock from lock.ts) plus the atomic
+ * document write helpers. Consumers acquire a lease, write through
+ * `writeAtomicChecked` (fencing-checked) and release with the lease handle.
+ */
+export const lockHelpers = {
+  acquireLockSync,
+  releaseLockSync,
+  acquireLock,
+  releaseLock,
+  renewLockSync,
+  renewLock,
+  assertLockCurrent,
+  writeAtomic,
+  writeAtomicChecked,
+};
 
 /**
  * Validate then write a scene atomically under a lock. A stored 0.1.0, 0.2.0
@@ -204,11 +121,11 @@ export function saveScene(
   mkdirSync(scenesDir, { recursive: true });
   const sceneFile = sceneFilePath(scenesDir, upgraded.space_id);
   const lock = lockPathFor(sceneFile);
-  acquireLockSync(lock);
+  const lease = acquireLockSync(lock);
   try {
-    writeAtomic(sceneFile, upgraded);
+    writeAtomicChecked(lock, lease, sceneFile, upgraded);
   } finally {
-    releaseLockSync(lock);
+    releaseLockSync(lock, lease);
   }
 }
 
@@ -238,13 +155,14 @@ export function getScene(scenesDir: string, spaceId: string): Scene {
 }
 
 /**
- * Lock -> load -> mutate -> validate -> atomic write -> release.
+ * Lease -> load -> mutate -> validate -> fencing-checked atomic write -> release.
  *
  * An invalid mutate result (schema or referential integrity) throws and leaves
  * the stored file byte-identical (the write happens only after validation).
- * Concurrent calls for the same space serialize on the lock; neither write is
- * lost. A stored legacy scene is lifted to 0.4.0 on load, so the write stores
- * 0.4.0.
+ * Concurrent calls for the same space serialize on the lease lock; neither
+ * write is lost. A stored legacy scene is lifted to 0.4.0 on load, so the
+ * write stores 0.4.0. Long-running operations may heartbeat with
+ * `renewLock` (lock.ts) so the lease is not stolen mid-operation.
  */
 export async function updateScene(
   scenesDir: string,
@@ -254,7 +172,7 @@ export async function updateScene(
   mkdirSync(scenesDir, { recursive: true });
   const sceneFile = sceneFilePath(scenesDir, spaceId);
   const lock = lockPathFor(sceneFile);
-  await acquireLock(lock);
+  const lease = await acquireLock(lock);
   try {
     const current = getScene(scenesDir, spaceId);
     const next = mutate(current);
@@ -266,9 +184,9 @@ export async function updateScene(
       );
     }
     assertSceneIntegrity(next);
-    writeAtomic(sceneFile, next);
+    writeAtomicChecked(lock, lease, sceneFile, next);
     return next;
   } finally {
-    await releaseLock(lock);
+    await releaseLock(lock, lease);
   }
 }
