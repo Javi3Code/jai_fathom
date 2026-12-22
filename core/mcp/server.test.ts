@@ -733,6 +733,12 @@ afterAll(async () => {
 });
 
 describe("frozen tool surface", () => {
+  it("the frozen surface is exactly 40 tools (explicit count pin — the 35/36/37 counts in the docs are historical per-version stage counts, not the current surface)", async () => {
+    expect(FROZEN_TOOLS).toHaveLength(40);
+    const { tools } = await client.listTools();
+    expect(tools).toHaveLength(40);
+  });
+
   it("tools/list exposes exactly the frozen tool set (the 22 frozen tools plus the v0.6 _inbox_list, _session_steer, _session_variants and _board_pulse, the v0.8 _command_log and _relation_list, the v0.8 T3 _delegation_add, _delegation_remove, _handoff_propose and _handoff_decide, the v0.9 T1 _scene_history, the v0.9 T2 _priority_set, the v0.9 T3 _relation_crystallize and the v0.9 T4 _routine_list, _routine_set and _command_log_compact) with the frozen input shapes", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...FROZEN_TOOLS].sort());

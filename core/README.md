@@ -16,8 +16,16 @@ the **navigable version chain** on the command-log spine, **crystallization with
 (scene contract **0.6.0**), the **routine ledger** (recurring proposal patterns become
 draft routines promoted after two successes) and **REM compaction** (anchor-preserving
 bounded retention of the command log) —, and an
-**MCP surface** so other
+**MCP surface** — currently a **frozen 40-tool surface** (frozen in v0.10) — so other
 agents and tools can embed the board.
+
+> **Tool-count note (surface evolution).** Every tool count in the version
+> sections below is a **historical stage count** — the size of the MCP surface
+> when that version shipped, never the current size. The surface grew
+> 21 (v0.3) → 22 (v0.4) → 23–26 (v0.6) → 27–34 (v0.8) → 35–40 (v0.9: T1 → 35,
+> T2 → 36, T3 → 37, T4 → 40) and **v0.10 froze it at 40 tools**. The current
+> frozen surface is exactly **40 tools**, pinned by an explicit count assertion
+> in `core/mcp/server.test.ts`.
 
 This package is also usable as a plain library: import it, build and mutate scenes with
 pure functions, manage the board, persist them through the atomic locked stores, and
@@ -56,7 +64,8 @@ carry the matching id (`ses:`/`prp:`/`clog:` grammars — `SESSION_ID_PATTERN`,
   `source_id` pairing (`$defs.provenance_trace` if/then, the board-schema
   event-pairing precedent) and the domain guard `validateProvenanceTrace`
   mirrors it (typed code `invalid_provenance_trace`).
-- **Version chain** (`_scene_history`, the surface is now **35 tools**): a
+- **Version chain** (`_scene_history`, the surface is now **35 tools** — a
+  historical stage count at v0.9 T1; the current frozen surface is **40 tools**): a
   read-only, bounded tool returning the navigable history of a whole scene or
   one element — every semantic element and every typed relation (category
   `relation`) with its `provenance_trace` (`null` when absent), oldest-first
@@ -85,8 +94,9 @@ constraints, and work carries declared speed classes (arXiv 2607.25076 /
 2608.03214). FATHOM routes events by severity (v0.8 T4) but had no urgency
 class or budget notion; T2 adds both as cheap, additive state — the scene
 schema stays `0.5.0` (no scene changes), board.json gains additive optional
-fields only, and the 35 frozen tools keep their exact shape (`_priority_set`
-is the additive **36th** tool):
+fields only, and the 35 frozen tools (historical stage counts at this point —
+the current frozen surface is **40 tools**) keep their exact shape
+(`_priority_set` is the additive **36th** tool):
 
 - **Priority class** (additive optional field, S2/S3): `priority:
   realtime|soft|deferred` (`PRIORITY_CLASSES`) on handoffs
@@ -144,8 +154,8 @@ progressive-disclosure pattern (Trace → Unit → Crystal): observed scene
 patterns get promoted into typed relations **with evidence**, so the semantic
 layer accumulates audited knowledge instead of raw edges. The scene contract
 bumps to **0.6.0** with upgrade on read, and the surface gains the additive
-**37th** tool `_relation_crystallize` (the 36 frozen tools keep their exact
-shape):
+**37th** tool `_relation_crystallize` (the 36 frozen tools — historical stage
+counts; the current frozen surface is **40 tools** — keep their exact shape):
 
 - **Crystallization record** (additive optional field on relations, S2):
   `crystallization: { crystallized_at, evidence: [{ command_id, observed_at? }],
@@ -195,7 +205,8 @@ T1 — **anchor-preserving**, never blind truncation. The scene contract stays
 **0.6.0** (T4 makes no scene changes); board.json gains the additive optional
 `routines[]` field (S3: stored boards stay valid) and the surface gains the
 additive **38th–40th** tools `_routine_list`, `_routine_set` and
-`_command_log_compact` (the 37 frozen tools keep their exact shape):
+`_command_log_compact` (the 37 frozen tools — a historical stage count; the
+current frozen surface is **40 tools** — keep their exact shape):
 
 - **Routine record** (additive optional board field, S2/S3): `board.routines[]`
   — `{ routine_id: "rtn:<uuid>", pattern_key, state: draft|active,
@@ -234,7 +245,8 @@ additive **38th–40th** tools `_routine_list`, `_routine_set` and
   — `{ routines: [...], total }` with an optional `state` filter (`draft|active`;
   the domain owns the enum). The ledger is also visible in the board document
   (`_board_get`, the additive `routines[]` field).
-- **REM compaction** (`_command_log_compact`, the 40th tool): the bounded
+- **REM compaction** (`_command_log_compact`, the 40th tool — with it the
+  surface reaches **40 tools**, the current frozen surface frozen in v0.10): the bounded
   retention the append-only log lacked since v0.8 T1 — keep the last `keep`
   entries (integer 1..500, default **100**) **PLUS every provenance anchor**:
   entries referenced by a crystallization `evidence[].command_id` or by a
@@ -1723,9 +1735,10 @@ precedence in its tool row (one-way `already_crystallized`, whole-log
 
 ### Tools and exact input properties (frozen, 40 tools)
 
-The 37 tools of v0.8 / v0.9 T1–T3 keep their exact frozen shape; the three
-**v0.9 T4** tools (`_routine_list`, `_routine_set`, `_command_log_compact`) are
-additive (S3: the frozen surface is untouched).
+The 37 tools of v0.8 / v0.9 T1–T3 (a historical stage count at v0.9 T3) keep
+their exact frozen shape; the three **v0.9 T4** tools (`_routine_list`,
+`_routine_set`, `_command_log_compact`) are additive (S3: the frozen surface is
+untouched) and complete the current frozen **40-tool** surface.
 
 | Tool | Input properties | Result |
 | --- | --- | --- |
