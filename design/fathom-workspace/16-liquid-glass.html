@@ -1,0 +1,809 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Liquid Glass · el vidrio marca la capa funcional</title>
+<meta name="description" content="Dirección Liquid Glass para FATHOM: el vidrio líquido marca la capa funcional (chrome, presencia de agente, puertas de decisión) mientras el lienzo semántico permanece nítido. Tres marcos 1440×900.">
+<style>
+  :root{
+    --canvas:#0B0E13; --page:#07090D; --surface:#141A22; --well:#1C242E;
+    --ink:#E9EEF5; --muted:#9AA7B7; --key:#B4C0D0;
+    --accent:#5AC8B0; --accent-soft:#12302B;
+    --run:#E0A45C; --run-soft:#2C2214; --run-ink:#F4D6AC;
+    --explore:#6E9BF0; --rejected:#8B96A5;
+    --violet:#8F7CFF; --violet-ink:#C6BBFF; --violet-fill:#1B1735;
+    --fs-body:15px; --fs-meta:13px; --fs-label:13px; --fs-title:32px;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+    --ease:cubic-bezier(.2,.7,.2,1);
+    /* liquid glass recipe: tint + blur + saturate + hairline + shadow */
+    --g-tint:rgb(255 255 255 / .10);
+    --g-tint-strong:rgb(255 255 255 / .14);
+    --g-blur:blur(16px) saturate(140%);
+    --g-blur-side:blur(18px) saturate(150%);
+    --g-blur-card:blur(14px) saturate(140%);
+    --g-blur-clear:blur(22px) saturate(160%);
+    --g-hairline:rgb(255 255 255 / .22);
+    --g-shadow:0 8px 32px rgb(0 0 0 / .35);
+    --g-dim:rgb(7 9 13 / .35);
+    --g-violet:rgb(143 124 255 / .16);
+    --g-violet-hair:rgb(143 124 255 / .50);
+    --g-solid:#171D26;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:var(--page);color:var(--ink);font-family:var(--sans);font-size:var(--fs-body);line-height:1.5}
+  body{padding:28px}
+  .wrap{max-width:1500px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+  .kicker{font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  h1{font-size:var(--fs-title);line-height:1.15;letter-spacing:-.02em;margin-top:8px;max-width:22ch}
+  .lede{color:var(--muted);max-width:72ch;margin-top:10px}
+  .frame{width:100%;max-width:1440px;height:900px;position:relative;overflow:hidden;border-radius:20px;
+    background:var(--canvas);box-shadow:0 0 0 1px #2A3442,0 24px 64px rgb(0 0 0 / .5)}
+  .frame-cap{position:absolute;left:24px;top:14px;z-index:40;font-family:var(--mono);font-size:var(--fs-label);
+    color:var(--muted);letter-spacing:.06em}
+  .stage{position:absolute;inset:0;display:grid;background:var(--canvas);
+    background-image:radial-gradient(rgb(255 255 255 / .05) 1px,transparent 1px);background-size:24px 24px}
+  /* ---------- liquid glass material ---------- */
+  .glass{position:relative;background:var(--g-tint);-webkit-backdrop-filter:var(--g-blur);backdrop-filter:var(--g-blur);
+    border:1px solid var(--g-hairline);box-shadow:var(--g-shadow);border-radius:16px}
+  .glass--side{-webkit-backdrop-filter:var(--g-blur-side);backdrop-filter:var(--g-blur-side);background:var(--g-tint-strong)}
+  .glass--card{-webkit-backdrop-filter:var(--g-blur-card);backdrop-filter:var(--g-blur-card)}
+  .glass--clear{background:var(--g-dim);-webkit-backdrop-filter:var(--g-blur-clear);backdrop-filter:var(--g-blur-clear)}
+  .glass--violet{background:var(--g-violet);border-color:var(--g-violet-hair)}
+  /* inner illumination: spreads from the point of contact onto nearby glass */
+  .glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;
+    background:radial-gradient(240px circle at var(--ix,50%) var(--iy,-30%),rgb(255 255 255 / .16),transparent 65%);
+    transition:opacity .24s var(--ease)}
+  .glass.is-lit::after{opacity:1}
+  /* solid fallback when backdrop-filter is unsupported */
+  @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    .glass,.glass--side,.glass--card,.glass--clear,.glass--violet{background:var(--g-solid)}
+  }
+  /* Apple modifiers, automatic */
+  @media (prefers-reduced-transparency:reduce){
+    .glass,.glass--side,.glass--card,.glass--clear,.glass--violet{background:#1A212B;-webkit-backdrop-filter:none;backdrop-filter:none}
+  }
+  @media (prefers-contrast:more){
+    .glass,.glass--side,.glass--card,.glass--clear,.glass--violet{background:#0B0E13;border-color:#E9EEF5;box-shadow:none}
+  }
+  /* user-facing material control: glass -> solid */
+  body[data-material="solid"] .glass,body[data-material="solid"] .glass--side,
+  body[data-material="solid"] .glass--card,body[data-material="solid"] .glass--clear,
+  body[data-material="solid"] .glass--violet{background:var(--g-solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+  /* ---------- shared atoms ---------- */
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-height:48px;min-width:48px;border-radius:12px}
+  a{color:var(--accent)}
+  :is(button,a,input,[tabindex]):focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:12px}
+  .chip{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 14px;border-radius:999px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;color:var(--ink);font-size:var(--fs-meta);white-space:nowrap}
+  .chip i{width:8px;height:8px;border-radius:50%;flex:none}
+  .chip.is-acc{background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+  .chip.is-run{background:var(--run-soft);box-shadow:0 0 0 1px var(--run);color:var(--run-ink)}
+  .chip.is-vio{background:var(--violet-fill);box-shadow:0 0 0 1.5px var(--violet);color:var(--violet-ink)}
+  .chip.is-dim{color:var(--muted)}
+  .mono{font-family:var(--mono)}
+  .muted{color:var(--muted)}
+  .seg{display:inline-flex;gap:4px;padding:4px;border-radius:999px;background:var(--well);box-shadow:0 0 0 1px #2A3442}
+  .seg button{min-height:48px;padding:0 14px;border-radius:999px;font-size:var(--fs-meta);color:var(--muted)}
+  .seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .note{font-size:var(--fs-meta);color:var(--muted);max-width:78ch}
+  .sec-head{font-size:20px;font-weight:600;letter-spacing:-.02em;margin:4px 0 10px;max-width:60ch}
+  /* ---------- frame 1: workspace ---------- */
+  .f1{grid-template-columns:264px minmax(0,1fr) 300px;grid-template-rows:56px minmax(0,1fr) auto;gap:12px;padding:12px}
+  .topbar{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 14px;border-radius:14px}
+  .brand{display:inline-flex;align-items:center;gap:10px;font-family:var(--mono);font-size:var(--fs-meta);letter-spacing:.08em}
+  .brand i{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+  .crumb{font-family:var(--mono);font-size:var(--fs-meta);color:var(--muted)}
+  .crumb b{color:var(--ink);font-weight:600}
+  .topbar .spacer{flex:1}
+  .sidebar{grid-row:2;display:flex;flex-direction:column;gap:6px;padding:14px;border-radius:16px;overflow:hidden}
+  .side-cap{font-family:var(--mono);font-size:var(--fs-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .side-row{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;color:var(--ink);font-size:var(--fs-meta);text-align:left;width:100%}
+  .side-row.is-active{box-shadow:0 0 0 1.5px var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .side-row small{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted)}
+  .canvas{grid-row:2;position:relative;border-radius:16px;overflow:hidden;min-width:0}
+  .scroll-dim{position:absolute;left:0;right:0;top:0;height:56px;pointer-events:none;z-index:5;
+    background:linear-gradient(rgb(7 9 13 / .55),transparent)}
+  .org-rail{position:absolute;left:16px;right:16px;top:12px;z-index:6;display:flex;align-items:center;gap:10px;
+    padding:8px 12px;border-radius:14px;flex-wrap:wrap}
+  .rail-cap{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);letter-spacing:.04em;flex:none}
+  .rail-meta{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);flex:none;margin-left:auto}
+  .fil{flex:none;width:56px;height:24px}
+  .fil line{stroke:var(--explore);stroke-width:2}
+  .fil line.is-run{stroke:var(--run)}
+  .fil polygon{fill:var(--explore)}
+  .fil polygon.is-run{fill:var(--run)}
+  .lens-stack{position:absolute;left:12px;right:12px;bottom:12px;z-index:6;padding:8px 12px;border-radius:16px;
+    display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px}
+  .lens-stack .side-cap{margin:0 8px 0 0}
+  .lens{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;color:var(--muted);font-size:var(--fs-meta);text-align:left}
+  .lens[aria-pressed="true"]{background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+  .lens i{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+  .agent-panel{grid-row:2;display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:16px;overflow:hidden}
+  .agent-row{display:flex;align-items:center;gap:10px;min-height:56px;padding:0 12px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442}
+  .agent-row .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .agent-row .name{font-family:var(--mono);font-size:var(--fs-meta)}
+  .agent-row .pill{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);padding:4px 10px;border-radius:999px}
+  .pill.is-work{background:var(--run-soft);color:var(--run-ink);box-shadow:0 0 0 1px var(--run)}
+  .pill.is-think{background:var(--accent-soft);color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .pill.is-idle{background:var(--well);color:var(--muted);box-shadow:0 0 0 1px #2A3442}
+  .drawer{margin-top:auto;border-radius:12px;background:var(--surface);box-shadow:0 0 0 1px #2A3442;padding:10px}
+  .drawer-cap{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);letter-spacing:.08em;margin-bottom:8px}
+  .proposal{position:relative;border-radius:12px;background:var(--surface);padding:10px 12px 10px 16px;margin-bottom:8px}
+  .proposal::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;border-radius:3px;background:var(--violet)}
+  .proposal p{font-size:var(--fs-meta);color:var(--ink)}
+  .proposal .row{display:flex;gap:8px;margin-top:8px}
+  .proposal .row button{min-height:48px;padding:0 12px;border-radius:10px;font-size:var(--fs-label)}
+  .btn-acc{background:var(--accent-soft);color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .btn-rej{background:var(--well);color:var(--rejected);box-shadow:0 0 0 1px var(--rejected)}
+  .bottom{grid-column:2/4;display:flex;flex-direction:column;gap:10px}
+  .spine{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:14px;overflow:hidden;flex-wrap:wrap}
+  .spine-cap{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);flex:none}
+  .tick{min-height:48px;padding:0 12px;border-radius:10px;background:var(--well);box-shadow:0 0 0 1px #2A3442;
+    color:var(--key);font-family:var(--mono);font-size:var(--fs-label);white-space:nowrap}
+  .tick[aria-pressed="true"]{background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+  .spine-label{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);margin-left:auto;flex:none;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px}
+  .composer{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:16px}
+  .composer input{flex:1;min-height:48px;border-radius:12px;background:var(--well);box-shadow:0 0 0 1px #2A3442;
+    border:0;color:var(--ink);font:inherit;font-size:var(--fs-meta);padding:0 14px}
+  .composer input::placeholder{color:var(--muted)}
+  .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;color:var(--muted)}
+  .icon-btn.is-acc{background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent);color:var(--accent)}
+  /* ---------- canvas content (NEVER glass) ---------- */
+  .node{position:absolute;border-radius:14px;background:var(--surface);box-shadow:0 0 0 1px #2A3442;padding:10px 12px;width:180px}
+  .node .kind{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);letter-spacing:.06em}
+  .node .name{font-size:var(--fs-meta);font-weight:600;margin-top:2px}
+  .node .state{position:absolute;top:10px;right:10px;font-family:var(--mono);font-size:var(--fs-label);
+    padding:2px 8px;border-radius:999px}
+  .state.is-done{background:var(--accent-soft);color:var(--accent)}
+  .state.is-run{background:var(--run-soft);color:var(--run-ink)}
+  .node.is-run{box-shadow:0 0 0 1.5px var(--run),0 0 24px rgb(224 164 92 / .25)}
+  .edge-label{position:absolute;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);
+    background:var(--canvas);padding:2px 8px;border-radius:8px;box-shadow:0 0 0 1px #2A3442}
+  .tick-ev{position:absolute;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+  .sigil{position:absolute;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
+    border-radius:8px;background:var(--well);box-shadow:0 0 0 1px #2A3442;color:var(--key);font-family:var(--mono);font-size:var(--fs-label)}
+  /* agent presence on canvas */
+  .agent-ring{position:absolute;border-radius:18px;pointer-events:none;border:1.5px solid var(--explore);
+    box-shadow:0 0 0 4px rgb(110 155 240 / .12),0 0 32px rgb(110 155 240 / .18);transition:opacity .2s var(--ease)}
+  .agent-ring.is-run{border-color:var(--run);box-shadow:0 0 0 4px rgb(224 164 92 / .12),0 0 32px rgb(224 164 92 / .2)}
+  .agent-ring.is-vio{border-color:var(--violet);box-shadow:0 0 0 4px rgb(143 124 255 / .14),0 0 32px rgb(143 124 255 / .2)}
+  .agent-cursor{position:absolute;display:flex;align-items:center;gap:6px;pointer-events:none}
+  .agent-cursor svg{flex:none}
+  .agent-tag{font-family:var(--mono);font-size:var(--fs-label);padding:3px 8px;border-radius:8px;white-space:nowrap}
+  .tag-explore{background:var(--well);box-shadow:0 0 0 1px var(--explore);color:var(--explore)}
+  .tag-run{background:var(--run-soft);box-shadow:0 0 0 1px var(--run);color:var(--run-ink)}
+  .tag-vio{background:var(--violet-fill);box-shadow:0 0 0 1px var(--violet);color:var(--violet-ink)}
+  .edit-glow{position:absolute;border-radius:14px;pointer-events:none;box-shadow:0 0 0 1.5px var(--run),0 0 28px rgb(224 164 92 / .35);
+    animation:glowfade .24s var(--ease) 1 both}
+  @keyframes glowfade{0%{opacity:0}18%{opacity:1}70%{opacity:.55}100%{opacity:0}}
+  .ripple{position:absolute;width:14px;height:14px;border-radius:50%;pointer-events:none;background:var(--accent);
+    animation:ripple .24s var(--ease) 1 both}
+  @keyframes ripple{0%{opacity:.9;transform:scale(.4)}100%{opacity:0;transform:scale(7)}}
+  .stage.isolate .agent:not(.is-focused){opacity:.22}
+  .agent{transition:opacity .2s var(--ease)}
+  .canvas > svg,.edge-label,.sigil,.org-rail,.ripple{transition:opacity .2s var(--ease)}
+  .stage[data-lens*="relaciones:off"] .canvas > svg,.stage[data-lens*="relaciones:off"] .edge-label{opacity:0}
+  .stage[data-lens*="cristal:off"] .evi-ticks{opacity:0}
+  .stage[data-lens*="procedencia:off"] .sigil{opacity:0}
+  .stage[data-lens*="organigrama:off"] .org-rail{opacity:0}
+  .stage[data-lens*="eventos:off"] .ripple{opacity:0}
+  /* ---------- frame 2: crystallization lab ---------- */
+  .f2{display:block;padding:64px 24px 24px}
+  .f2 .panel{position:absolute;padding:18px;border-radius:18px}
+  .panel h3{font-size:var(--fs-body);margin-bottom:12px}
+  .panel .cap{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);letter-spacing:.08em;margin-bottom:10px}
+  .demo-svg{width:100%;height:auto;display:block}
+  .slider-row{display:flex;align-items:center;gap:12px;margin-top:14px}
+  .slider-row label{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);flex:none}
+  input[type="range"]{flex:1;min-height:48px;accent-color:var(--accent)}
+  .slider-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--ink);flex:none;min-width:96px;text-align:right}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;
+    border-radius:12px;font-size:var(--fs-meta)}
+  .btn-acc{background:var(--accent-soft);color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .btn-rej{background:var(--well);color:var(--rejected);box-shadow:0 0 0 1px var(--rejected)}
+  .evi-row{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 12px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;margin-bottom:8px}
+  .evi-row .sig{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9px;
+    background:var(--surface);box-shadow:0 0 0 1px #2A3442;color:var(--key);font-family:var(--mono);font-size:var(--fs-label);flex:none}
+  .evi-row code{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink)}
+  .evi-row small{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted)}
+  .door{position:absolute;padding:16px;border-radius:18px;display:flex;align-items:center;gap:14px}
+  .door p{font-size:var(--fs-meta);color:var(--violet-ink);max-width:34ch}
+  .door .row{display:flex;gap:8px;margin-left:auto}
+  .rutina-bank{position:absolute;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:14px;flex-wrap:wrap}
+  .rutina-chip{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 14px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;color:var(--key);font-family:var(--mono);font-size:var(--fs-label)}
+  .rutina-chip.is-banked{box-shadow:0 0 0 1px var(--accent);color:var(--accent);background:var(--accent-soft)}
+  /* ---------- frame 3: presence + inbox ---------- */
+  .f3{display:block;padding:64px 24px 24px}
+  .f3 .panel{position:absolute;padding:16px;border-radius:18px}
+  .queue{display:flex;flex-direction:column;gap:8px}
+  .q-item{display:flex;align-items:center;gap:12px;min-height:64px;padding:8px 12px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442}
+  .q-item.is-real{box-shadow:0 0 0 1.5px var(--run)}
+  .q-item.is-soft{box-shadow:0 0 0 1.5px var(--violet)}
+  .q-item.is-def{box-shadow:0 0 0 1px #2A3442;opacity:1}
+  .q-item .txt{font-size:var(--fs-meta)}
+  .q-item .cls{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);margin-left:auto;white-space:nowrap}
+  .ring{flex:none}
+  .pulse-row{display:flex;align-items:center;gap:10px;min-height:40px}
+  .pulse-row .nm{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);width:150px;flex:none}
+  .meter{flex:1;height:8px;border-radius:999px;background:var(--well);box-shadow:0 0 0 1px #2A3442;overflow:hidden}
+  .meter i{display:block;height:100%;border-radius:999px;background:var(--accent)}
+  .pulse-row .ct{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);flex:none}
+  .roster-row{display:flex;align-items:center;gap:10px;min-height:44px;font-size:var(--fs-meta)}
+  .roster-row .dot{width:8px;height:8px;border-radius:50%;flex:none}
+  .roster-row small{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted)}
+  .palette{position:absolute;width:340px;padding:12px;border-radius:18px}
+  .pal-field{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;
+    background:var(--well);box-shadow:0 0 0 1px #2A3442;margin-bottom:10px}
+  .pal-field input{flex:1;min-height:48px;background:none;border:0;color:var(--ink);font:inherit;font-size:var(--fs-meta)}
+  .pal-field input::placeholder{color:var(--muted)}
+  .pal-item{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;
+    color:var(--ink);font-size:var(--fs-meta);width:100%;text-align:left}
+  .pal-item:hover{background:var(--well)}
+  .pal-item .kh{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted)}
+  .pal-status{font-family:var(--mono);font-size:var(--fs-label);color:var(--muted);margin-top:8px}
+  .presence{position:absolute;left:24px;right:24px;bottom:24px;display:flex;gap:12px}
+  .pres-item{flex:1;display:flex;align-items:center;gap:12px;min-height:72px;padding:10px 14px;border-radius:14px;
+    background:var(--surface);box-shadow:0 0 0 1px #2A3442}
+  .pres-item.is-real{box-shadow:0 0 0 1.5px var(--run)}
+  .pres-item.is-future{box-shadow:none;border:1px dashed #2A3442}
+  .pres-item .t{font-size:var(--fs-meta)}
+  .pres-item small{display:block;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted)}
+  .back{display:inline-flex;align-items:center;gap:8px;min-height:48px;color:var(--muted);font-size:var(--fs-meta)}
+  .back:hover{color:var(--ink)}
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+    .glass::after{transition:none}
+    .glass{background:rgb(255 255 255 / .16)}
+    .glass--clear{background:rgb(7 9 13 / .5)}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main>
+  <header>
+    <span class="kicker">FATHOM · T13 · liquid glass</span>
+    <h1>Liquid Glass: el vidrio marca la capa funcional</h1>
+    <p class="lede">El lienzo semántico queda nítido; el vidrio líquido flota sobre él marcando chrome, presencia y puertas de decisión.</p>
+  </header>
+
+  <!-- ================= MARCO 1: dos capas, un plano de vidrio ================= -->
+  <section aria-labelledby="cap-1">
+    <h2 class="sec-head" id="cap-1">Marco 1 · Dos capas, un plano de vidrio</h2>
+    <div class="frame" data-frame>
+      <span class="frame-cap">marco 1 · workspace · chrome de vidrio, lienzo nítido</span>
+      <div class="stage f1">
+        <div class="topbar glass" data-illum>
+          <span class="brand"><i aria-hidden="true"></i>FATHOM</span>
+          <span class="crumb">Checkout architecture › <b>A4</b></span>
+          <span class="spacer"></span>
+          <span class="seg" role="group" aria-label="Material de la interfaz">
+            <button type="button" aria-pressed="true" data-material="liquid">Líquido</button>
+            <button type="button" aria-pressed="false" data-material="solid">Sólido</button>
+          </span>
+          <span class="chip is-run"><i aria-hidden="true"></i>2 harnesses connected</span>
+          <button type="button" class="chip" data-layer-btn aria-pressed="false">Semántica</button>
+        </div>
+
+        <aside class="sidebar glass--side glass" data-illum aria-label="Espacios">
+          <span class="side-cap">espacios</span>
+          <button type="button" class="side-row is-active">Checkout architecture <small>xspace</small></button>
+          <button type="button" class="side-row">Motor de reglas <small>xspace</small></button>
+          <button type="button" class="side-row">Conciliación <small>xspace</small></button>
+          <button type="button" class="side-row">Auditoría <small>space</small></button>
+          <button type="button" class="side-row">Onboarding <small>space</small></button>
+        </aside>
+
+        <div class="canvas" aria-label="Lienzo semántico de Checkout architecture">
+          <div class="scroll-dim" aria-hidden="true"></div>
+
+          <div class="org-rail glass--clear glass" data-illum role="group" aria-label="Organigrama del tablero">
+            <span class="rail-cap">organigrama · topología del tablero</span>
+            <span class="chip"><i style="background:var(--explore)" aria-hidden="true"></i>claude-code</span>
+            <svg class="fil" viewBox="0 0 56 24" aria-hidden="true"><line x1="2" y1="12" x2="44" y2="12"/><polygon points="44,6 54,12 44,18"/></svg>
+            <span class="chip"><i style="background:var(--run)" aria-hidden="true"></i>sesión #07</span>
+            <svg class="fil" viewBox="0 0 56 24" aria-hidden="true"><line class="is-run" x1="2" y1="12" x2="44" y2="12"/><polygon class="is-run" points="44,6 54,12 44,18"/></svg>
+            <span class="chip is-vio" data-handoff-chip>handoff pendiente</span>
+            <svg class="fil" viewBox="0 0 56 24" aria-hidden="true"><line class="is-run" x1="2" y1="12" x2="44" y2="12"/><polygon class="is-run" points="44,6 54,12 44,18"/></svg>
+            <span class="chip"><i style="background:var(--explore)" aria-hidden="true"></i>pi</span>
+            <span class="rail-meta" data-rail-meta>3 miembros · 1 handoff pendiente</span>
+          </div>
+
+          <div class="lens-stack glass" data-illum role="group" aria-label="Lentes ontológicas">
+            <span class="side-cap">lentes ontológicas</span>
+            <button type="button" class="lens" aria-pressed="true" data-lens-btn="relaciones"><i aria-hidden="true"></i>relaciones</button>
+            <button type="button" class="lens" aria-pressed="true" data-lens-btn="cristal"><i aria-hidden="true"></i>cristalización</button>
+            <button type="button" class="lens" aria-pressed="true" data-lens-btn="procedencia"><i aria-hidden="true"></i>procedencia</button>
+            <button type="button" class="lens" aria-pressed="true" data-lens-btn="organigrama"><i aria-hidden="true"></i>organigrama</button>
+            <button type="button" class="lens" aria-pressed="true" data-lens-btn="eventos"><i aria-hidden="true"></i>eventos</button>
+            <button type="button" class="lens" aria-pressed="false" data-lens-btn="rutinas"><i aria-hidden="true"></i>rutinas</button>
+          </div>
+
+          <!-- content layer: crisp, never glass -->
+          <svg class="demo-svg" style="position:absolute;inset:0;width:100%;height:100%" viewBox="0 0 612 662" preserveAspectRatio="none" role="img" aria-label="Grafo de Checkout architecture con relaciones tipadas">
+            <defs>
+              <filter id="lens-draft" x="-20%" y="-20%" width="140%" height="140%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" result="n" seed="7"/>
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="5" data-lens-scale/>
+              </filter>
+            </defs>
+            <g stroke-linecap="round" fill="none">
+              <path d="M184 203 H220" stroke="#B4C0D0" stroke-width="2"/>
+              <path d="M370 203 H420" stroke="#9AA7B7" stroke-width="1.6" stroke-dasharray="6 6" filter="url(#lens-draft)"/>
+              <path d="M500 236 C500 340 200 380 140 440" stroke="#E0A45C" stroke-width="2"/>
+              <path d="M290 236 C290 270 200 280 140 300" stroke="#9AA7B7" stroke-width="1.6" stroke-dasharray="6 6" filter="url(#lens-draft)"/>
+              <path d="M220 366 C230 390 260 410 300 440" stroke="#B4C0D0" stroke-width="2"/>
+            </g>
+            <g class="evi-ticks" fill="#5AC8B0">
+              <circle cx="192" cy="203" r="3"/><circle cx="202" cy="203" r="3"/><circle cx="212" cy="203" r="3"/>
+            </g>
+          </svg>
+
+          <div class="node" style="left:24px;top:170px"><span class="kind">A1 · component</span><div class="name">Captura de carrito</div><span class="state is-done">done</span></div>
+          <div class="node" style="left:220px;top:170px"><span class="kind">A2 · concept</span><div class="name">Cálculo de totales</div></div>
+          <div class="node" style="left:420px;top:170px"><span class="kind">A3 · system</span><div class="name">Pasarela de pago</div></div>
+          <div class="node is-run" style="left:60px;top:440px"><span class="kind">A4 · system</span><div class="name">Reintento idempotente</div><span class="state is-run">run</span></div>
+          <div class="node" style="left:60px;top:300px"><span class="kind">A5 · system</span><div class="name">Orquestación</div></div>
+          <div class="node" style="left:230px;top:440px"><span class="kind">A6 · concept</span><div class="name">Confirmación del cliente</div></div>
+
+          <span class="edge-label" style="left:182px;top:170px">rel:depende</span>
+          <span class="edge-label" style="left:368px;top:170px">rel:transicion</span>
+          <span class="edge-label" style="left:300px;top:316px">rel:reintenta</span>
+          <span class="edge-label" style="left:196px;top:262px">rel:observa</span>
+          <span class="edge-label" style="left:250px;top:378px">rel:confirma</span>
+
+          <span class="sigil" style="left:250px;top:255px" aria-hidden="true">S</span>
+          <span class="sigil" style="left:430px;top:260px" aria-hidden="true">C</span>
+
+          <!-- agent presence: rings + cursors + name-tagged edit glow -->
+          <div class="agent" data-agent="claude-code">
+            <span class="agent-ring" style="left:210px;top:158px;width:190px;height:90px" aria-hidden="true"></span>
+            <span class="agent-cursor" style="left:292px;top:154px" aria-hidden="true">
+              <svg width="14" height="16" viewBox="0 0 14 16"><path d="M1 1 L13 8 L7 9.5 L5 15 Z" fill="#6E9BF0"/></svg>
+              <span class="agent-tag tag-explore">claude-code</span>
+            </span>
+          </div>
+          <div class="agent" data-agent="sesion-07">
+            <span class="agent-ring is-run" style="left:50px;top:428px;width:180px;height:90px" aria-hidden="true"></span>
+            <span class="edit-glow" style="left:60px;top:440px;width:160px;height:66px" aria-hidden="true"></span>
+            <span class="agent-cursor" style="left:226px;top:424px" aria-hidden="true">
+              <svg width="14" height="16" viewBox="0 0 14 16"><path d="M1 1 L13 8 L7 9.5 L5 15 Z" fill="#E0A45C"/></svg>
+              <span class="agent-tag tag-run">sesión #07</span>
+            </span>
+          </div>
+          <div class="agent" data-agent="pi">
+            <span class="agent-ring is-vio" style="left:50px;top:288px;width:190px;height:90px" aria-hidden="true"></span>
+            <span class="agent-cursor" style="left:60px;top:268px" aria-hidden="true">
+              <svg width="14" height="16" viewBox="0 0 14 16"><path d="M1 1 L13 8 L7 9.5 L5 15 Z" fill="#8F7CFF"/></svg>
+              <span class="agent-tag tag-vio">adaptador · pi</span>
+            </span>
+          </div>
+          <span class="ripple" style="left:470px;top:280px" aria-hidden="true"></span>
+        </div>
+
+        <aside class="agent-panel glass--card glass" data-illum aria-label="Agentes y staging">
+          <span class="side-cap">agentes</span>
+          <div class="agent-row"><span class="dot" style="background:var(--explore)"></span><span class="name">claude-code</span><span class="pill is-think">pensando</span></div>
+          <div class="agent-row"><span class="dot" style="background:var(--run)"></span><span class="name">sesión #07</span><span class="pill is-work">trabajando</span></div>
+          <div class="agent-row"><span class="dot" style="background:var(--violet)"></span><span class="name">adaptador · pi</span><span class="pill is-idle">en espera</span></div>
+          <div class="drawer">
+            <span class="drawer-cap">staging · 2 propuestas</span>
+            <div class="proposal">
+              <p>A2 recibe «rel:observa → A5» con evidencia del registro.</p>
+              <div class="row"><button type="button" class="btn-acc" data-proposal="accept">Aceptar</button><button type="button" class="btn-rej" data-proposal="reject">Rechazar</button></div>
+            </div>
+            <div class="proposal">
+              <p>A4 gana presupuesto realtime tras el evento alto.</p>
+              <div class="row"><button type="button" class="btn-acc" data-proposal="accept">Aceptar</button><button type="button" class="btn-rej" data-proposal="reject">Rechazar</button></div>
+            </div>
+          </div>
+        </aside>
+
+        <div class="bottom">
+          <div class="spine glass--clear glass" data-illum role="group" aria-label="Espina del registro de comandos">
+            <span class="spine-cap">espina del registro</span>
+            <button type="button" class="tick" data-cmd="cmd:relation-added" aria-pressed="false">relation-added</button>
+            <button type="button" class="tick" data-cmd="cmd:relation-crystallized" aria-pressed="true">relation-crystallized</button>
+            <button type="button" class="tick" data-cmd="cmd:proposal-batch" aria-pressed="false">proposal-batch</button>
+            <button type="button" class="tick" data-cmd="cmd:handoff-proposed" aria-pressed="false">handoff-proposed</button>
+            <span class="spine-label" data-spine-label>mirando cmd:relation-crystallized · solo lectura, nunca se re-aplica</span>
+          </div>
+          <div class="composer glass" data-illum>
+            <button type="button" class="icon-btn" aria-label="Dictar por voz">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.5" y="1" width="5" height="9" rx="2.5" fill="currentColor"/><path d="M3 8 a6 6 0 0 0 12 0 M9 14 v3" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+            </button>
+            <input type="text" id="o-composer-input" name="o-composer" aria-label="Composer del workspace" placeholder="Pide, dicta o escribe… (⌘K)">
+            <button type="button" class="icon-btn is-acc" aria-label="Enviar al agente">
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 9 L16 2 L11 16 L9 10 Z" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note">La capa funcional es vidrio (toolbar, sidebar, panel de agente, composer, espina, rail, lentes); el lienzo semántico (nodos, aristas, sigilos, presencia) permanece nítido debajo. El vidrio flota y el contenido asoma; nunca vidrio sobre vidrio: los chips dentro de paneles de vidrio son wells planos.</p>
+  </section>
+
+  <!-- ================= MARCO 2: lensing como señal ontológica ================= -->
+  <section aria-labelledby="cap-2">
+    <h2 class="sec-head" id="cap-2">Marco 2 · Cristalización por modulación de lensing</h2>
+    <div class="frame" data-frame>
+      <span class="frame-cap">marco 2 · cristalización · scattering → concentrado</span>
+      <div class="stage f2">
+        <div class="panel glass--card glass" data-illum style="left:24px;top:64px;width:600px">
+          <span class="cap">relación A2 a H1 · rel:observa · cristalización</span>
+          <h3>Una relación, dos estados de material</h3>
+          <svg class="demo-svg" viewBox="0 0 560 190" role="img" aria-label="Demostración de draft a crystal en una relación">
+            <defs>
+              <filter id="lens-demo" x="-30%" y="-30%" width="160%" height="160%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" result="n" seed="11"/>
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="6" data-demo-scale/>
+              </filter>
+            </defs>
+            <ellipse cx="120" cy="95" rx="72" ry="42" fill="#141A22" stroke="#2A3442"/>
+            <text x="120" y="100" text-anchor="middle" fill="#E9EEF5" font-size="14" font-family="ui-monospace,Menlo,monospace">A2</text>
+            <rect x="368" y="53" width="120" height="84" rx="14" fill="#141A22" stroke="#2A3442"/>
+            <text x="428" y="100" text-anchor="middle" fill="#E9EEF5" font-size="14" font-family="ui-monospace,Menlo,monospace">H1</text>
+            <g data-demo-draft>
+              <path d="M196 95 L364 95" stroke="#9AA7B7" stroke-width="1.6" stroke-dasharray="6 6" fill="none" filter="url(#lens-demo)"/>
+            </g>
+            <g data-demo-crystal opacity="0">
+              <path d="M196 95 L364 95" stroke="#B4C0D0" stroke-width="2.2" fill="none"/>
+              <circle cx="240" cy="95" r="3.4" fill="#5AC8B0" data-demo-tick/>
+              <circle cx="272" cy="95" r="3.4" fill="#5AC8B0" data-demo-tick/>
+              <circle cx="304" cy="95" r="3.4" fill="#5AC8B0" data-demo-tick/>
+            </g>
+            <text x="280" y="30" text-anchor="middle" fill="#9AA7B7" font-size="13" font-family="ui-monospace,Menlo,monospace" data-demo-state>draft · sin registro de cristalización</text>
+          </svg>
+          <div class="slider-row">
+            <label for="o-crystal-lens">lente de cristalización</label>
+            <input type="range" id="o-crystal-lens" min="0" max="100" value="0" data-demo-slider
+              aria-label="Lente de cristalización, previsualización de solo lectura">
+            <span class="slider-out" data-demo-out>draft 0%</span>
+          </div>
+          <div style="margin-top:12px;display:flex;gap:10px;align-items:center">
+            <button type="button" class="btn btn-acc" data-demo-replay>Reproducir condensación</button>
+            <span class="note" style="font-size:var(--fs-label)">220 ms modulando lensing; con reduced-motion el estado cambia sin elasticidad.</span>
+          </div>
+        </div>
+
+        <div class="panel glass--card glass" data-illum style="right:24px;top:64px;width:520px">
+          <span class="cap">procedencia · hilos de luz entre nodos</span>
+          <h3>Cadena de evidencia</h3>
+          <div class="evi-row"><span class="sig">S</span><code>cmd:relation-added</code><small>procedencia sesión</small></div>
+          <div class="evi-row"><span class="sig">C</span><code>cmd:relation-crystallized</code><small>evidencia guardada</small></div>
+          <div class="evi-row"><span class="sig">P</span><code>cmd:proposal-batch</code><small>lote Research</small></div>
+          <p class="note" style="margin-top:10px">Un tick por command_id de la evidencia; la espina los cose a todos. La procedencia es metadata, nunca una puerta.</p>
+          <span class="cap" style="margin-top:16px">rutinas · chips banked</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <span class="rutina-chip">patrón recurrente · propuesta 3 de 3</span>
+            <span class="rutina-chip is-banked">cristalizada · condensa</span>
+          </div>
+        </div>
+
+        <div class="door glass--violet glass" data-illum style="left:24px;bottom:96px;width:600px">
+          <p>Promover la rutina a cristal: la promoción real es una propuesta que espera la puerta violeta. Tinte solo para decisiones.</p>
+          <div class="row">
+            <button type="button" class="btn btn-acc" data-routine="accept">Aceptar</button>
+            <button type="button" class="btn btn-rej" data-routine="reject">Rechazar</button>
+          </div>
+        </div>
+
+        <div class="rutina-bank glass" data-illum style="right:24px;bottom:96px;width:520px">
+          <span class="rail-cap">puerta violeta · tinte mapeado a brillo</span>
+          <span class="chip is-vio" data-routine-chip>pendiente de decisión humana</span>
+          <span class="note" style="font-size:var(--fs-label)" data-routine-out-text>El vidrio tintado marca que aquí hay una puerta; el tinte nunca se gasta en otra cosa.</span>
+        </div>
+      </div>
+    </div>
+    <p class="note">El draft se ve como scattering (trazo punzado con displacement suave); el crystal como lensing concentrado (trazo nítido + ticks de evidencia). La condensación de 220 ms modula el lensing, nunca un fade plano.</p>
+  </section>
+
+  <!-- ================= MARCO 3: presencia de agente + bandeja ================= -->
+  <section aria-labelledby="cap-3">
+    <h2 class="sec-head" id="cap-3">Marco 3 · Presencia de agente y bandeja de decisión</h2>
+    <div class="frame" data-frame>
+      <span class="frame-cap">marco 3 · presencia · 3 agentes concurrentes + aislamiento de foco</span>
+      <div class="stage f3" data-stage3>
+        <div style="position:absolute;left:24px;top:16px;display:flex;gap:10px;align-items:center;z-index:20">
+          <button type="button" class="chip" data-isolate aria-pressed="false">Aislar foco en A4</button>
+          <span class="note" style="font-size:var(--fs-label)">el cursor dice a la habitación dónde trabaja el agente; no le da autoridad</span>
+        </div>
+
+        <div class="agent is-focused" data-agent="claude-code" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none">
+          <span class="agent-ring" style="left:60px;top:470px;width:200px;height:90px"></span>
+          <span class="agent-cursor" style="left:246px;top:466px">
+            <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M1 1 L13 8 L7 9.5 L5 15 Z" fill="#6E9BF0"/></svg>
+            <span class="agent-tag tag-explore">claude-code</span>
+          </span>
+        </div>
+        <div class="agent" data-agent="sesion-07" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none">
+          <span class="agent-ring is-run" style="left:300px;top:470px;width:200px;height:90px"></span>
+          <span class="agent-cursor" style="left:486px;top:466px">
+            <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M1 1 L13 8 L7 9.5 L5 15 Z" fill="#E0A45C"/></svg>
+            <span class="agent-tag tag-run">sesión #07</span>
+          </span>
+        </div>
+        <div class="agent" data-agent="pi" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none">
+          <span class="agent-ring is-vio" style="left:540px;top:470px;width:200px;height:90px"></span>
+          <span class="agent-cursor" style="left:726px;top:466px">
+            <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M1 1 L13 8 L7 9.5 L5 15 Z" fill="#8F7CFF"/></svg>
+            <span class="agent-tag tag-vio">adaptador · pi</span>
+          </span>
+        </div>
+        <span class="ripple" style="left:160px;top:515px" aria-hidden="true"></span>
+        <span class="ripple" style="left:400px;top:515px;animation-delay:.4s" aria-hidden="true"></span>
+
+        <div class="panel glass--card glass" data-illum style="left:24px;top:76px;width:380px">
+          <span class="cap">bandeja · presupuesto de prioridad</span>
+          <div class="queue">
+            <div class="q-item is-real">
+              <svg class="ring" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#1C242E" stroke-width="4"/><circle cx="17" cy="17" r="14" fill="none" stroke="#E0A45C" stroke-width="4" stroke-dasharray="88" stroke-dashoffset="22" stroke-linecap="round" transform="rotate(-90 17 17)"/></svg>
+              <span class="txt">evento alto · A3 rechazó un cobro</span><span class="cls">realtime · 15 min</span>
+            </div>
+            <div class="q-item is-soft">
+              <svg class="ring" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#1C242E" stroke-width="4"/><circle cx="17" cy="17" r="14" fill="none" stroke="#8F7CFF" stroke-width="4" stroke-dasharray="88" stroke-dashoffset="44" stroke-linecap="round" transform="rotate(-90 17 17)"/></svg>
+              <span class="txt">informe de rutinas · 3 promociones</span><span class="cls">soft · 24 h</span>
+            </div>
+            <div class="q-item is-def">
+              <svg class="ring" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#1C242E" stroke-width="4"/><circle cx="17" cy="17" r="14" fill="none" stroke="#9AA7B7" stroke-width="4" stroke-dasharray="88" stroke-dashoffset="66" stroke-linecap="round" transform="rotate(-90 17 17)"/></svg>
+              <span class="txt">deferred · auditoría semanal</span><span class="cls">deferred · 7 d</span>
+            </div>
+          </div>
+          <div class="slider-row">
+            <label for="o-budget-scrub">scrubber de presupuesto</label>
+            <input type="range" id="o-budget-scrub" min="0" max="100" value="100" data-budget-slider
+              aria-label="Scrubber de presupuesto de prioridad, solo lectura">
+            <span class="slider-out" data-budget-out>15 min</span>
+          </div>
+          <p class="note" style="font-size:var(--fs-label)" data-budget-read>presupuesto restante 15 min · mirando, el diseño no cambia</p>
+        </div>
+
+        <div class="panel glass--card glass" data-illum style="left:420px;top:76px;width:380px">
+          <span class="cap">pulso · draft vs aplicado</span>
+          <div class="pulse-row"><span class="nm">diseño</span><span class="meter"><i style="width:62%"></i></span><span class="ct">draft 2 · aplicado 14</span></div>
+          <div class="pulse-row"><span class="nm">xspace:checkout-v2</span><span class="meter"><i style="width:24%"></i></span><span class="ct">draft 3 · aplicado 0</span></div>
+          <span class="cap" style="margin-top:14px">organigrama · roster del pulso</span>
+          <div class="roster-row"><span class="dot" style="background:var(--explore)"></span>claude-code<small>enlaces sal 1 · handoffs pend 0</small></div>
+          <div class="roster-row"><span class="dot" style="background:var(--run)"></span>sesión #07<small>enlaces ent 1 · handoffs pend 1</small></div>
+          <div class="roster-row"><span class="dot" style="background:var(--violet)"></span>adaptador · pi<small>enlaces ent 1 · handoffs pend 0</small></div>
+        </div>
+
+        <div class="palette glass" data-illum style="right:24px;top:76px">
+          <div class="pal-field">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="#9AA7B7" stroke-width="1.6"/><path d="M11 11 L15 15" stroke="#9AA7B7" stroke-width="1.6"/></svg>
+            <input type="text" id="o-palette-input" name="o-palette-filter" placeholder="Cmd+K · filtra los comandos" aria-label="Filtrar comandos de la paleta" data-pal-input>
+          </div>
+          <button type="button" class="pal-item" data-pal-item>Encender lente «relaciones»<span class="kh">⌘1</span></button>
+          <button type="button" class="pal-item" data-pal-item>Cristalizar A2 a H1<span class="kh">⌘2</span></button>
+          <button type="button" class="pal-item" data-pal-item>Ver procedencia de A5<span class="kh">⌘3</span></button>
+          <button type="button" class="pal-item" data-pal-item>Aislar foco en A4<span class="kh">⌘4</span></button>
+          <button type="button" class="pal-item" data-pal-item>Decidir handoff sesión #07<span class="kh">⌘5</span></button>
+          <p class="pal-status" data-pal-status>5 comandos visibles · la vista actual permite estos</p>
+        </div>
+
+        <div class="presence">
+          <div class="pres-item is-real"><svg class="ring" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12" fill="none" stroke="#1C242E" stroke-width="3.5"/><circle cx="15" cy="15" r="12" fill="none" stroke="#E0A45C" stroke-width="3.5" stroke-dasharray="75" stroke-dashoffset="18" stroke-linecap="round" transform="rotate(-90 15 15)"/></svg><span class="t">realtime · trabajando ahora<small>sesión #07 en streaming sobre A4</small></span></div>
+          <div class="pres-item"><svg class="ring" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12" fill="none" stroke="#1C242E" stroke-width="3.5"/><circle cx="15" cy="15" r="12" fill="none" stroke="#B4C0D0" stroke-width="3.5" stroke-dasharray="75" stroke-dashoffset="40" stroke-linecap="round" transform="rotate(-90 15 15)"/></svg><span class="t">soft · en espera<small>propuesta de A5 · 24 h de presupuesto</small></span></div>
+          <div class="pres-item"><svg class="ring" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12" fill="none" stroke="#1C242E" stroke-width="3.5"/><circle cx="15" cy="15" r="12" fill="none" stroke="#9AA7B7" stroke-width="3.5" stroke-dasharray="75" stroke-dashoffset="60" stroke-linecap="round" transform="rotate(-90 15 15)"/></svg><span class="t">deferred · aplazado<small>informe de rutinas · 7 d de presupuesto</small></span></div>
+          <div class="pres-item is-future"><span class="t">estado futuro · confianza ganada<small>la fila de avatares aparece cuando la confianza se gana; hoy el agente entra por la paleta</small></span></div>
+        </div>
+      </div>
+    </div>
+    <p class="note">Tres agentes concurrentes con anillo suave, cursor y glow de edición con nombre; «aislar foco» atenúa a los demás (zonas de aislamiento). Los eventos por nivel ondulan iluminación interna en su ubicación; la bandeja y el pulso viven en vidrio REGULAR sobre el lienzo.</p>
+  </section>
+
+  </main>
+  <footer>
+    <p class="note">Dirección reconciliada del mandato humano: liquid glass, futurist, clean, smooth transitions, agent usable, easy, beauty. El vidrio marca la capa funcional; la ontología sigue siendo la protagonista nítida. El artboard 15 (dirección plana) se conserva como evidencia.</p>
+    <a class="back" href="./index.html">← volver al índice de direcciones</a>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* spring integrator: the web equivalent of Apple's gel-like physicality */
+  function spring(from, to, onUpdate, onDone) {
+    if (reduceMotion) { onUpdate(to); if (onDone) onDone(); return; }
+    var x = from, v = 0, last = null, stiffness = 170, damping = 26, mass = 1;
+    function step(ts) {
+      if (last === null) last = ts;
+      var dt = Math.min(0.032, (ts - last) / 1000); last = ts;
+      var f = -stiffness * (x - to) - damping * v;
+      v += (f / mass) * dt; x += v * dt;
+      onUpdate(x);
+      if (Math.abs(x - to) < 0.001 && Math.abs(v) < 0.001) { onUpdate(to); if (onDone) onDone(); return; }
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
+
+  /* inner illumination: glow spreads from the point of contact onto nearby glass */
+  document.querySelectorAll('[data-illum]').forEach(function (el) {
+    el.addEventListener('pointerdown', function (ev) {
+      var r = el.getBoundingClientRect();
+      el.style.setProperty('--ix', ((ev.clientX - r.left) / r.width * 100) + '%');
+      el.style.setProperty('--iy', ((ev.clientY - r.top) / r.height * 100) + '%');
+      el.classList.add('is-lit');
+      setTimeout(function () { el.classList.remove('is-lit'); }, 700);
+    });
+  });
+
+  /* material control: glass -> solid (Apple modifiers exposed as a FATHOM setting) */
+  document.querySelectorAll('[data-material]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.body.setAttribute('data-material', btn.getAttribute('data-material'));
+      document.querySelectorAll('[data-material]').forEach(function (b) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+    });
+  });
+
+  var frames = document.querySelectorAll('[data-frame]');
+  frames.forEach(function (frame) { wire(frame); });
+
+  function wire(frame) {
+    var stage = frame.querySelector('.stage');
+    if (!stage) return;
+
+    /* T11 semantic layer toggle */
+    var layerBtn = frame.querySelector('[data-layer-btn]');
+    if (layerBtn) {
+      layerBtn.addEventListener('click', function () {
+        var on = stage.getAttribute('data-layer') !== 'semantic';
+        stage.setAttribute('data-layer', on ? 'semantic' : 'visual');
+        layerBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+
+    /* lens stack */
+    frame.querySelectorAll('[data-lens-btn]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var on = btn.getAttribute('aria-pressed') !== 'true';
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        var cur = (stage.getAttribute('data-lens') || '').split(',').filter(Boolean);
+        var name = btn.getAttribute('data-lens-btn');
+        var found = false;
+        cur = cur.map(function (p) {
+          if (p.indexOf(name + ':') === 0) { found = true; return name + ':' + (on ? 'on' : 'off'); }
+          return p;
+        });
+        if (!found) cur.push(name + ':' + (on ? 'on' : 'off'));
+        stage.setAttribute('data-lens', cur.join(','));
+      });
+    });
+
+    /* spine ticks: read-only replay */
+    var ticks = frame.querySelectorAll('[data-cmd]');
+    var spineLabel = frame.querySelector('[data-spine-label]');
+    ticks.forEach(function (t) {
+      t.addEventListener('click', function () {
+        ticks.forEach(function (k) { k.setAttribute('aria-pressed', k === t ? 'true' : 'false'); });
+        if (spineLabel) spineLabel.textContent = 'mirando ' + t.getAttribute('data-cmd') + ' · solo lectura, nunca se re-aplica';
+      });
+    });
+
+    /* proposals in staging drawer: spring entrance + decision */
+    frame.querySelectorAll('[data-proposal]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var card = btn.closest('.proposal');
+        if (!card) return;
+        spring(0, 1, function (x) { card.style.opacity = String(Math.max(0, Math.min(1, x))); });
+        setTimeout(function () { card.style.display = 'none'; }, reduceMotion ? 0 : 260);
+      });
+    });
+
+    /* frame 2: lensing modulation sweep (condensation) */
+    var slider = frame.querySelector('[data-demo-slider]');
+    var out = frame.querySelector('[data-demo-out]');
+    var draftG = frame.querySelector('[data-demo-draft]');
+    var crystalG = frame.querySelector('[data-demo-crystal]');
+    var demoTicks = frame.querySelectorAll('[data-demo-tick]');
+    var stateText = frame.querySelector('[data-demo-state]');
+    var scaleNode = frame.querySelector('[data-demo-scale]');
+    function morph(v) {
+      var x = v / 100;
+      if (draftG) draftG.style.opacity = String(1 - x);
+      if (crystalG) crystalG.style.opacity = String(x);
+      if (scaleNode) scaleNode.setAttribute('scale', String(6 * (1 - x)));
+      demoTicks.forEach(function (tk, i) {
+        tk.style.opacity = String(Math.max(0, Math.min(1, (v - i * 22) / 30)));
+      });
+      if (out) out.textContent = v < 5 ? 'draft ' + v + '%' : (v > 95 ? 'crystal ' + v + '%' : 'condensando ' + v + '%');
+      if (stateText) stateText.textContent = v < 5 ? 'draft · sin registro de cristalización'
+        : (v > 95 ? 'crystal · evidencia guardada en el registro' : 'condensando · el lensing se concentra');
+    }
+    if (slider) {
+      slider.addEventListener('input', function () { morph(Number(slider.value)); });
+      morph(0);
+    }
+    var replayBtn = frame.querySelector('[data-demo-replay]');
+    if (replayBtn) {
+      replayBtn.addEventListener('click', function () {
+        if (!slider) return;
+        if (reduceMotion) { slider.value = 100; morph(100); return; }
+        var start = null;
+        slider.value = 0; morph(0);
+        function step(ts) {
+          if (start === null) start = ts;
+          var p = Math.min(1, (ts - start) / 220);
+          var v = Math.round(p * 100);
+          slider.value = String(v); morph(v);
+          if (p < 1) requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+      });
+    }
+
+    /* frame 2: violet door decision */
+    var routineChip = frame.querySelector('[data-routine-chip]');
+    var routineOutText = frame.querySelector('[data-routine-out-text]');
+    frame.querySelectorAll('[data-routine]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var kind = btn.getAttribute('data-routine');
+        if (routineChip) {
+          routineChip.textContent = kind === 'accept' ? 'cristalizada' : 'descartada';
+          routineChip.className = 'chip ' + (kind === 'accept' ? 'is-acc' : 'is-dim');
+        }
+        if (routineOutText) routineOutText.textContent = kind === 'accept'
+          ? 'La rutina se promociona con la misma condensación; el patrón queda en el registro.'
+          : 'La rutina se descarta y el patrón sigue siendo borrador; el padre no se toca.';
+      });
+    });
+
+    /* frame 3: focus isolation zones */
+    var isolateBtn = frame.querySelector('[data-isolate]');
+    var stage3 = frame.querySelector('[data-stage3]');
+    if (isolateBtn && stage3) {
+      isolateBtn.addEventListener('click', function () {
+        var on = isolateBtn.getAttribute('aria-pressed') !== 'true';
+        isolateBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        stage3.classList.toggle('isolate', on);
+      });
+    }
+
+    /* frame 3: budget scrubber */
+    var budgetSlider = frame.querySelector('[data-budget-slider]');
+    var budgetOut = frame.querySelector('[data-budget-out]');
+    var budgetRead = frame.querySelector('[data-budget-read]');
+    if (budgetSlider) {
+      budgetSlider.addEventListener('input', function () {
+        var v = Number(budgetSlider.value);
+        var minutes = Math.max(0, Math.round(15 * v / 100));
+        if (budgetOut) budgetOut.textContent = minutes + ' min';
+        if (budgetRead) budgetRead.textContent = 'presupuesto restante ' + minutes + ' min · mirando, el diseño no cambia';
+      });
+    }
+
+    /* frame 3: palette filter */
+    var palInput = frame.querySelector('[data-pal-input]');
+    var palStatus = frame.querySelector('[data-pal-status]');
+    if (palInput) {
+      var items = frame.querySelectorAll('[data-pal-item]');
+      palInput.addEventListener('input', function () {
+        var q = palInput.value.trim().toLowerCase();
+        var visible = 0;
+        items.forEach(function (it) {
+          var hit = q === '' || it.textContent.toLowerCase().indexOf(q) !== -1;
+          it.hidden = !hit;
+          if (hit) visible += 1;
+        });
+        if (palStatus) palStatus.textContent = visible + ' comandos visibles' + (q ? ' · para «' + q + '»' : ' · la vista actual permite estos');
+      });
+    }
+  }
+})();
+</script>
+</body>
+</html>

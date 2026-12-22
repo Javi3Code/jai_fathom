@@ -1,0 +1,16 @@
+{
+  "targets": [
+    "index.html",
+    "01-mesa-de-trabajo.html",
+    "02-doble-capa.html",
+    "03-escenario.html",
+    "04-espacio.html",
+    "05-estados.html"
+  ],
+  "totalFindings": 0,
+  "guides": [],
+  "activeRuleCount": 52,
+  "activeGuideCount": 38,
+  "scannedFileCount": 6,
+  "note": "No legacy patterns found across 38 guides (52 rules; ~20% of the guidance corpus). Use 'search <topic>' for feature-specific guidance."
+}

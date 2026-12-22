@@ -1,0 +1,907 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Instrumento · Claves y espacios de exploración</title>
+<meta name="description" content="Dirección FATHOM Instrumento, tres niveles: cada caja con su clave corta, el espacio de exploración hijo con linaje y alternativas, y la consolidación en el diseño principal solo por propuesta aceptada.">
+<style>
+  :root{
+    /* instrumento: grafito, un acento sereno y un solo estado pendiente */
+    --canvas:#0B0E13; --surface:#141A22; --well:#1C242E; --ink:#E9EEF5; --muted:#9AA7B7; --line:#28313D;
+    --accent:#5AC8B0; --on-accent:#06140F; --accent-soft:#12302B; --accent-ring:rgba(90,200,176,.32);
+    --pending:#8F7CFF; --pending-fill:#1B1735; --pending-ink:#C6BBFF; --pending-type:#B3A7F0;
+    --rejected:#8B96A5;
+    /* tres niveles: clave, exploracion, ejecucion */
+    --key:#B4C0D0; --key-bg:#0F141C;
+    --explore:#6E9BF0; --explore-soft:#16243D; --explore-ink:#CBDCFF;
+    --run:#E0A45C; --run-soft:#2C2214; --run-ink:#F4D6AC;
+    /* tintes semanticos: solo con la capa semantica encendida */
+    --sem-concept:#15253D; --sem-concept-line:#5FA8FF;
+    --sem-task:#2A2114; --sem-task-line:#E3A94E;
+    --sem-component:#10271E; --sem-component-line:#4FD39A;
+    --sem-system:#0E2929; --sem-system-line:#45C4B8;
+    --sem-generic:#1E242D; --sem-generic-line:#93A0AF;
+    /* tipo */
+    --fs-title:32px; --fs-head:20px; --fs-body:15px; --fs-meta:13px; --fs-label:13px;
+    --sans:system-ui,-apple-system,"Segoe UI",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    /* radio, elevacion, movimiento */
+    --r-s:6px; --r-m:16px; --r-l:24px; --r-full:999px;
+    --elev-1:inset 0 1px 0 rgba(233,238,245,.04), 0 10px 24px rgba(0,0,0,.35);
+    --elev-2:inset 0 1px 0 rgba(233,238,245,.05), 0 24px 56px rgba(0,0,0,.5);
+    --ease:cubic-bezier(.2,.7,.2,1);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  [hidden]{display:none !important}
+  html,body{background:#07090D}
+  body{font-family:var(--sans);color:var(--ink);font-size:var(--fs-body);line-height:1.55;-webkit-font-smoothing:antialiased}
+  ul{list-style:none}
+  a{color:inherit}
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;min-width:48px;min-height:48px}
+  input{font:inherit;color:inherit;min-height:48px}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  .page{width:100%;max-width:1500px;margin:0 auto;padding:32px 28px 88px}
+  .page-head{display:flex;flex-direction:column;gap:4px}
+  .back{color:var(--muted);text-decoration:none;font-family:var(--mono);font-size:var(--fs-label);display:inline-flex;align-items:center;min-height:48px}
+  .back:hover{color:var(--ink)}
+  .title{font-size:var(--fs-title);font-weight:640;letter-spacing:-0.03em;line-height:1.08;max-width:24ch;margin-top:6px}
+  .lede{font-size:var(--fs-body);color:var(--muted);max-width:62ch;margin-top:10px}
+  .state{margin-top:52px}
+  .head{font-size:var(--fs-head);font-weight:600;letter-spacing:-0.02em;line-height:1.25;margin-bottom:16px;max-width:56ch}
+
+  /* ---------- marco del instrumento ---------- */
+  .frame{width:100%;max-width:1440px;height:900px;position:relative;overflow:hidden;border-radius:var(--r-l);
+    background-color:var(--canvas);
+    background-image:radial-gradient(circle, rgba(233,238,245,.07) 1px, transparent 1px);
+    background-size:28px 28px;background-position:14px 14px;
+    box-shadow:0 0 0 1px var(--line), var(--elev-2)}
+  .stage{position:absolute;inset:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:12px;padding:20px 24px 24px}
+  .stage.is-plain{grid-template-rows:auto minmax(0,1fr) auto}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+  .topgroup{display:inline-flex;align-items:center;gap:10px;min-width:0}
+  .page-chip{display:inline-flex;align-items:center;gap:10px;height:48px;padding:0 18px;border-radius:var(--r-full);
+    background:var(--surface);box-shadow:0 0 0 1px var(--line);color:var(--ink);font-size:var(--fs-meta);font-weight:600}
+  .page-chip svg{width:18px;height:18px;color:var(--muted);flex:none}
+  .lvl{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:var(--r-full);
+    font-family:var(--mono);font-size:var(--fs-label);font-weight:600;letter-spacing:.04em;
+    background:var(--well);color:var(--muted)}
+  .lvl-design{background:var(--accent-soft);color:var(--accent)}
+  .lvl-explore{background:var(--explore-soft);color:var(--explore-ink)}
+  .lvl-run{background:var(--run-soft);color:var(--run-ink)}
+  .layer{display:inline-flex;align-items:center;gap:10px;height:48px;padding:0 18px;border-radius:var(--r-full);
+    background:var(--surface);box-shadow:0 0 0 1px var(--line);color:var(--muted);font-size:var(--fs-meta);font-weight:600;
+    transition:transform 180ms var(--ease)}
+  .layer:hover{transform:translateY(-1px)}
+  .layer svg{width:18px;height:18px;flex:none}
+  .layer[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent)}
+
+  /* ---------- rail de nivel: exploracion y ejecucion ---------- */
+  .rail{display:flex;align-items:center;gap:12px;min-width:0;padding:6px 12px 6px 10px;border-radius:var(--r-m)}
+  .rail-explore{background:var(--explore-soft)}
+  .rail-run{background:var(--run-soft)}
+  .rail-text{font-size:var(--fs-meta);color:var(--explore-ink);min-width:0}
+  .rail-run .rail-text{color:var(--run-ink)}
+  .rail-text b{font-family:var(--mono);font-size:var(--fs-label);font-weight:600}
+  .branches{display:flex;gap:6px;margin-left:auto;flex:none}
+  .branch{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 14px;border-radius:var(--r-m);
+    font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--explore-ink);background:var(--surface);
+    box-shadow:0 0 0 1px var(--line);transition:transform 180ms var(--ease)}
+  .branch:hover{transform:translateY(-1px)}
+  .branch[aria-pressed="true"]{background:var(--explore);color:#0A1220;box-shadow:none}
+  .branch .verdict{font-weight:600}
+  .branch.is-off{color:var(--muted)}
+  .branch.is-off .verdict{color:var(--rejected)}
+
+  /* ---------- lienzo y diagrama ---------- */
+  .board{position:relative;display:grid;place-items:center;min-height:0}
+  .canvas{position:relative;width:100%;max-width:1100px;aspect-ratio:1392 / 740}
+  .canvas.is-child{aspect-ratio:1392 / 540}
+  .diagram{width:100%;height:100%;display:block}
+  .diagram text{font-family:var(--sans)}
+  .d-name{font-size:var(--fs-head);font-weight:600;fill:var(--ink)}
+  .d-type{font-family:var(--mono);font-size:var(--fs-label);fill:var(--muted)}
+  .d-id{font-family:var(--mono);font-size:var(--fs-label);fill:var(--muted);opacity:0;transition:opacity 180ms var(--ease)}
+  .d-kind{font-family:var(--mono);font-size:var(--fs-meta);fill:var(--muted);opacity:0;transition:opacity 180ms var(--ease)}
+  .d-count{font-family:var(--mono);font-size:var(--fs-label);font-weight:700;fill:var(--accent)}
+  .key-bg{fill:var(--key-bg)}
+  .key-t{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;fill:var(--key)}
+  .g-key-bg{fill:var(--pending-fill);stroke:var(--pending);stroke-width:1.2}
+  .g-key-t{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;fill:var(--pending-ink)}
+  .ref-shape{fill:var(--explore-soft);stroke:var(--explore);stroke-width:1.5;stroke-dasharray:6 6}
+  .ref-t{font-family:var(--mono);font-size:var(--fs-label);fill:var(--explore-ink)}
+  .int-ring{fill:none;stroke:var(--explore);stroke-width:1.5;opacity:.9}
+  .n-shape{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+  .n-ring{fill:none;stroke:var(--line);stroke-width:1.5}
+  .edge{fill:none;stroke:var(--muted);stroke-width:2;stroke-linecap:round}
+  .edge-dep{stroke:var(--muted)}
+  .edge-trans{stroke:var(--muted);stroke-dasharray:2 7}
+  .edge-comm{stroke:var(--muted);stroke-dasharray:9 7}
+  .edge-pending{stroke:var(--pending);stroke-dasharray:7 6}
+  .ar{fill:var(--muted)}
+  .ar-p{fill:var(--pending)}
+  .sel-ring{fill:none;stroke:var(--accent);stroke-width:2.5}
+  .handle{fill:var(--canvas);stroke:var(--accent);stroke-width:2}
+  .ghost-shape{fill:var(--pending-fill);stroke:var(--pending);stroke-width:2;stroke-dasharray:7 6}
+  .ghost-halo{fill:var(--pending);opacity:.10}
+  .stage-box{fill:none;stroke:var(--pending);stroke-width:1.5;stroke-dasharray:6 7;opacity:.55}
+  .g-name{fill:var(--pending-ink)}
+  .g-type{font-family:var(--mono);font-size:var(--fs-label);fill:var(--pending-type)}
+  .g-label{font-family:var(--mono);font-size:var(--fs-label);fill:var(--pending-ink)}
+  .conn{fill:none;stroke:var(--pending);stroke-width:1.5;stroke-dasharray:4 6}
+  .pin{fill:var(--surface);stroke:var(--accent);stroke-width:1.6}
+  .ghost{opacity:1;transition:opacity 180ms var(--ease);animation:stage-in 200ms var(--ease) backwards}
+  @keyframes stage-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+
+  .stage[data-compare="antes"] .ghost{opacity:0}
+  .stage[data-proposal="accepted"] .ghost .ghost-shape{fill:var(--surface);stroke:var(--line);stroke-dasharray:none}
+  .stage[data-proposal="accepted"] .ghost .ghost-halo{opacity:0}
+  .stage[data-proposal="accepted"] .ghost .stage-box{opacity:0}
+  .stage[data-proposal="accepted"] .ghost .edge-pending{stroke:var(--muted);stroke-dasharray:none}
+  .stage[data-proposal="accepted"] .ghost .g-name{fill:var(--ink)}
+  .stage[data-proposal="accepted"] .ghost .g-type{fill:var(--muted)}
+  .stage[data-proposal="accepted"] .ghost .g-key-bg{fill:var(--key-bg);stroke:none}
+  .stage[data-proposal="accepted"] .ghost .g-key-t{fill:var(--key)}
+  .stage[data-proposal="accepted"] .ghost .ar-p{fill:var(--muted)}
+  .stage[data-proposal="rejected"] .ghost{opacity:.22}
+  .stage[data-proposal="accepted"] .conn,.stage[data-proposal="rejected"] .conn{opacity:0}
+
+  [data-layer="semantic"] .d-id,[data-layer="semantic"] .d-kind{opacity:1}
+  [data-layer="semantic"] [data-kind="concept"] .n-shape{fill:var(--sem-concept);stroke:var(--sem-concept-line)}
+  [data-layer="semantic"] [data-kind="task"] .n-shape{fill:var(--sem-task);stroke:var(--sem-task-line)}
+  [data-layer="semantic"] [data-kind="component"] .n-shape{fill:var(--sem-component);stroke:var(--sem-component-line)}
+  [data-layer="semantic"] [data-kind="system"] .n-shape{fill:var(--sem-system);stroke:var(--sem-system-line)}
+  [data-layer="semantic"] [data-kind="system"] .n-ring{stroke:var(--sem-system-line)}
+  [data-layer="semantic"] [data-kind="generic"] .n-shape{fill:var(--sem-generic);stroke:var(--sem-generic-line)}
+
+  /* acciones contextuales junto a la seleccion */
+  .selbar{position:absolute;left:46%;top:21%;transform:translateX(-50%);display:flex;gap:4px;padding:4px;
+    border-radius:var(--r-full);background:var(--surface);box-shadow:0 0 0 1px var(--line), var(--elev-2)}
+  .act{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 14px;border-radius:var(--r-full);
+    color:var(--ink);font-size:var(--fs-meta);font-weight:600;transition:transform 180ms var(--ease);white-space:nowrap}
+  .act:hover{transform:translateY(-1px)}
+  .act svg{width:18px;height:18px;color:var(--accent);flex:none}
+
+  /* indicador ligero de exploracion colgando de un elemento */
+  .dangle{position:absolute;left:1.2%;top:20.4%;display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;
+    border-radius:var(--r-full);background:var(--explore-soft);color:var(--explore-ink);
+    font-family:var(--mono);font-size:var(--fs-label);font-weight:600;white-space:nowrap}
+
+  /* comparador anclado al fantasma */
+  .compare{position:absolute;right:17%;top:44.5%;display:flex;gap:2px;padding:4px;border-radius:var(--r-full);
+    background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+  .cmp{height:48px;padding:0 16px;border-radius:var(--r-full);color:var(--muted);font-family:var(--mono);
+    font-size:var(--fs-label);font-weight:600;transition:transform 180ms var(--ease)}
+  .cmp:hover{transform:translateY(-1px)}
+  .cmp.is-on{background:var(--pending-fill);color:var(--pending-ink)}
+
+  /* el unico punto de decision, anclado bajo el cambio propuesto */
+  .decision{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(100%, 1000px);
+    display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:var(--r-l);
+    background:var(--surface);box-shadow:0 0 0 1.5px var(--pending), var(--elev-2);
+    transition:opacity 180ms var(--ease),transform 180ms var(--ease)}
+  .who{display:inline-flex;align-items:center;gap:10px;font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--ink);flex:none}
+  .who .dot{width:7px;height:7px;border-radius:50%;background:var(--pending);flex:none}
+  .chip{display:inline-flex;align-items:center;padding:6px 12px;border-radius:var(--r-full);font-family:var(--mono);font-size:var(--fs-label);font-weight:600;flex:none}
+  .chip-pending{background:var(--pending-fill);color:var(--pending-ink)}
+  .dec-text{flex:1;min-width:0;font-size:var(--fs-meta);color:var(--ink);line-height:1.45}
+  .dec-scope{color:var(--muted)}
+  .dec-actions{display:flex;gap:8px;flex:none}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:48px;padding:0 18px;border-radius:var(--r-m);
+    font-size:var(--fs-meta);font-weight:600;background:var(--well);color:var(--ink);box-shadow:0 0 0 1px var(--line);
+    transition:transform 180ms var(--ease);text-decoration:none;white-space:nowrap}
+  .btn:hover{transform:translateY(-1px)}
+  .btn-accent{background:var(--accent);color:var(--on-accent);box-shadow:none}
+  .btn-quiet{background:none;box-shadow:none;color:var(--muted);padding:0 14px}
+  kbd{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;opacity:.72}
+  .outcome{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(100%, 1000px);
+    display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:var(--r-l);
+    background:var(--surface);box-shadow:0 0 0 1px var(--line), var(--elev-2)}
+  .out-text{flex:1;min-width:0;font-size:var(--fs-meta);color:var(--ink)}
+
+  /* un solo punto de entrada: voz, mano y prompt en una pildora */
+  .dockwrap{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+  .seen{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:var(--fs-label);color:var(--muted)}
+  .seen i{display:block;width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+  .pill{display:flex;align-items:center;gap:8px;width:100%;max-width:880px;padding:10px;border-radius:var(--r-l);
+    background:var(--surface);box-shadow:0 0 0 1px var(--line), var(--elev-2)}
+  .chan{display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 14px;border-radius:var(--r-m);color:var(--muted);
+    transition:transform 180ms var(--ease);flex:none}
+  .chan:hover{transform:translateY(-1px)}
+  .chan svg{width:20px;height:20px;flex:none}
+  .chan-label{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--accent);letter-spacing:.02em}
+  .field{flex:1;min-width:0;display:flex;align-items:center;gap:12px;height:48px;padding:0 16px;border-radius:var(--r-m);background:var(--well)}
+  .field input{flex:1;min-width:0;background:none;border:none;outline:none;font-size:var(--fs-body);color:var(--ink)}
+  .field input::placeholder{color:var(--muted)}
+  .send{display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:var(--r-m);
+    background:var(--well);color:var(--accent);flex:none;transition:transform 180ms var(--ease)}
+  .send:hover{transform:translateY(-1px)}
+  .send svg{width:20px;height:20px}
+
+  /* alternativas dentro del espacio hijo */
+  .alt{transition:opacity 180ms var(--ease)}
+  .stage[data-branch="a"] .alt-b{display:none}
+  .stage[data-branch="b"] .alt-a{display:none}
+  .stage[data-discarded="true"] .alt-a,.stage[data-discarded="true"] .alt-b{opacity:.22}
+  .stage.is-incorporated [data-consolidate-group]{opacity:.35}
+
+  /* fila ligera de exploraciones del diseno */
+  .danglerow{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+  .dchip{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:var(--r-full);
+    background:var(--explore-soft);color:var(--explore-ink);font-family:var(--mono);font-size:var(--fs-label);font-weight:600;white-space:nowrap}
+  .dchip.is-off{background:var(--well);color:var(--muted)}
+
+  .note{font-size:var(--fs-meta);color:var(--muted);max-width:70ch;margin-top:18px}
+  .flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:4px}
+  .box{background:var(--surface);border-radius:var(--r-l);padding:22px;box-shadow:0 0 0 1px var(--line), var(--elev-1);
+    display:flex;flex-direction:column;gap:10px;min-width:0}
+  .box h3{font-size:var(--fs-body);font-weight:650;letter-spacing:-0.01em;line-height:1.3}
+  .box p{font-size:var(--fs-meta);color:var(--muted)}
+  .cap{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--accent)}
+  .cap-x{color:var(--explore)}
+  .cap-r{color:var(--run)}
+
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none !important;animation:none !important}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <a class="back" href="./index.html">FATHOM · direcciones</a>
+    <h1 class="title">Instrumento: claves cortas y espacios de exploración</h1>
+    <p class="lede">Cada caja tiene clave, la exploración vive en su propio lienzo y solo lo aceptado vuelve al diseño.</p>
+  </header>
+
+  <main>
+    <!-- ===================== ESTADO 1: EN SESION, CLAVES + FANTASMA ===================== -->
+    <section class="state" id="diseno" aria-labelledby="s1">
+      <h2 class="head" id="s1">En sesión: cada caja muestra su clave y el agente sigue disponiendo en fantasma</h2>
+      <div class="frame" data-frame data-live>
+        <div class="stage" data-layer="visual" data-compare="despues" data-proposal="pending">
+
+          <div class="top">
+            <span class="topgroup">
+              <span class="page-chip">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5c0-1 .8-1.5 1.8-1.5h8.4c1 0 1.8.5 1.8 1.5v9c0 1-.8 1.5-1.8 1.5H5.8C4.8 16 4 15.5 4 14.5zM7.5 8h5M7.5 11.5h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Arquitectura objetivo
+              </span>
+              <span class="lvl lvl-design">diseño</span>
+            </span>
+            <button type="button" class="layer" data-layer-btn="semantic" aria-pressed="false">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l6.5 3.5L10 10 3.5 6.5zM3.5 10L10 13.5 16.5 10M3.5 13.5L10 17l6.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Semántica</span>
+            </button>
+          </div>
+
+          <div class="board">
+            <div class="canvas">
+              <svg class="diagram" viewBox="0 0 1392 740" role="img" aria-label="Arquitectura objetivo con claves cortas: A1 Captura de contexto, A2 Análisis del agente, H1 Validación humana y P1 Ejecución del proceso. En fantasma violeta, A5 Validación de esquema y A6 Registro de auditoría esperan tu decisión. Una exploración cuelga de A1.">
+                <defs>
+                  <marker id="ar" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path class="ar" d="M0 0 L10 5 L0 10 Z"/></marker>
+                  <marker id="arp" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path class="ar-p" d="M0 0 L10 5 L0 10 Z"/></marker>
+                </defs>
+
+                <!-- aristas aceptadas -->
+                <path class="edge edge-dep" d="M217 136 V228" marker-end="url(#ar)"/>
+                <path class="edge edge-dep" d="M370 90 H1010" marker-end="url(#ar)"/>
+                <path class="edge edge-trans" d="M370 274 L452 290" marker-end="url(#ar)"/>
+                <path class="edge edge-trans" d="M800 264 C 900 264 980 202 1006 138" marker-end="url(#ar)"/>
+                <text class="d-kind" x="230" y="186">dependency</text>
+                <text class="d-kind" x="680" y="80">dependency</text>
+                <text class="d-kind" x="382" y="262">transition</text>
+                <text class="d-kind" x="876" y="230">transition</text>
+
+                <!-- nodos aceptados con clave corta -->
+                <g data-kind="component">
+                  <rect class="n-shape" x="64" y="44" width="306" height="92" rx="18"/>
+                  <rect class="key-bg" x="78" y="56" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="98" y="73" text-anchor="middle">A1</text>
+                  <text class="d-name" x="128" y="74">Captura de contexto</text>
+                  <text class="d-type" x="80" y="112">component</text>
+                  <text class="d-id" x="354" y="74" text-anchor="end">n-01</text>
+                </g>
+                <g data-kind="system">
+                  <rect class="n-shape" x="1010" y="44" width="306" height="92" rx="18"/>
+                  <rect class="n-ring" x="1018" y="52" width="290" height="76" rx="13"/>
+                  <rect class="key-bg" x="1024" y="56" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="1044" y="73" text-anchor="middle">A2</text>
+                  <text class="d-name" x="1074" y="74">Análisis del agente</text>
+                  <text class="d-type" x="1026" y="112">system</text>
+                  <text class="d-id" x="1300" y="100" text-anchor="end">n-02</text>
+                  <circle class="pin" cx="1300" cy="44" r="14"/>
+                  <text class="d-count" x="1300" y="49" text-anchor="middle">1</text>
+                </g>
+                <g data-kind="task">
+                  <path class="n-shape" d="M82 228 H344 L370 254 V302 A18 18 0 0 1 352 320 H82 A18 18 0 0 1 64 302 V246 A18 18 0 0 1 82 228 Z"/>
+                  <rect class="key-bg" x="78" y="240" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="98" y="257" text-anchor="middle">H1</text>
+                  <text class="d-name" x="128" y="258">Validación humana</text>
+                  <text class="d-type" x="84" y="296">task</text>
+                  <text class="d-id" x="336" y="258" text-anchor="end">n-03</text>
+                </g>
+                <g data-kind="concept">
+                  <ellipse class="n-shape" cx="640" cy="300" rx="200" ry="64"/>
+                  <ellipse class="sel-ring" cx="640" cy="300" rx="200" ry="64"/>
+                  <circle class="handle" cx="640" cy="236" r="5"/>
+                  <circle class="handle" cx="840" cy="300" r="5"/>
+                  <circle class="handle" cx="640" cy="364" r="5"/>
+                  <circle class="handle" cx="440" cy="300" r="5"/>
+                  <rect class="key-bg" x="620" y="250" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="640" y="267" text-anchor="middle">P1</text>
+                  <text class="d-name" x="640" y="294" text-anchor="middle">Ejecución del proceso</text>
+                  <text class="d-type" x="640" y="320" text-anchor="middle">concept</text>
+                  <text class="d-id" x="640" y="342" text-anchor="middle">n-04</text>
+                </g>
+
+                <!-- cambio propuesto en fantasma -->
+                <g class="ghost">
+                  <rect class="stage-box" x="430" y="404" width="740" height="150" rx="24"/>
+                  <text class="g-label" x="452" y="432">pending · propuesta de Architect</text>
+                  <path class="edge edge-pending" d="M217 320 C 217 400 330 470 440 480" marker-end="url(#arp)"/>
+                  <path class="edge edge-pending" d="M776 490 H840" marker-end="url(#arp)"/>
+                  <path class="edge edge-pending" d="M1150 440 C 1230 372 1268 232 1256 142" marker-end="url(#arp)"/>
+                  <text class="d-kind" x="292" y="414">pending</text>
+                  <text class="d-kind" x="1250" y="300">pending</text>
+                  <g>
+                    <rect class="ghost-halo" x="456" y="440" width="310" height="100" rx="22"/>
+                    <rect class="ghost-shape" x="466" y="450" width="290" height="80" rx="16"/>
+                    <rect class="g-key-bg" x="480" y="460" width="40" height="24" rx="6"/>
+                    <text class="g-key-t" x="500" y="477" text-anchor="middle">A5</text>
+                    <text class="d-name g-name" x="530" y="478">Validación de esquema</text>
+                    <text class="g-type" x="482" y="512">component</text>
+                    <text class="g-type" x="742" y="512" text-anchor="end">nuevo</text>
+                  </g>
+                  <g>
+                    <rect class="ghost-halo" x="830" y="440" width="316" height="100" rx="22"/>
+                    <rect class="ghost-shape" x="840" y="450" width="296" height="80" rx="16"/>
+                    <rect class="g-key-bg" x="854" y="460" width="40" height="24" rx="6"/>
+                    <text class="g-key-t" x="874" y="477" text-anchor="middle">A6</text>
+                    <text class="d-name g-name" x="904" y="478">Registro de auditoría</text>
+                    <text class="g-type" x="856" y="512">component</text>
+                    <text class="g-type" x="1122" y="512" text-anchor="end">nuevo</text>
+                  </g>
+                </g>
+                <path class="conn" d="M790 554 V628"/>
+              </svg>
+
+              <!-- indicador ligero de la exploracion colgando de A1 -->
+              <span class="dangle">↳ 1 exploración</span>
+
+              <!-- acciones contextuales junto a lo seleccionado -->
+              <div class="selbar" role="group" aria-label="Acciones sobre la selección">
+                <button type="button" class="act">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h4M12 10h4M10 4v4M10 12v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="10" cy="10" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                  Explorar
+                </button>
+                <button type="button" class="act">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15V5l10 5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+                  Lanzar sesión
+                </button>
+                <button type="button" class="act">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v5M10 12v5M3 10h5M12 10h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  Expandir
+                </button>
+                <button type="button" class="act">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12v8H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+                  Preguntar
+                </button>
+              </div>
+
+              <!-- comparador anclado al fantasma -->
+              <div class="compare" role="group" aria-label="Comparar antes y después">
+                <button type="button" class="cmp is-on" data-compare-btn="despues" aria-pressed="true">después</button>
+                <button type="button" class="cmp" data-compare-btn="antes" aria-pressed="false">antes</button>
+              </div>
+
+              <!-- el único punto de decisión -->
+              <div class="decision" role="group" aria-label="Propuesta pendiente de Architect">
+                <span class="who"><span class="dot" aria-hidden="true"></span>Architect</span>
+                <span class="chip chip-pending">pending</span>
+                <p class="dec-text">Añado A5 y A6 entre la validación humana y el Agent Engine. <span class="dec-scope">2 nodos nuevos · 3 conexiones · las claves existentes no cambian</span></p>
+                <div class="dec-actions">
+                  <button type="button" class="btn btn-accent" data-proposal-act="accept">Aceptar <kbd>⏎</kbd></button>
+                  <button type="button" class="btn" data-proposal-act="modify">Modificar</button>
+                  <button type="button" class="btn btn-quiet" data-proposal-act="reject">Rechazar</button>
+                </div>
+              </div>
+
+              <div class="outcome" hidden>
+                <span class="who"><span class="dot" aria-hidden="true"></span>Architect</span>
+                <span class="chip chip-pending">accepted</span>
+                <p class="out-text" data-outcome-text>El cambio entra en la escena y queda como un paso del historial.</p>
+                <button type="button" class="btn btn-quiet" data-undo>Deshacer</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dockwrap">
+            <p class="seen"><i aria-hidden="true"></i>Architect ve: A1, A2, H1 · flujo resuelto por clave</p>
+            <div class="pill" role="group" aria-label="Canales de acción">
+              <button type="button" class="chan" aria-label="Voz: dictar al agente">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="chan-label">voz</span>
+              </button>
+              <button type="button" class="chan" aria-label="Mano: herramientas del lienzo">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.4 6.4A5.8 4.4 0 1 0 7 10.9c1 .5 2.2.8 3.5.9M10.5 11.8c-.4 1.6-1.5 2.9-3 3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="chan-label">mano</span>
+              </button>
+              <div class="field">
+                <label class="chan-label" for="p1">prompt</label>
+                <input id="p1" type="text" value="Explícame el flujo A1 → A2 → H1" placeholder="Pide un cambio o pregunta por sus claves">
+              </div>
+              <button type="button" class="send" aria-label="Enviar prompt">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">La clave es una etiqueta mono serena en la esquina de la caja: nunca es el acento ni el violeta pendiente. El indicador de exploración es una línea ligera junto al elemento que la origina; la profundidad no se dibuja en el lienzo principal.</p>
+    </section>
+
+    <!-- ===================== ESTADO 2: ESPACIO DE EXPLORACION ===================== -->
+    <section class="state" aria-labelledby="s2">
+      <h2 class="head" id="s2">Espacio de exploración: la profundidad ocurre en su propio lienzo</h2>
+      <div class="frame" data-frame data-live>
+        <div class="stage" data-layer="visual" data-branch="a" data-discarded="false" data-consolidate="pending">
+
+          <div class="top">
+            <span class="topgroup">
+              <span class="page-chip">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5c0-1 .8-1.5 1.8-1.5h8.4c1 0 1.8.5 1.8 1.5v9c0 1-.8 1.5-1.8 1.5H5.8C4.8 16 4 15.5 4 14.5zM7.5 8h5M7.5 11.5h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Arquitectura objetivo
+              </span>
+              <span class="lvl lvl-explore">exploración</span>
+            </span>
+            <button type="button" class="layer" data-layer-btn="semantic" aria-pressed="false">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l6.5 3.5L10 10 3.5 6.5zM3.5 10L10 13.5 16.5 10M3.5 13.5L10 17l6.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Semántica</span>
+            </button>
+          </div>
+
+          <div class="rail rail-explore">
+            <span class="rail-text">derivada de <b>A1, A2, H1</b> · el diseño principal no cambia</span>
+            <div class="branches" role="group" aria-label="Alternativas de la exploración">
+              <button type="button" class="branch" data-branch-btn="a" aria-pressed="true">Alternativa A</button>
+              <button type="button" class="branch" data-branch-btn="b" aria-pressed="false">Alternativa B</button>
+              <button type="button" class="branch is-off" data-branch-act="discard">descartar</button>
+            </div>
+            <a class="btn btn-quiet" href="#diseno">← Volver al diseño</a>
+          </div>
+
+          <div class="board">
+            <div class="canvas is-child">
+              <svg class="diagram" viewBox="0 0 1392 540" role="img" aria-label="Espacio de exploración derivado de A1, A2 y H1: se descompone A2 en A3 Extracción de intención, A4 Resolución de claves, H2 Confirmar ambigüedad, A5 Contexto acotado y A6 Vector de intención. La Alternativa B propone A7 Instrucción directa, H3 Revisión humana, A9 Contexto mínimo y A8 Resumen efímero.">
+                <defs>
+                  <marker id="ar2" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path class="ar" d="M0 0 L10 5 L0 10 Z"/></marker>
+                </defs>
+
+                <!-- referencia al elemento del que deriva -->
+                <rect class="ref-shape" x="470" y="20" width="330" height="44" rx="14"/>
+                <text class="ref-t" x="486" y="48">A2 · viene del diseño principal</text>
+
+                <!-- nodo compartido por las dos alternativas -->
+                <g data-kind="component">
+                  <rect class="n-shape" x="64" y="30" width="300" height="88" rx="18"/>
+                  <rect class="key-bg" x="78" y="42" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="98" y="59" text-anchor="middle">A3</text>
+                  <text class="d-name" x="128" y="60">Extracción de intención</text>
+                  <text class="d-type" x="80" y="97">component</text>
+                  <text class="d-id" x="348" y="60" text-anchor="end">n-11</text>
+                </g>
+
+                <!-- ALTERNATIVA A -->
+                <g class="alt alt-a">
+                  <path class="edge edge-trans" d="M214 118 V150" marker-end="url(#ar2)"/>
+                  <path class="edge edge-trans" d="M214 238 V270" marker-end="url(#ar2)"/>
+                  <path class="edge edge-dep" d="M364 194 C 600 194 720 150 896 140" marker-end="url(#ar2)"/>
+                  <path class="edge edge-dep" d="M1064 168 V258" marker-end="url(#ar2)"/>
+                  <text class="d-kind" x="226" y="140">transition</text>
+                  <text class="d-kind" x="226" y="260">transition</text>
+                  <text class="d-kind" x="640" y="176">dependency</text>
+                  <g data-kind="component">
+                    <rect class="n-shape" x="64" y="150" width="300" height="88" rx="18"/>
+                    <rect class="key-bg" x="78" y="162" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="98" y="179" text-anchor="middle">A4</text>
+                    <text class="d-name" x="128" y="180">Resolución de claves</text>
+                    <text class="d-type" x="80" y="217">component</text>
+                  </g>
+                  <g data-kind="task">
+                    <path class="n-shape" d="M82 270 H314 L340 296 V344 A18 18 0 0 1 322 362 H82 A18 18 0 0 1 64 344 V288 A18 18 0 0 1 82 270 Z"/>
+                    <rect class="key-bg" x="78" y="282" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="98" y="299" text-anchor="middle">H2</text>
+                    <text class="d-name" x="128" y="300">Confirmar ambigüedad</text>
+                    <text class="d-type" x="84" y="338">task</text>
+                  </g>
+                  <g data-kind="system">
+                    <rect class="n-shape" x="900" y="80" width="330" height="88" rx="18"/>
+                    <rect class="n-ring" x="908" y="88" width="314" height="72" rx="13"/>
+                    <rect class="key-bg" x="914" y="92" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="934" y="109" text-anchor="middle">A5</text>
+                    <text class="d-name" x="964" y="110">Contexto acotado</text>
+                    <text class="d-type" x="916" y="146">system</text>
+                  </g>
+                  <g data-kind="concept">
+                    <ellipse class="n-shape" cx="1030" cy="320" rx="176" ry="58"/>
+                    <rect class="key-bg" x="1010" y="272" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="1030" y="289" text-anchor="middle">A6</text>
+                    <text class="d-name" x="1030" y="316" text-anchor="middle">Vector de intención</text>
+                    <text class="d-type" x="1030" y="342" text-anchor="middle">concept</text>
+                  </g>
+                </g>
+
+                <!-- ALTERNATIVA B -->
+                <g class="alt alt-b">
+                  <path class="edge edge-trans" d="M214 118 V150" marker-end="url(#ar2)"/>
+                  <path class="edge edge-trans" d="M214 238 V270" marker-end="url(#ar2)"/>
+                  <path class="edge edge-dep" d="M364 194 C 600 194 720 150 896 140" marker-end="url(#ar2)"/>
+                  <path class="edge edge-dep" d="M1064 168 V258" marker-end="url(#ar2)"/>
+                  <text class="d-kind" x="226" y="140">transition</text>
+                  <text class="d-kind" x="226" y="260">transition</text>
+                  <text class="d-kind" x="640" y="176">dependency</text>
+                  <g data-kind="component">
+                    <rect class="n-shape" x="64" y="150" width="300" height="88" rx="18"/>
+                    <rect class="key-bg" x="78" y="162" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="98" y="179" text-anchor="middle">A7</text>
+                    <text class="d-name" x="128" y="180">Instrucción directa</text>
+                    <text class="d-type" x="80" y="217">component</text>
+                  </g>
+                  <g data-kind="task">
+                    <path class="n-shape" d="M82 270 H314 L340 296 V344 A18 18 0 0 1 322 362 H82 A18 18 0 0 1 64 344 V288 A18 18 0 0 1 82 270 Z"/>
+                    <rect class="key-bg" x="78" y="282" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="98" y="299" text-anchor="middle">H3</text>
+                    <text class="d-name" x="128" y="300">Revisión humana</text>
+                    <text class="d-type" x="84" y="338">task</text>
+                  </g>
+                  <g data-kind="system">
+                    <rect class="n-shape" x="900" y="80" width="330" height="88" rx="18"/>
+                    <rect class="n-ring" x="908" y="88" width="314" height="72" rx="13"/>
+                    <rect class="key-bg" x="914" y="92" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="934" y="109" text-anchor="middle">A9</text>
+                    <text class="d-name" x="964" y="110">Contexto mínimo</text>
+                    <text class="d-type" x="916" y="146">system</text>
+                  </g>
+                  <g data-kind="concept">
+                    <ellipse class="n-shape" cx="1030" cy="320" rx="176" ry="58"/>
+                    <rect class="key-bg" x="1010" y="272" width="40" height="24" rx="6"/>
+                    <text class="key-t" x="1030" y="289" text-anchor="middle">A8</text>
+                    <text class="d-name" x="1030" y="316" text-anchor="middle">Resumen efímero</text>
+                    <text class="d-type" x="1030" y="342" text-anchor="middle">concept</text>
+                  </g>
+                </g>
+              </svg>
+
+              <!-- punto unico de decision: consolidar en el padre -->
+              <div class="decision" data-consolidate-group role="group" aria-label="Consolidar en el diseño principal">
+                <span class="who"><span class="dot" aria-hidden="true"></span>Exploración</span>
+                <span class="chip chip-pending">pending</span>
+                <p class="dec-text">Consolidar en el diseño principal: A2 recibe A4, H2 y A5. <span class="dec-scope">1 elemento del padre · su clave A2 no cambia · el resto intacto</span></p>
+                <div class="dec-actions">
+                  <button type="button" class="btn btn-accent" data-consolidate="-accept">Aceptar <kbd>⏎</kbd></button>
+                  <button type="button" class="btn" data-consolidate="-modify">Modificar</button>
+                  <button type="button" class="btn btn-quiet" data-consolidate="-reject">Rechazar</button>
+                </div>
+              </div>
+
+              <div class="outcome" hidden>
+                <span class="who"><span class="dot" aria-hidden="true"></span>Exploración</span>
+                <span class="chip chip-pending" data-out-chip>incorporated</span>
+                <p class="out-text" data-out-text>Consolidada: A2 se actualiza una vez y la decisión queda registrada en el historial.</p>
+                <button type="button" class="btn btn-quiet" data-consolidate-undo>Deshacer</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dockwrap">
+            <p class="seen"><i aria-hidden="true"></i>Flow ve: A2, A3, H2 · este espacio y su linaje</p>
+            <div class="pill" role="group" aria-label="Canales de acción">
+              <button type="button" class="chan" aria-label="Voz: dictar al agente">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="chan-label">voz</span>
+              </button>
+              <button type="button" class="chan" aria-label="Mano: herramientas del lienzo">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.4 6.4A5.8 4.4 0 1 0 7 10.9c1 .5 2.2.8 3.5.9M10.5 11.8c-.4 1.6-1.5 2.9-3 3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="chan-label">mano</span>
+              </button>
+              <div class="field">
+                <label class="chan-label" for="p2">prompt</label>
+                <input id="p2" type="text" value="Desarrolla la lógica interna de A2" placeholder="Explora o debate una mejora aquí dentro">
+              </div>
+              <button type="button" class="send" aria-label="Enviar prompt">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">Las alternativas son ramas del mismo espacio: se cambia de una a otra con sus chips, se descartan y se recuperan sin tocar al padre ni a la rama hermana. La consolidación usa la misma barra violeta de siempre porque sigue siendo una propuesta pendiente. Diseñar o explorar nunca ejecuta trabajo.</p>
+    </section>
+
+    <!-- ===================== ESTADO 3: VUELTA AL DISENO PRINCIPAL ===================== -->
+    <section class="state" aria-labelledby="s3">
+      <h2 class="head" id="s3">Vuelta al diseño: solo lo aceptado entra, y la clave no cambia</h2>
+      <div class="frame" data-frame>
+        <div class="stage is-plain" data-layer="visual">
+
+          <div class="top">
+            <span class="topgroup">
+              <span class="page-chip">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5c0-1 .8-1.5 1.8-1.5h8.4c1 0 1.8.5 1.8 1.5v9c0 1-.8 1.5-1.8 1.5H5.8C4.8 16 4 15.5 4 14.5zM7.5 8h5M7.5 11.5h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Arquitectura objetivo
+              </span>
+              <span class="lvl lvl-design">diseño</span>
+            </span>
+            <div class="danglerow">
+              <span class="dchip">↳ Alternativa A · incorporated</span>
+              <span class="dchip is-off">Alternativa B · kept</span>
+              <span class="dchip is-off">Alternativa C · discarded</span>
+            </div>
+          </div>
+
+          <div class="board">
+            <div class="canvas">
+              <svg class="diagram" viewBox="0 0 1392 740" role="img" aria-label="La arquitectura objetivo después de consolidar la exploración: A2 Análisis del agente conserva su clave y muestra un anillo de exploración incorporada. Las otras cajas y conexiones quedan intactas.">
+                <defs>
+                  <marker id="ar3" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path class="ar" d="M0 0 L10 5 L0 10 Z"/></marker>
+                </defs>
+                <path class="edge edge-dep" d="M217 136 V228" marker-end="url(#ar3)"/>
+                <path class="edge edge-dep" d="M370 90 H1010" marker-end="url(#ar3)"/>
+                <path class="edge edge-trans" d="M370 274 L452 290" marker-end="url(#ar3)"/>
+                <path class="edge edge-trans" d="M800 264 C 900 264 980 202 1006 138" marker-end="url(#ar3)"/>
+
+                <g data-kind="component">
+                  <rect class="n-shape" x="64" y="44" width="306" height="92" rx="18"/>
+                  <rect class="key-bg" x="78" y="56" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="98" y="73" text-anchor="middle">A1</text>
+                  <text class="d-name" x="128" y="74">Captura de contexto</text>
+                  <text class="d-type" x="80" y="112">component</text>
+                </g>
+                <g data-kind="system">
+                  <rect class="n-shape" x="1010" y="44" width="306" height="92" rx="18"/>
+                  <rect class="n-ring" x="1018" y="52" width="290" height="76" rx="13"/>
+                  <rect class="int-ring" x="1000" y="34" width="326" height="112" rx="24"/>
+                  <rect class="key-bg" x="1024" y="56" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="1044" y="73" text-anchor="middle">A2</text>
+                  <text class="d-name" x="1074" y="74">Análisis del agente</text>
+                  <text class="d-type" x="1026" y="112">system</text>
+                </g>
+                <g data-kind="task">
+                  <path class="n-shape" d="M82 228 H344 L370 254 V302 A18 18 0 0 1 352 320 H82 A18 18 0 0 1 64 302 V246 A18 18 0 0 1 82 228 Z"/>
+                  <rect class="key-bg" x="78" y="240" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="98" y="257" text-anchor="middle">H1</text>
+                  <text class="d-name" x="128" y="258">Validación humana</text>
+                  <text class="d-type" x="84" y="296">task</text>
+                </g>
+                <g data-kind="concept">
+                  <ellipse class="n-shape" cx="640" cy="300" rx="200" ry="64"/>
+                  <rect class="key-bg" x="620" y="250" width="40" height="24" rx="6"/>
+                  <text class="key-t" x="640" y="267" text-anchor="middle">P1</text>
+                  <text class="d-name" x="640" y="294" text-anchor="middle">Ejecución del proceso</text>
+                  <text class="d-type" x="640" y="320" text-anchor="middle">concept</text>
+                </g>
+              </svg>
+
+              <span class="dangle">↳ 1 incorporada · A2</span>
+
+              <div class="outcome">
+                <span class="who"><span class="dot" aria-hidden="true"></span>Exploración</span>
+                <span class="chip chip-pending">incorporated</span>
+                <p class="out-text">A2 actualizado una vez por la exploración A1 → A2 → H1. La clave A2 no cambió y la decisión quedó registrada.</p>
+                <a class="btn btn-quiet" href="#s2">Ver exploración</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="dockwrap">
+            <p class="seen"><i aria-hidden="true"></i>Architect ve: A2 · análisis del agente actualizado</p>
+            <div class="pill" role="group" aria-label="Canales de acción">
+              <button type="button" class="chan" aria-label="Voz: dictar al agente">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a3 3 0 0 1 3 3v4a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 10a4.5 4.5 0 0 0 9 0M10 14.5V17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="chan-label">voz</span>
+              </button>
+              <button type="button" class="chan" aria-label="Mano: herramientas del lienzo">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.4 6.4A5.8 4.4 0 1 0 7 10.9c1 .5 2.2.8 3.5.9M10.5 11.8c-.4 1.6-1.5 2.9-3 3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="chan-label">mano</span>
+              </button>
+              <div class="field">
+                <label class="chan-label" for="p3">prompt</label>
+                <input id="p3" type="text" placeholder="Pide un cambio o pregunta por sus claves">
+              </div>
+              <button type="button" class="send" aria-label="Enviar prompt">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11M11 6l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="note">La consolidación es una escritura atómica: el padre cambia una vez y guarda la decisión en su historial. Las alternativas descartadas se conservan y se recuperan desde la fila ligera de exploraciones; el diseño principal no gana panel ni lista de sesiones.</p>
+    </section>
+
+    <!-- ===================== QUE ANADE EL INSTRUMENTO ===================== -->
+    <section class="state" aria-labelledby="s4">
+      <h2 class="head" id="s4">Qué añade el instrumento y qué deja fuera del lienzo principal</h2>
+      <div class="flow">
+        <article class="box">
+          <span class="cap">CLAVE</span>
+          <h3>Una etiqueta serena por caja</h3>
+          <p>La clave viaja en la conversación: «Conecta A1 con A2», «Explícame el flujo A1 → A2 → H1». Se asigna al crear y sobrevive a retitular, mover y reorganizar.</p>
+        </article>
+        <article class="box">
+          <span class="cap cap-x">EXPLORACIÓN</span>
+          <h3>Profundidad en su propio espacio</h3>
+          <p>Descomponer una caja, añadir sub-cajas, comparar alternativas y descartarlas sin miedo: el hijo declara su linaje y el padre solo muestra una línea ligera.</p>
+        </article>
+        <article class="box">
+          <span class="cap cap-r">EJECUCIÓN</span>
+          <h3>Fuera del lienzo de diseño</h3>
+          <p>Las sesiones de trabajo y los resultados viven en su propia superficie, con su nivel marcado. Lo que vuelve entra como propuesta violeta y lo aceptas tú.</p>
+        </article>
+      </div>
+      <p class="note">Los tres niveles comparten el mismo contrato JSON y el mismo contexto semántico, y cada paso entre niveles cruza una única puerta: la decisión humana sobre una propuesta pendiente. Los ADR 0009 y 0010 están en estado Propuesto: la interfaz dibuja sus reglas como dirección, no como función entregada.</p>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  var frames = document.querySelectorAll('[data-frame]');
+
+  function wire(frame) {
+    var stage = frame.querySelector('.stage');
+    var layerBtn = frame.querySelector('[data-layer-btn]');
+    var compareBtns = frame.querySelectorAll('[data-compare-btn]');
+    var decision = frame.querySelector('.decision');
+    var outcome = frame.querySelector('.outcome');
+    var outcomeText = frame.querySelector('[data-outcome-text]');
+    var outcomeChip = outcome ? outcome.querySelector('.chip') : null;
+    var input = frame.querySelector('.field input');
+    var live = frame.hasAttribute('data-live');
+
+    if (layerBtn) {
+      layerBtn.addEventListener('click', function () {
+        var on = stage.getAttribute('data-layer') !== 'semantic';
+        stage.setAttribute('data-layer', on ? 'semantic' : 'visual');
+        layerBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    }
+
+    if (!live) { return; }
+
+    /* --- propuesta de diseño (fantasma) --- */
+    function setCompare(name) {
+      stage.setAttribute('data-compare', name);
+      for (var c = 0; c < compareBtns.length; c++) {
+        var b = compareBtns[c];
+        var active = b.getAttribute('data-compare-btn') === name;
+        b.classList.toggle('is-on', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+    for (var c = 0; c < compareBtns.length; c++) {
+      compareBtns[c].addEventListener('click', function () {
+        setCompare(this.getAttribute('data-compare-btn'));
+      });
+    }
+
+    function settle(kind) {
+      stage.setAttribute('data-proposal', kind);
+      if (decision) { decision.hidden = true; }
+      if (outcome) { outcome.hidden = false; }
+      if (outcomeText) {
+        outcomeText.textContent = kind === 'accepted'
+          ? 'Aceptada: el cambio entra en la escena y queda como un paso del historial.'
+          : 'Rechazada: queda registrada en el historial y la escena no cambió.';
+      }
+      if (outcomeChip) {
+        outcomeChip.textContent = kind === 'accepted' ? 'accepted' : 'rejected';
+        outcomeChip.style.background = kind === 'accepted' ? 'var(--accent-soft)' : 'var(--well)';
+        outcomeChip.style.color = kind === 'accepted' ? 'var(--accent)' : 'var(--rejected)';
+      }
+    }
+
+    function reopen() {
+      stage.setAttribute('data-proposal', 'pending');
+      stage.setAttribute('data-compare', 'despues');
+      if (decision) { decision.hidden = false; }
+      if (outcome) { outcome.hidden = true; }
+      for (var c = 0; c < compareBtns.length; c++) {
+        var b = compareBtns[c];
+        var active = b.getAttribute('data-compare-btn') === 'despues';
+        b.classList.toggle('is-on', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    }
+
+    var acts = frame.querySelectorAll('[data-proposal-act]');
+    for (var a = 0; a < acts.length; a++) {
+      acts[a].addEventListener('click', function () {
+        var act = this.getAttribute('data-proposal-act');
+        if (act === 'accept') { settle('accepted'); }
+        else if (act === 'reject') { settle('rejected'); }
+        else if (act === 'modify' && input) { input.focus(); }
+      });
+    }
+    var undo = frame.querySelector('[data-undo]');
+    if (undo) { undo.addEventListener('click', reopen); }
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') { return; }
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') { return; }
+      if (stage.getAttribute('data-proposal') === 'pending' && decision && !decision.hidden) { settle('accepted'); }
+    });
+
+    /* --- exploracion: ramas, descarte y consolidacion --- */
+    var branchBtns = frame.querySelectorAll('[data-branch-btn]');
+    var discardBtn = frame.querySelector('[data-branch-act]');
+    var consolidateBtns = frame.querySelectorAll('[data-consolidate]');
+    var consolidateDecision = frame.querySelector('[data-consolidate-group]');
+    var consolidateUndo = frame.querySelector('[data-consolidate-undo]');
+    var outChip = frame.querySelector('[data-out-chip]');
+    var outText = frame.querySelector('[data-out-text]');
+
+    for (var bi = 0; bi < branchBtns.length; bi++) {
+      branchBtns[bi].addEventListener('click', function () {
+        var name = this.getAttribute('data-branch-btn');
+        stage.setAttribute('data-branch', name);
+        stage.setAttribute('data-discarded', 'false');
+        for (var k = 0; k < branchBtns.length; k++) {
+          branchBtns[k].setAttribute('aria-pressed', branchBtns[k] === this ? 'true' : 'false');
+        }
+        if (discardBtn) {
+          discardBtn.textContent = 'descartar';
+          discardBtn.classList.add('is-off');
+        }
+      });
+    }
+
+    if (discardBtn) {
+      discardBtn.addEventListener('click', function () {
+        var discarded = stage.getAttribute('data-discarded') === 'true';
+        stage.setAttribute('data-discarded', discarded ? 'false' : 'true');
+        discardBtn.textContent = discarded ? 'descartar' : 'recuperar';
+        discardBtn.classList.toggle('is-off', discarded);
+      });
+    }
+
+    function consolidate(kind) {
+      if (consolidateDecision) { consolidateDecision.hidden = true; }
+      if (outcome) { outcome.hidden = false; }
+      if (outChip) {
+        outChip.textContent = kind === 'accepted' ? 'incorporated' : 'rejected';
+        outChip.style.background = kind === 'accepted' ? 'var(--accent-soft)' : 'var(--well)';
+        outChip.style.color = kind === 'accepted' ? 'var(--accent)' : 'var(--rejected)';
+      }
+      if (outText) {
+        outText.textContent = kind === 'accepted'
+          ? 'Consolidada: A2 se actualiza una vez y la decisión queda registrada en el historial.'
+          : 'Rechazada: el diseño principal no cambió y la exploración sigue abierta.';
+      }
+      stage.classList.toggle('is-incorporated', kind === 'accepted');
+    }
+
+    for (var ci = 0; ci < consolidateBtns.length; ci++) {
+      consolidateBtns[ci].addEventListener('click', function () {
+        var act = this.getAttribute('data-consolidate');
+        if (act === '-accept') { consolidate('accepted'); }
+        else if (act === '-reject') { consolidate('rejected'); }
+        else if (act === '-modify' && input) { input.focus(); }
+      });
+    }
+
+    if (consolidateUndo) {
+      consolidateUndo.addEventListener('click', function () {
+        if (consolidateDecision) { consolidateDecision.hidden = false; }
+        if (outcome) { outcome.hidden = true; }
+        stage.classList.remove('is-incorporated');
+      });
+    }
+  }
+
+  for (var i = 0; i < frames.length; i++) { wire(frames[i]); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# Local-only: not needed for a future remote push
+docs/
+odd/
+AGENTS.md
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.*
+.DS_Store
+.agents/

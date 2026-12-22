@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Dirección 01 · Mesa de trabajo</title>
+<meta name="description" content="Dirección visual 01 para FATHOM: mesa de trabajo en papel claro con la propuesta del agente anclada al lienzo.">
+<style>
+  :root{
+    --paper:#F4F1EA; --canvas:#FBF9F4; --panel:#FFFDF8; --ink:#1C1917; --muted:#57534E; --line:#DED7C8;
+    --primary:#0F6E63; --on-primary:#FFFFFF; --primary-soft:#DDEFEA;
+    --concept:#2563EB; --concept-fill:#E4EDFD;
+    --task:#B45309; --task-fill:#FBEFD9;
+    --component:#15803D; --component-fill:#E1F3E5;
+    --system:#0F766E; --system-fill:#DDF2EF;
+    --generic:#57534E; --generic-fill:#ECE8E0;
+    --edge-dependency:#44403C; --edge-transition:#1D4ED8; --edge-communication:#15803D;
+    --pending:#6D28D9; --pending-fill:#EDE9FE; --pending-ink:#4C1D95; --rejected:#6B7280;
+    --fs-1:10px; --fs-2:11px; --fs-3:12px; --fs-4:13px; --fs-5:15px; --fs-6:18px; --fs-7:22px;
+    --sans: system-ui, sans-serif; --mono: ui-monospace, monospace;
+    --elev-1: 0 1px 2px rgba(28,25,23,.06), 0 0 0 1px #DED7C8;
+    --elev-2: 0 8px 24px rgba(28,25,23,.12), 0 0 0 1px #DED7C8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#EFEBE2}
+  body{font-family:var(--sans);color:var(--ink);font-size:var(--fs-4);line-height:1.45;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  ul{list-style:none}
+  .mono{font-family:var(--mono)}
+
+  .page{width:100%;max-width:1500px;margin:0 auto;padding:28px 28px 64px}
+  .page-head{display:flex;flex-direction:column;gap:10px;margin-bottom:28px}
+  .back{color:var(--muted);text-decoration:none;font-size:var(--fs-3);font-family:var(--mono);display:inline-flex;align-items:center;min-height:48px}
+  .back:hover{color:var(--ink)}
+  h1{font-size:var(--fs-7);font-weight:650;letter-spacing:-0.02em;line-height:1.15;max-width:24ch}
+  .lede{font-size:var(--fs-5);color:var(--muted);max-width:62ch}
+  .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:6px}
+  .facts div{background:var(--panel);border-radius:10px;padding:10px 12px;box-shadow:0 0 0 1px var(--line)}
+  .facts dt{font-family:var(--mono);font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:4px}
+  .facts dd{font-size:var(--fs-3);color:var(--ink)}
+
+  .state{margin-top:34px}
+  .state h2{font-size:var(--fs-6);font-weight:600;letter-spacing:-0.02em;margin-bottom:10px}
+  .frame{width:100%;max-width:1440px;height:900px;position:relative;overflow:hidden;border-radius:14px;background:var(--canvas);box-shadow:var(--elev-2)}
+
+  .app{position:absolute;inset:0;display:grid;grid-template-columns:228px 1fr 304px;grid-template-rows:1fr 60px}
+
+  /* Left sidebar */
+  .sidebar{grid-column:1;grid-row:1 / 3;background:var(--paper);box-shadow:inset -1px 0 0 var(--line);display:flex;flex-direction:column;padding:14px 12px;gap:14px;overflow:hidden}
+  .brand{display:flex;flex-direction:column;gap:2px;padding:2px 4px 6px}
+  .brand b{font-size:var(--fs-4);font-weight:700;letter-spacing:.14em}
+  .brand span{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted)}
+  .side-label{font-family:var(--mono);font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:0 4px 4px}
+  .tree{display:flex;flex-direction:column;gap:1px}
+  .tree li{font-size:var(--fs-3)}
+  .row{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:7px;color:var(--ink)}
+  .row .caret{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);width:10px;display:inline-block}
+  .row .dot{width:7px;height:7px;border-radius:50%;background:var(--line);display:inline-block}
+  .row.lvl2{padding-left:18px}
+  .row.lvl3{padding-left:34px}
+  .row[aria-current="page"]{background:var(--primary-soft);font-weight:600}
+  .row[aria-current="page"] .dot{background:var(--primary)}
+  .row .tag{margin-left:auto;font-family:var(--mono);font-size:var(--fs-1);color:var(--muted)}
+  .assets{display:flex;flex-direction:column;gap:4px}
+  .asset{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:7px;font-size:var(--fs-3);color:var(--muted)}
+  .asset i{width:16px;height:16px;border-radius:4px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);display:inline-block;flex:none}
+  .side-foot{margin-top:auto;font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);padding:8px 6px 2px;box-shadow:inset 0 1px 0 var(--line)}
+
+  /* Canvas */
+  .canvas{grid-column:2;grid-row:1;position:relative;overflow:hidden;background:var(--canvas);background-image:radial-gradient(#E4DED0 1px, transparent 1px);background-size:22px 22px}
+  .chrome{position:absolute;left:14px;right:14px;top:12px;display:flex;align-items:center;gap:10px;font-size:var(--fs-3);z-index:3}
+  .crumbs{display:flex;align-items:center;gap:6px;background:var(--panel);border-radius:999px;padding:6px 12px;box-shadow:var(--elev-1);color:var(--muted);font-size:var(--fs-2)}
+  .crumbs b{color:var(--ink);font-weight:600}
+  .crumbs .sep{opacity:.5}
+  .zoom{margin-left:auto;display:flex;align-items:center;gap:2px;background:var(--panel);border-radius:999px;padding:4px 6px;box-shadow:var(--elev-1);font-family:var(--mono);font-size:var(--fs-2)}
+  .zoom button{padding:2px 7px;border-radius:999px;color:var(--muted);min-width:48px;min-height:48px;display:inline-flex;align-items:center;justify-content:center}
+  .zoom .pct{color:var(--ink);padding:0 4px}
+  .mini{margin-left:8px;width:74px;height:44px;border-radius:8px;background:var(--panel);box-shadow:var(--elev-1);position:relative}
+  .mini i{position:absolute;left:8px;top:8px;width:34px;height:16px;border-radius:3px;background:var(--primary-soft);box-shadow:inset 0 0 0 1px var(--primary)}
+  .mini em{position:absolute;right:8px;top:26px;width:22px;height:6px;border-radius:3px;background:var(--line)}
+
+  .rail{position:absolute;left:14px;top:64px;display:flex;flex-direction:column;gap:2px;background:var(--panel);border-radius:12px;padding:6px;box-shadow:var(--elev-1);z-index:3}
+  .rail button{width:48px;height:48px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--muted);transition:transform 160ms ease-out, opacity 160ms ease-out}
+  .rail button:hover{transform:translateY(-1px);color:var(--ink)}
+  .rail button[aria-pressed="true"]{background:var(--primary);color:var(--on-primary)}
+  .rail svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .rail .divider{height:1px;background:var(--line);margin:4px 3px}
+
+  .diagram-wrap{position:absolute;left:86px;top:52px;right:14px;bottom:10px}
+  .diagram{display:block;width:100%;max-width:880px;height:auto;font-family:var(--sans)}
+  .diagram .mono{font-family:var(--mono)}
+  .t-lbl{font-size:var(--fs-4);font-weight:600;fill:var(--ink)}
+  .t-sub{font-size:var(--fs-1);fill:var(--muted)}
+  .t-type{font-size:var(--fs-1);font-weight:600}
+  .t-edge{font-size:var(--fs-1);font-weight:600;fill:var(--ink)}
+  .t-pin{font-family:var(--mono);font-size:var(--fs-2);font-weight:700;fill:var(--panel)}
+
+  .proposal-bar{position:absolute;left:86px;top:452px;width:640px;max-width:calc(100% - 80px);display:flex;align-items:center;gap:12px;background:var(--panel);border-radius:12px;padding:10px 12px;box-shadow:0 0 0 1.5px var(--pending), var(--elev-2);z-index:4}
+  .proposal-bar .who{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .proposal-bar .who b{font-size:var(--fs-3);font-weight:650}
+  .proposal-bar .who span{font-family:var(--mono);font-size:var(--fs-1);color:var(--pending-ink)}
+  .pbar-actions{margin-left:auto;display:flex;gap:6px}
+  .btn{padding:6px 12px;border-radius:8px;font-size:var(--fs-3);font-weight:600;background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);transition:transform 160ms ease-out;display:inline-flex;align-items:center;justify-content:center;min-height:48px}
+  .btn:hover{transform:translateY(-1px)}
+  .btn.primary{background:var(--primary);color:var(--on-primary);box-shadow:none}
+  .btn.ghost{background:transparent;box-shadow:inset 0 0 0 1px var(--line);color:var(--muted)}
+
+  /* Right panel */
+  .panel{grid-column:3;grid-row:1;background:var(--panel);box-shadow:inset 1px 0 0 var(--line);display:flex;flex-direction:column;overflow:hidden}
+  .tabs{display:flex;gap:2px;padding:10px 12px 0;box-shadow:inset 0 -1px 0 var(--line);font-size:var(--fs-3)}
+  .tabs button{padding:7px 10px;border-radius:8px 8px 0 0;color:var(--muted);font-weight:600;min-height:48px;display:inline-flex;align-items:center}
+  .tabs button[aria-selected="true"]{color:var(--ink);background:var(--paper);box-shadow:inset 0 -2px 0 var(--primary)}
+  .tabs .count{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);margin-left:3px}
+  .panel-body{padding:12px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+  .block{display:flex;flex-direction:column;gap:8px;background:var(--paper);border-radius:10px;padding:10px 11px}
+  .block h3{font-size:var(--fs-2);font-family:var(--mono);font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+  .agent-head{display:flex;align-items:center;gap:8px}
+  .avatar{width:26px;height:26px;border-radius:50%;background:var(--primary-soft);color:var(--primary);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:var(--fs-3);flex:none}
+  .agent-head b{font-size:var(--fs-4);font-weight:650}
+  .chip{font-family:var(--mono);font-size:var(--fs-1);padding:2px 6px;border-radius:999px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--line);color:var(--muted);white-space:normal}
+  .chip.pending{background:var(--pending-fill);color:var(--pending-ink);box-shadow:inset 0 0 0 1px var(--pending)}
+  .msg{font-size:var(--fs-3);line-height:1.5}
+  .ctx{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted)}
+  .changes{display:flex;flex-direction:column;gap:4px}
+  .changes li{display:flex;gap:6px;font-size:var(--fs-2);line-height:1.4;color:var(--ink)}
+  .changes .op{font-family:var(--mono);color:var(--pending-ink);font-weight:700;flex:none}
+  .actions{display:flex;gap:6px;margin-top:2px}
+  .note{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);line-height:1.5}
+  .kv{display:grid;grid-template-columns:74px 1fr;gap:3px 8px;font-size:var(--fs-2)}
+  .kv dt{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);padding-top:1px}
+  .kv dd{color:var(--ink)}
+  .layer-tag{font-family:var(--mono);font-size:var(--fs-1);color:var(--primary);padding-top:2px}
+  .comment{display:flex;gap:8px;font-size:var(--fs-2);line-height:1.45}
+  .pin-num{width:18px;height:18px;border-radius:50%;background:var(--ink);color:var(--panel);font-family:var(--mono);font-size:var(--fs-1);font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+  .comment b{display:block;font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);font-weight:600}
+
+  /* Composer */
+  .composer{grid-column:2 / 4;grid-row:2;background:var(--panel);box-shadow:inset 0 1px 0 var(--line);display:flex;align-items:center;padding:0 16px}
+  .composer-inner{display:flex;align-items:center;gap:10px;width:100%}
+  .icon-btn{width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--paper);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line);flex:none;transition:transform 160ms ease-out}
+  .icon-btn:hover{transform:translateY(-1px);color:var(--ink)}
+  .icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .field{flex:1;display:flex;align-items:center;gap:8px;background:var(--canvas);border-radius:10px;padding:0 12px;min-height:48px;box-shadow:inset 0 0 0 1px var(--line)}
+  .field input{flex:1;background:none;border:0;outline:none;font-family:var(--sans);font-size:var(--fs-4);color:var(--ink);min-height:48px}
+  .field input::placeholder{color:var(--muted)}
+  .field.is-focused{box-shadow:inset 0 0 0 1.5px var(--primary)}
+  .cmds{display:flex;gap:6px}
+  .cmd{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);background:var(--paper);padding:3px 8px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
+  .voice-state{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);display:flex;align-items:center;gap:5px;flex:none}
+  .voice-state i{width:6px;height:6px;border-radius:50%;background:var(--line);display:inline-block}
+  .send{width:48px;height:48px;border-radius:10px;background:var(--paper);color:var(--muted);display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 0 1px var(--line);flex:none;transition:transform 160ms ease-out}
+  .send:hover{transform:translateY(-1px)}
+
+  /* Empty state canvas */
+  .welcome{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:520px;max-width:78%;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+  .welcome .title{font-size:var(--fs-7);font-weight:650;letter-spacing:-0.02em}
+  .welcome .copy{font-size:var(--fs-4);color:var(--muted);max-width:46ch}
+  .welcome .tag{font-family:var(--mono);font-size:var(--fs-2);color:var(--primary);letter-spacing:.04em}
+  .welcome .quick{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+  .welcome .hint{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);margin-top:2px}
+  .agents{display:flex;flex-direction:column;gap:5px}
+  .agents li{display:flex;justify-content:space-between;gap:8px;font-size:var(--fs-2)}
+  .agents b{font-weight:650}
+  .agents span{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);text-align:right}
+
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none !important; animation:none !important}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <a class="back" href="./index.html">FATHOM · direcciones visuales</a>
+    <h1>Mesa de trabajo: lienzo primero y la propuesta se aprueba donde aparece</h1>
+    <p class="lede">Papel claro, chrome fino, y la propuesta del agente flota junto a lo que propone.</p>
+  </header>
+  <dl class="facts">
+      <div><dt>Qué la distingue</dt><dd>Lienzo cálido dominante; el agente propone sobre el propio lienzo con una barra anclada; el panel derecho es un inspector estrecho de tres pestañas.</dd></div>
+      <div><dt>Compromiso</dt><dd>La barra flotante tapa una franja del lienzo y compite con la selección; el panel estrecho obliga a scrollear el contexto largo.</dd></div>
+      <div><dt>Se apoya en</dt><dd>ui-system.md (tokens semánticos, propuesta pendiente con halo), information-architecture.md (cuatro zonas y siete categorías), screen-specs-phase1.md (layout y estados).</dd></div>
+  </dl>
+
+  <main>
+    <section class="state" aria-labelledby="s1">
+      <h2 id="s1">En sesión: arquitectura co-diseñada con propuesta pendiente</h2>
+      <div class="frame">
+        <div class="app">
+          <aside class="sidebar" aria-label="Navegación">
+            <div class="brand"><b>FATHOM</b><span>think it. draw it. build it.</span></div>
+            <div>
+              <div class="side-label">Proyectos</div>
+              <ul class="tree">
+                <li><span class="row"><span class="caret">▾</span>Plataforma</span></li>
+                <li><span class="row lvl2"><span class="caret">▾</span>Arquitectura multi-agente</span></li>
+                <li><span class="row lvl3" aria-current="page"><span class="dot"></span>Arquitectura objetivo<span class="tag">page</span></span></li>
+                <li><span class="row lvl3"><span class="dot"></span>Mapa de agentes</span></li>
+                <li><span class="row lvl3"><span class="dot"></span>Flujo de aprobación</span></li>
+                <li><span class="row lvl2"><span class="caret">▸</span>Onboarding</span></li>
+                <li><span class="row lvl2"><span class="caret">▸</span>Research</span></li>
+                <li><span class="row"><span class="caret">▸</span>Espacios de conocimiento</span></li>
+              </ul>
+            </div>
+            <div>
+              <div class="side-label">Assets</div>
+              <ul class="assets">
+                <li class="asset"><i></i>contrato-escena.json</li>
+                <li class="asset"><i></i>plano-agentes.png</li>
+                <li class="asset"><i></i>referencias.md</li>
+              </ul>
+            </div>
+            <div class="side-foot">escena guardada · page:arquitectura-objetivo</div>
+          </aside>
+
+          <div class="canvas">
+            <div class="chrome">
+              <div class="crumbs"><span>Plataforma</span><span class="sep">/</span><span>Arquitectura multi-agente</span><span class="sep">/</span><b>Arquitectura objetivo</b></div>
+              <div class="zoom"><button aria-label="Alejar">−</button><span class="pct">100%</span><button aria-label="Acercar">+</button></div>
+              <div class="mini" aria-hidden="true"><i></i><em></em></div>
+            </div>
+
+            <div class="rail" role="toolbar" aria-label="Herramientas del canvas">
+              <button aria-pressed="true" aria-label="Select (V)"><svg viewBox="0 0 16 16"><path d="M3 2l9 5.5-4 .8L6.5 13z"/></svg></button>
+              <button aria-label="Hand (H)"><svg viewBox="0 0 16 16"><path d="M5 9V4.5M8 8.5V3.5M11 9V5M5 9l1.6 3.4 1.2 1.1h4.1L13 10V7"/></svg></button>
+              <button aria-label="Pen (P)"><svg viewBox="0 0 16 16"><path d="M3 13l1-3 7-7 2 2-7 7z"/></svg></button>
+              <button aria-label="Text (T)"><svg viewBox="0 0 16 16"><path d="M3 4h10M8 4v8"/></svg></button>
+              <button aria-label="Sticky notes (S)"><svg viewBox="0 0 16 16"><path d="M3 3h10v6l-4 4H3zM13 9H9v4"/></svg></button>
+              <button aria-label="Shapes (R)"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>
+              <button aria-label="Connectors (C)"><svg viewBox="0 0 16 16"><path d="M3 12h5l2-3h3M11 6l2 3-2 3"/></svg></button>
+              <span class="divider"></span>
+              <button aria-label="Flowcharts"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="5" height="4" rx="1"/><rect x="8.5" y="9.5" width="5" height="4" rx="1"/><path d="M7.5 4.5h3v7"/></svg></button>
+              <button aria-label="Mind maps"><svg viewBox="0 0 16 16"><circle cx="4" cy="8" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.5 7.3l5-2.5M5.5 8.7l5 2.5"/></svg></button>
+              <button aria-label="Groups"><svg viewBox="0 0 16 16"><rect x="2.5" y="4.5" width="7" height="7" rx="1"/><rect x="6.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+              <button aria-label="Frames"><svg viewBox="0 0 16 16"><path d="M2.5 5.5h11M2.5 10.5h11M5.5 2.5v11M10.5 2.5v11"/></svg></button>
+              <button aria-label="Images"><svg viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M4.5 11l3-3 2 2 1.5-1.5 1.5 1.5"/><circle cx="10.5" cy="6" r="1"/></svg></button>
+            </div>
+
+            <div class="diagram-wrap">
+              <svg class="diagram" viewBox="0 0 880 620" role="img" aria-label="Arquitectura multi-agente con dos componentes propuestos en estado pendiente">
+                <!-- container -->
+                <rect x="24" y="24" width="596" height="222" rx="14" fill="none" stroke="#57534E" stroke-width="1.5" opacity="0.5"/>
+                <text class="mono t-sub" x="40" y="48">container · Plano de control</text>
+
+                <!-- edges -->
+                <line x1="204" y1="92" x2="300" y2="92" stroke="#44403C" stroke-width="2"/>
+                <path d="M292 86l9 6-9 6" fill="none" stroke="#44403C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <rect x="212" y="72" width="80" height="16" rx="8" fill="#FFFDF8" stroke="#44403C" stroke-width="0.8"/>
+                <text class="mono t-edge" x="252" y="84" text-anchor="middle">dependency</text>
+
+                <line x1="385" y1="120" x2="390" y2="168" stroke="#15803D" stroke-width="2" stroke-dasharray="8 6"/>
+                <rect x="398" y="132" width="96" height="16" rx="8" fill="#FFFDF8" stroke="#15803D" stroke-width="0.8"/>
+                <text class="mono t-edge" x="404" y="144">communication</text>
+
+                <line x1="204" y1="196" x2="300" y2="196" stroke="#1D4ED8" stroke-width="2" stroke-dasharray="1.5 6" stroke-linecap="round"/>
+                <rect x="226" y="176" width="72" height="16" rx="8" fill="#FFFDF8" stroke="#1D4ED8" stroke-width="0.8"/>
+                <text class="mono t-edge" x="262" y="188" text-anchor="middle">transition</text>
+
+                <!-- node Orquestador (component) -->
+                <g>
+                  <rect x="48" y="64" width="156" height="56" rx="10" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+                  <rect x="48" y="64" width="6" height="56" rx="3" fill="#15803D"/>
+                  <text class="t-lbl" x="66" y="90">Orquestador</text>
+                  <text class="mono t-type" x="66" y="107" fill="#15803D">component</text>
+                </g>
+                <!-- node Agent Engine (system) -->
+                <g>
+                  <rect x="300" y="64" width="170" height="56" rx="10" fill="#DDF2EF" stroke="#0F766E" stroke-width="1.5"/>
+                  <rect x="300" y="64" width="6" height="56" rx="3" fill="#0F766E"/>
+                  <text class="t-lbl" x="318" y="90">Agent Engine</text>
+                  <text class="mono t-type" x="318" y="107" fill="#0F766E">system</text>
+                </g>
+                <!-- node Aprobar propuesta (task) -->
+                <g>
+                  <rect x="48" y="168" width="156" height="56" rx="10" fill="#FBEFD9" stroke="#B45309" stroke-width="1.5"/>
+                  <rect x="48" y="168" width="6" height="56" rx="3" fill="#B45309"/>
+                  <text class="t-lbl" x="66" y="194">Aprobar propuesta</text>
+                  <text class="mono t-type" x="66" y="211" fill="#B45309">task</text>
+                </g>
+                <!-- node Contexto semántico (concept, selected) -->
+                <g>
+                  <rect x="294" y="162" width="192" height="68" rx="13" fill="none" stroke="#0F6E63" stroke-width="1.5"/>
+                  <rect x="300" y="168" width="180" height="56" rx="10" fill="#E4EDFD" stroke="#2563EB" stroke-width="1.5"/>
+                  <rect x="300" y="168" width="6" height="56" rx="3" fill="#2563EB"/>
+                  <text class="t-lbl" x="318" y="194">Contexto semántico</text>
+                  <text class="mono t-type" x="318" y="211" fill="#2563EB">concept</text>
+                  <rect x="288" y="156" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+                  <rect x="484" y="156" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+                  <rect x="288" y="228" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+                  <rect x="484" y="228" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+                </g>
+
+                <!-- comment pins -->
+                <circle cx="510" cy="170" r="11" fill="#1C1917"/>
+                <text class="t-pin" x="510" y="174" text-anchor="middle">1</text>
+                <circle cx="36" cy="156" r="11" fill="#1C1917"/>
+                <text class="t-pin" x="36" y="160" text-anchor="middle">2</text>
+
+                <!-- pending edges -->
+                <line x1="126" y1="224" x2="126" y2="340" stroke="#15803D" stroke-width="2" stroke-dasharray="8 6" opacity="0.85"/>
+                <rect x="136" y="270" width="96" height="16" rx="8" fill="#EDE9FE" stroke="#6D28D9" stroke-width="0.8"/>
+                <text class="mono t-edge" x="142" y="282" fill="#4C1D95">communication</text>
+                <line x1="232" y1="368" x2="300" y2="368" stroke="#44403C" stroke-width="2" opacity="0.85"/>
+                <rect x="230" y="346" width="80" height="16" rx="8" fill="#EDE9FE" stroke="#6D28D9" stroke-width="0.8"/>
+                <text class="mono t-edge" x="270" y="358" fill="#4C1D95" text-anchor="middle">dependency</text>
+
+                <!-- pending nodes -->
+                <g>
+                  <rect x="42" y="334" width="196" height="68" rx="14" fill="#6D28D9" opacity="0.12"/>
+                  <rect x="48" y="340" width="184" height="56" rx="10" fill="#EDE9FE" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="7 4"/>
+                  <text class="t-lbl" x="64" y="366">Validador de esquema</text>
+                  <text class="mono t-type" x="64" y="383" fill="#4C1D95">component · pending</text>
+                </g>
+                <g>
+                  <rect x="294" y="334" width="196" height="68" rx="14" fill="#6D28D9" opacity="0.12"/>
+                  <rect x="300" y="340" width="184" height="56" rx="10" fill="#EDE9FE" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="7 4"/>
+                  <text class="t-lbl" x="316" y="366">Registro de auditoría</text>
+                  <text class="mono t-type" x="316" y="383" fill="#4C1D95">component · pending</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="proposal-bar" role="group" aria-label="Propuesta pendiente del agente Architect">
+              <div class="who">
+                <b>Architect propone 2 componentes y 2 aristas</b>
+                <span>pending · preview sobre el lienzo · nada se aplica hasta que aceptes</span>
+              </div>
+              <div class="pbar-actions">
+                <button class="btn primary">Aceptar</button>
+                <button class="btn">Modificar</button>
+                <button class="btn ghost">Rechazar</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="panel" aria-label="Panel derecho">
+            <div class="tabs" role="tablist">
+              <button role="tab" aria-selected="true">Agent</button>
+              <button role="tab" aria-selected="false">Properties</button>
+              <button role="tab" aria-selected="false">Comments<span class="count">2</span></button>
+            </div>
+            <div class="panel-body">
+              <div class="block">
+                <h3>Agent workspace</h3>
+                <div class="agent-head">
+                  <span class="avatar">A</span>
+                  <b>Architect</b>
+                  <span class="chip pending">pending</span>
+                </div>
+                <p class="msg">Propongo una capa de validación entre Aprobar propuesta y Agent Engine para que el contexto semántico no llegue sin esquema.</p>
+                <p class="ctx">contexto: Plano de control · 4 nodos · 3 aristas</p>
+                <ul class="changes">
+                  <li><span class="op">+</span><span>node · component · Validador de esquema</span></li>
+                  <li><span class="op">+</span><span>node · component · Registro de auditoría</span></li>
+                  <li><span class="op">+</span><span>edge · communication · Aprobar propuesta → Validador de esquema</span></li>
+                  <li><span class="op">+</span><span>edge · dependency · Validador de esquema → Registro de auditoría</span></li>
+                </ul>
+                <div class="actions">
+                  <button class="btn">Aceptar</button>
+                  <button class="btn">Modificar</button>
+                  <button class="btn ghost">Rechazar</button>
+                </div>
+                <p class="note">explicación por voz: pendiente del módulo de audio (ADR 0006)</p>
+              </div>
+
+              <div class="block">
+                <h3>Selección · dos capas</h3>
+                <dl class="kv">
+                  <dt>semántica</dt><dd>Nodes · concept · el:ctx-04 · 2 relaciones</dd>
+                  <dt>visual</dt><dd>rect · --node-concept · (300, 170)</dd>
+                </dl>
+                <p class="note">cambiar la forma no cambia el tipo: la capa visual es derivada.</p>
+              </div>
+
+              <div class="block">
+                <h3>Comentarios</h3>
+                <div class="comment"><span class="pin-num">1</span><span><b>revisión de arquitectura</b>¿Concepto o componente? El agente lo trata como concept.</span></div>
+                <div class="comment"><span class="pin-num">2</span><span><b>revisión de arquitectura</b>La propuesta añade la arista de salida hacia el registro.</span></div>
+              </div>
+            </div>
+          </aside>
+
+          <footer class="composer" aria-label="Composer">
+            <div class="composer-inner">
+              <button class="icon-btn" aria-label="Dictar por voz"><svg viewBox="0 0 16 16"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+              <span class="voice-state"><i></i>voz: idle</span>
+              <div class="field">
+                <input id="intent-session" name="intent" type="text" aria-label="Intención para el agente" placeholder="Pregunta por la selección o escribe una intención…">
+              </div>
+              <div class="cmds"><span class="cmd">/expandir</span><span class="cmd">/revisar</span><span class="cmd">/auto-layout</span></div>
+              <button class="send" aria-label="Enviar"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3M4 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </section>
+
+    <section class="state" aria-labelledby="s2">
+      <h2 id="s2">Lienzo vacío: la page espera una intención</h2>
+      <div class="frame">
+        <div class="app">
+          <aside class="sidebar" aria-label="Navegación">
+            <div class="brand"><b>FATHOM</b><span>think it. draw it. build it.</span></div>
+            <div>
+              <div class="side-label">Proyectos</div>
+              <ul class="tree">
+                <li><span class="row"><span class="caret">▾</span>Plataforma</span></li>
+                <li><span class="row lvl2"><span class="caret">▾</span>Arquitectura multi-agente</span></li>
+                <li><span class="row lvl3"><span class="dot"></span>Arquitectura objetivo</span></li>
+                <li><span class="row lvl3" aria-current="page"><span class="dot"></span>Mapa de agentes<span class="tag">page</span></span></li>
+                <li><span class="row lvl3"><span class="dot"></span>Flujo de aprobación</span></li>
+                <li><span class="row lvl2"><span class="caret">▸</span>Onboarding</span></li>
+                <li><span class="row lvl2"><span class="caret">▸</span>Research</span></li>
+                <li><span class="row"><span class="caret">▸</span>Espacios de conocimiento</span></li>
+              </ul>
+            </div>
+            <div>
+              <div class="side-label">Assets</div>
+              <ul class="assets">
+                <li class="asset"><i></i>contrato-escena.json</li>
+                <li class="asset"><i></i>plano-agentes.png</li>
+                <li class="asset"><i></i>referencias.md</li>
+              </ul>
+            </div>
+            <div class="side-foot">escena guardada · page:mapa-de-agentes</div>
+          </aside>
+
+          <div class="canvas">
+            <div class="chrome">
+              <div class="crumbs"><span>Plataforma</span><span class="sep">/</span><span>Arquitectura multi-agente</span><span class="sep">/</span><b>Mapa de agentes</b></div>
+              <div class="zoom"><button aria-label="Alejar">−</button><span class="pct">100%</span><button aria-label="Acercar">+</button></div>
+              <div class="mini" aria-hidden="true"><i></i><em></em></div>
+            </div>
+
+            <div class="rail" role="toolbar" aria-label="Herramientas del canvas">
+              <button aria-pressed="true" aria-label="Select (V)"><svg viewBox="0 0 16 16"><path d="M3 2l9 5.5-4 .8L6.5 13z"/></svg></button>
+              <button aria-label="Hand (H)"><svg viewBox="0 0 16 16"><path d="M5 9V4.5M8 8.5V3.5M11 9V5M5 9l1.6 3.4 1.2 1.1h4.1L13 10V7"/></svg></button>
+              <button aria-label="Pen (P)"><svg viewBox="0 0 16 16"><path d="M3 13l1-3 7-7 2 2-7 7z"/></svg></button>
+              <button aria-label="Text (T)"><svg viewBox="0 0 16 16"><path d="M3 4h10M8 4v8"/></svg></button>
+              <button aria-label="Sticky notes (S)"><svg viewBox="0 0 16 16"><path d="M3 3h10v6l-4 4H3zM13 9H9v4"/></svg></button>
+              <button aria-label="Shapes (R)"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>
+              <button aria-label="Connectors (C)"><svg viewBox="0 0 16 16"><path d="M3 12h5l2-3h3M11 6l2 3-2 3"/></svg></button>
+              <span class="divider"></span>
+              <button aria-label="Flowcharts"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="5" height="4" rx="1"/><rect x="8.5" y="9.5" width="5" height="4" rx="1"/><path d="M7.5 4.5h3v7"/></svg></button>
+              <button aria-label="Mind maps"><svg viewBox="0 0 16 16"><circle cx="4" cy="8" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.5 7.3l5-2.5M5.5 8.7l5 2.5"/></svg></button>
+              <button aria-label="Groups"><svg viewBox="0 0 16 16"><rect x="2.5" y="4.5" width="7" height="7" rx="1"/><rect x="6.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+              <button aria-label="Frames"><svg viewBox="0 0 16 16"><path d="M2.5 5.5h11M2.5 10.5h11M5.5 2.5v11M10.5 2.5v11"/></svg></button>
+              <button aria-label="Images"><svg viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M4.5 11l3-3 2 2 1.5-1.5 1.5 1.5"/><circle cx="10.5" cy="6" r="1"/></svg></button>
+            </div>
+
+            <div class="welcome">
+              <span class="tag">think it. draw it. build it.</span>
+              <p class="title">Empieza con una idea desordenada</p>
+              <p class="copy">Escribe una intención o habla con el agente: el lienzo se construye contigo, elemento a elemento, con su semántica.</p>
+              <div class="quick">
+                <button class="btn primary">Escribir al agente</button>
+                <button class="btn">Crear nodo</button>
+                <button class="btn">Nota rápida</button>
+                <button class="btn">Importar imagen</button>
+              </div>
+              <p class="hint">o pulsa / para comandos · arrastra una imagen al lienzo · V / H / P / T cambian de herramienta</p>
+            </div>
+          </div>
+
+          <aside class="panel" aria-label="Panel derecho">
+            <div class="tabs" role="tablist">
+              <button role="tab" aria-selected="true">Agent</button>
+              <button role="tab" aria-selected="false">Properties</button>
+              <button role="tab" aria-selected="false">Comments</button>
+            </div>
+            <div class="panel-body">
+              <div class="block">
+                <h3>Sin selección</h3>
+                <p class="msg">Selecciona elementos del lienzo o escribe en el composer: la selección viaja al agente como contexto semántico.</p>
+              </div>
+              <div class="block">
+                <h3>Agentes disponibles</h3>
+                <ul class="agents">
+                  <li><b>Architect</b><span>arquitecturas</span></li>
+                  <li><b>Flow</b><span>flowcharts</span></li>
+                  <li><b>Research</b><span>investigación</span></li>
+                  <li><b>Brainstorm</b><span>alternativas</span></li>
+                  <li><b>Critic</b><span>inconsistencias</span></li>
+                  <li><b>Builder</b><span>specs</span></li>
+                  <li><b>Facilitator</b><span>sesiones</span></li>
+                </ul>
+                <p class="note">ningún agente escribe en la escena sin preview y aprobación</p>
+              </div>
+            </div>
+          </aside>
+
+          <footer class="composer" aria-label="Composer">
+            <div class="composer-inner">
+              <button class="icon-btn" aria-label="Dictar por voz"><svg viewBox="0 0 16 16"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+              <span class="voice-state"><i></i>voz: idle</span>
+              <div class="field is-focused">
+                <input id="intent-empty" name="intent" type="text" aria-label="Intención para el agente" placeholder="Escribe una intención, por ejemplo: diseña una arquitectura multi-agente…">
+              </div>
+              <div class="cmds"><span class="cmd">/expandir</span><span class="cmd">/revisar</span><span class="cmd">/auto-layout</span></div>
+              <button class="send" aria-label="Enviar"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V3M4 7l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            </div>
+          </footer>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

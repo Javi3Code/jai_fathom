@@ -1,0 +1,60 @@
+{
+ "gate": "gate 3 (live, headless)",
+ "tool": "chrome-devtools-mcp@1.15.0 (npx cache bin)",
+ "driver": "scratch stdio JSON-RPC client in session TMPDIR; local node static server on 127.0.0.1",
+ "noiseControls": {
+  "device": "desktop",
+  "viewport": "1280x720",
+  "includePreservedMessages": false,
+  "lighthouseMode": "snapshot"
+ },
+ "serverStaticPort": 54971,
+ "pages": {
+  "index.html": {
+   "url": "http://127.0.0.1:54971/index.html",
+   "new_page": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:54971/index.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:54971/index.html) [selected]",
+   "pageId": 2,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:54971/index.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 26\nFailed: 0\nTotal timing: 1209.43ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/ga7iTN4o/chrome-devtools-mcp-9Nztao/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/ga7iTN4o/chrome-devtools-mcp-Ptr8jP/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Direcciones visuales del espacio de pensamiento\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":0,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":174,\\\"fails\\\":0,\\\"minRatio\\\":6.96,\\\"minPair\\\":\\\"RECOMENDADA · DIRECCIÓN INSTRUMENTO ONTO :: rgb(90, 200, 176) on rgb(18, 48, 43)\\\"},\\\"targets\\\":15,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":38}\"\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Direcciones visuales del espacio de pensamiento\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":0,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":174,\\\"fails\\\":0,\\\"minRatio\\\":6.96,\\\"minPair\\\":\\\"RECOMENDADA · DIRECCIÓN INSTRUMENTO ONTO :: rgb(90, 200, 176) on rgb(18, 48, 43)\\\"},\\\"targets\\\":15,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":38}\"\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=1_0 RootWebArea \"FATHOM · Direcciones visuales del espacio de pensamiento\" url=\"http://127.0.0.1:54971/index.html\"\n  uid=1_1 banner\n    uid=1_2 \"FATHOM · Instrumento · direcciones visuales\"\n    uid=1_3 heading \"Instrumento Ontológico: el lienzo expresa la ontología\" level=\"1\"\n  uid=1_4 \"Relaciones tipadas, cristalización con evidencia, procedencia, organigrama, eventos con presupuesto y rutinas sobre el instrumento de grafito.\"\n  uid=1_5 main\n    uid=1_6 region \"Dirección recomendada\"\n      uid=1_7 heading \"Dirección recomendada\" level=\"2\"\n      uid=1_8 \"RECOMENDADA · DIRECCIÓN INSTRUMENTO ONTOLÓGICO, T12\"\n      uid=1_9 heading \"El lienzo expresa la ontología\" level=\"3\"\n      uid=1_10 \"Relaciones tipadas con gramática de trazo y chip rel:<slug>, cristalización con barrido de condensación y ticks de evidencia por command_id, sigilos de procedencia, organigrama del tablero con handoffs pendientes, bandeja con presupuestos realtime/soft/deferred y la espina del registro como hilo.\"\n      uid=1_11 \"El color es dato y el cromo se queda acromático; el violeta sigue siendo solo la puerta de decisión. La profundidad es elevación y sombra, sin vidrio ni blur.\"\n  ",
+   "screenshot": "Took a screenshot of the current page's viewport.\nSaved screenshot to /private/var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/ga7iTN4o/fathom-t12-index.png.",
+   "tab1": "Successfully pressed key: Tab",
+   "shiftTab": "Successfully pressed key: Shift+Tab"
+  },
+  "15-instrumento-ontologico.html": {
+   "url": "http://127.0.0.1:54971/15-instrumento-ontologico.html",
+   "new_page": "## Pages\n1: about:blank\n3: FATHOM · Instrumento Ontológico · el lienzo exp... (http://127.0.0.1:54971/15-instrumento-ontologico.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n3: FATHOM · Instrumento Ontológico · el lienzo exp... (http://127.0.0.1:54971/15-instrumento-ontologico.html) [selected]",
+   "pageId": 3,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:54971/15-instrumento-ontologico.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 30\nFailed: 0\nTotal timing: 1221.2900000000002ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/ga7iTN4o/chrome-devtools-mcp-zzIHbj/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/ga7iTN4o/chrome-devtools-mcp-HgbWM1/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Instrumento Ontológico · el lienzo expresa la ontología\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":3,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":177,\\\"fails\\\":0,\\\"minRatio\\\":5.84,\\\"minPair\\\":\\\"Aceptar :: rgb(18, 11, 46) on rgb(143, 124, 255)\\\"},\\\"targets\\\":32,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":14}\"\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Instrumento Ontológico · el lienzo expresa la ontología\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":3,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":177,\\\"fails\\\":0,\\\"minRatio\\\":5.84,\\\"minPair\\\":\\\"Aceptar :: rgb(18, 11, 46) on rgb(143, 124, 255)\\\"},\\\"targets\\\":32,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":14}\"\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=2_0 RootWebArea \"FATHOM · Instrumento Ontológico · el lienzo expresa la ontología\" url=\"http://127.0.0.1:54971/15-instrumento-ontologico.html\"\n  uid=2_1 banner\n    uid=2_2 link \"FATHOM · direcciones\" url=\"http://127.0.0.1:54971/index.html\"\n    uid=2_4 heading \"Instrumento Ontológico: el lienzo expresa la ontología\" level=\"1\"\n    uid=2_5 \"Relaciones tipadas, cristalización con evidencia, procedencia, organigrama, eventos con presupuesto y rutinas sobre el instrumento de grafito.\"\n  uid=2_6 main\n    uid=2_7 region \"Checkout architecture con la ontología encendida: relaciones con nombre, evidencia en la arista y la espina del registro debajo\"\n      uid=2_8 heading \"Checkout architecture con la ontología encendida: relaciones con nombre, evidencia en la arista y la espina del registro debajo\" level=\"2\"\n      uid=2_9 \"Checkout architecture\"\n      uid=2_10 \"diseño\"\n      uid=2_11 \"2 harnesses connected\"\n      uid=2_12 button \"Semántica\"\n      uid=2_13 \"organigrama · topología del tablero\"\n      uid=2_14 \"adaptador · claude-code\"\n      uid=2_15 \"sesión #07\"\n      uid=2_16 \"handoff pendiente\"\n      uid=2_17 \"adaptador · pi\"\n      uid=2_18 \"3 miembros · 2 enlaces",
+   "screenshot": "Took a screenshot of the current page's viewport.\nSaved screenshot to /private/var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/ga7iTN4o/fathom-t12-15-instrumento-ontologico.png.",
+   "tab1": "Successfully pressed key: Tab",
+   "shiftTab": "Successfully pressed key: Shift+Tab"
+  }
+ }
+}

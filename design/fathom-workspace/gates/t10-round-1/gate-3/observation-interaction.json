@@ -1,0 +1,111 @@
+{
+ "espacios": {
+  "initial": {
+   "layer": "visual",
+   "compare": "despues",
+   "proposal": "pending",
+   "decisionHidden": false,
+   "outcomeHidden": true
+  },
+  "afterLayer": {
+   "layer": "semantic",
+   "pressed": "true"
+  },
+  "afterAntes": {
+   "compare": "antes",
+   "ghostOpacity": "0.929561"
+  },
+  "afterAccept": {
+   "proposal": "accepted",
+   "decisionHidden": true,
+   "outcomeHidden": false,
+   "chip": "accepted"
+  },
+  "afterUndo": {
+   "proposal": "pending",
+   "decisionHidden": false,
+   "outcomeHidden": true
+  },
+  "afterReject": {
+   "proposal": "rejected",
+   "chip": "rejected"
+  },
+  "childInitial": {
+   "branch": "a",
+   "discarded": "false",
+   "altBDisplay": "none",
+   "altADisplay": "inline"
+  },
+  "afterBranchB": {
+   "branch": "b",
+   "altBDisplay": "inline",
+   "altADisplay": "none",
+   "pressed": "true"
+  },
+  "afterDiscard": {
+   "discarded": "true",
+   "label": "recuperar"
+  },
+  "afterRecover": {
+   "discarded": "false",
+   "label": "descartar"
+  },
+  "afterConsolidateAccept": {
+   "decisionHidden": true,
+   "outcomeHidden": false,
+   "chip": "incorporated",
+   "incorporated": true
+  },
+  "afterConsolidateUndo": {
+   "decisionHidden": false,
+   "outcomeHidden": true
+  },
+  "afterConsolidateReject": {
+   "chip": "rejected",
+   "text": "Rechazada: el diseño principal no cambió",
+   "incorporated": false
+  }
+ },
+ "espaciosAfterDiscardOpacity": {
+  "discarded": "false",
+  "altBOpacity": "1"
+ },
+ "espaciosConsoleIssues": "## Console messages\n<no console messages found>",
+ "sesiones": {
+  "initial": {
+   "harness": "local",
+   "cap": "local mcp · lee documentos, escribe archivos, sin red"
+  },
+  "afterHarness": {
+   "harness": "equipo",
+   "pressed": "true",
+   "cap": "equipo http · lee documentos, escribe archivos, red permitida"
+  },
+  "afterLaunch": {
+   "note": "Sesión #05 solicitada: traza A2 + A3 y adaptador guardado"
+  },
+  "resInitial": {
+   "chip": "returned",
+   "integrateHidden": true,
+   "doneHidden": true
+  },
+  "afterChanges": {
+   "chip": "changes_requested",
+   "note": "Pedidos cambios: se abre una sesión de conti",
+   "integrateHidden": true
+  },
+  "afterAccept": {
+   "chip": "accepted",
+   "integrateHidden": false
+  },
+  "afterIntegrate": {
+   "integrateHidden": true,
+   "doneHidden": false
+  },
+  "afterDiscard": {
+   "chip": "discarded",
+   "note": "Descartado: queda aislado en el historia"
+  }
+ },
+ "sesionesConsoleIssues": "## Console messages\n<no console messages found>"
+}

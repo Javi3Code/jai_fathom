@@ -1,0 +1,60 @@
+{
+ "gate": "gate 3 (live, headless)",
+ "tool": "chrome-devtools-mcp@1.15.0 (npx cache bin)",
+ "driver": "scratch stdio JSON-RPC client in session TMPDIR; local node static server on 127.0.0.1",
+ "noiseControls": {
+  "device": "desktop",
+  "viewport": "1280x720",
+  "includePreservedMessages": false,
+  "lighthouseMode": "snapshot"
+ },
+ "serverStaticPort": 61855,
+ "pages": {
+  "index.html": {
+   "url": "http://127.0.0.1:61855/index.html",
+   "new_page": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:61855/index.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:61855/index.html) [selected]",
+   "pageId": 2,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:61855/index.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 26\nFailed: 0\nTotal timing: 1220.49ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaPXb31/chrome-devtools-mcp-t9c89g/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaPXb31/chrome-devtools-mcp-yt8JRL/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Direcciones visuales del espacio de pensamiento\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":0,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":195,\\\"fails\\\":0,\\\"minRatio\\\":6.96,\\\"minPair\\\":\\\"RECOMENDADA · DIRECCIÓN LIQUID GLASS, T1 :: rgb(90, 200, 176) on rgb(18, 48, 43)\\\"},\\\"targets\\\":16,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":43}\"\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Direcciones visuales del espacio de pensamiento\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":0,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":195,\\\"fails\\\":0,\\\"minRatio\\\":6.96,\\\"minPair\\\":\\\"RECOMENDADA · DIRECCIÓN LIQUID GLASS, T1 :: rgb(90, 200, 176) on rgb(18, 48, 43)\\\"},\\\"targets\\\":16,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":43}\"\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=1_0 RootWebArea \"FATHOM · Direcciones visuales del espacio de pensamiento\" url=\"http://127.0.0.1:61855/index.html\"\n  uid=1_1 banner\n    uid=1_2 \"FATHOM · Instrumento · direcciones visuales\"\n    uid=1_3 heading \"Liquid Glass: el vidrio marca la capa funcional\" level=\"1\"\n  uid=1_4 \"El lienzo semántico queda nítido; el vidrio líquido flota sobre él marcando chrome, presencia de agente y puertas de decisión.\"\n  uid=1_5 main\n    uid=1_6 region \"Dirección recomendada\"\n      uid=1_7 heading \"Dirección recomendada\" level=\"2\"\n      uid=1_8 \"RECOMENDADA · DIRECCIÓN LIQUID GLASS, T13\"\n      uid=1_9 heading \"El vidrio marca la capa funcional\" level=\"3\"\n      uid=1_10 \"Chrome de vidrio (toolbar, sidebar, panel de agente, composer, espina, rail, lentes, paleta) flota sobre el lienzo semántico, que permanece nítido. Lensing como señal ontológica: draft = scattering, crystal = concentrado con ticks de evidencia.\"\n      uid=1_11 \"Presencia de agente con anillo suave, cursor y glow con nombre; puerta violeta como vidrio tintado; condensación de 220 ms modulando lensing; control de material líquido/sólido para accesibilidad.\"\n      uid=1_12 link \"Ver liquid glass →\" url=\"h",
+   "screenshot": "Took a screenshot of the current page's viewport.\nSaved screenshot to /private/var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaPXb31/fathom-t12-index.png.",
+   "tab1": "Successfully pressed key: Tab",
+   "shiftTab": "Successfully pressed key: Shift+Tab"
+  },
+  "16-liquid-glass.html": {
+   "url": "http://127.0.0.1:61855/16-liquid-glass.html",
+   "new_page": "## Pages\n1: about:blank\n3: FATHOM · Liquid Glass · el vidrio marca la capa... (http://127.0.0.1:61855/16-liquid-glass.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n3: FATHOM · Liquid Glass · el vidrio marca la capa... (http://127.0.0.1:61855/16-liquid-glass.html) [selected]",
+   "pageId": 3,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:61855/16-liquid-glass.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 30\nFailed: 0\nTotal timing: 1249.33ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaPXb31/chrome-devtools-mcp-420Nsj/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaPXb31/chrome-devtools-mcp-crfKhc/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Liquid Glass · el vidrio marca la capa funcional\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":4,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":165,\\\"fails\\\":0,\\\"minRatio\\\":5.22,\\\"minPair\\\":\\\"Rechazar :: rgb(139, 150, 165) on rgb(28, 36, 46)\\\"},\\\"targets\\\":38,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,14,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":6}\"\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Liquid Glass · el vidrio marca la capa funcional\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":4,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":165,\\\"fails\\\":0,\\\"minRatio\\\":5.22,\\\"minPair\\\":\\\"Rechazar :: rgb(139, 150, 165) on rgb(28, 36, 46)\\\"},\\\"targets\\\":38,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,14,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":6}\"\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=2_0 RootWebArea \"FATHOM · Liquid Glass · el vidrio marca la capa funcional\" url=\"http://127.0.0.1:61855/16-liquid-glass.html\"\n  uid=2_1 main\n    uid=2_2 \"FATHOM · T13 · LIQUID GLASS\"\n    uid=2_3 heading \"Liquid Glass: el vidrio marca la capa funcional\" level=\"1\"\n    uid=2_4 \"El lienzo semántico queda nítido; el vidrio líquido flota sobre él marcando chrome, presencia y puertas de decisión.\"\n    uid=2_5 region \"Marco 1 · Dos capas, un plano de vidrio\"\n      uid=2_6 heading \"Marco 1 · Dos capas, un plano de vidrio\" level=\"2\"\n      uid=2_7 \"marco 1 · workspace · chrome de vidrio, lienzo nítido\"\n      uid=2_8 \"FATHOM\"\n      uid=2_9 \"Checkout architecture › \"\n      uid=2_10 \"A4\"\n      uid=2_11 button \"Líquido\" pressed\n      uid=2_12 button \"Sólido\"\n      uid=2_13 \"2 harnesses connected\"\n      uid=2_14 button \"Semántica\"\n      uid=2_15 complementary \"Espacios\"\n        uid=2_16 \"ESPACIOS\"\n        uid=2_17 button \"Checkout architecture xspace\"\n        uid=2_18 button \"Motor de reglas xspace\"\n        uid=2_19 button \"Conciliación xspace\"\n        uid=2_20 button \"Auditoría space\"\n        uid=2_21 button \"Onboarding space\"\n      uid=2_22 \"organigrama · topología de",
+   "screenshot": "Took a screenshot of the current page's viewport.\nSaved screenshot to /private/var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaPXb31/fathom-t12-16-liquid-glass.png.",
+   "tab1": "Successfully pressed key: Tab",
+   "shiftTab": "Successfully pressed key: Shift+Tab"
+  }
+ }
+}

@@ -1,0 +1,59 @@
+{
+ "tool": "chrome-devtools-mcp@1.15.0",
+ "note": "scripted clicks + state reads; observation of the inline script, not a gate rule",
+ "pages": {
+  "16-liquid-glass.html": {
+   "initial": {
+    "spineLabel": "mirando cmd:relation-crystallized · solo lectura, nunca se re-aplica",
+    "handoffChip": "handoff pendiente",
+    "railMeta": "3 miembros · 1 handoff pendiente"
+   },
+   "afterTick": {
+    "spineLabel": "mirando cmd:proposal-batch · solo lectura, nunca se re-aplica",
+    "pressed": "true"
+   },
+   "afterLensOff": {
+    "pressed": "false",
+    "railOpacity": "0"
+   },
+   "afterLensOn": {
+    "pressed": "true",
+    "railOpacity": "1"
+   },
+   "afterSolid": {
+    "bodyMaterial": "solid",
+    "topbarBackdrop": "none",
+    "topbarBg": "rgb(23, 29, 38)"
+   },
+   "afterSlider100": {
+    "out": "crystal 100%",
+    "state": "crystal · evidencia guardada en el registro",
+    "draftOpacity": "0",
+    "crystalOpacity": "1",
+    "scale": "0"
+   },
+   "afterReplay": {
+    "slider": "100",
+    "out": "crystal 100%"
+   },
+   "afterRoutine": {
+    "chip": "cristalizada",
+    "outText": "La rutina se promociona con la misma condensación; el patrón"
+   },
+   "afterIsolate": {
+    "pressed": "true",
+    "focusedOpacity": "1",
+    "dimmedOpacity": "0.22"
+   },
+   "afterBudget40": {
+    "out": "6 min",
+    "read": "presupuesto restante 6 min · mirando, el diseño no cambia"
+   },
+   "afterPalFilter": {
+    "visible": 1,
+    "status": "1 comandos visibles · para «crist»"
+   }
+  }
+ },
+ "consoleIssuesPage16": "## Console messages\n<no console messages found>"
+}

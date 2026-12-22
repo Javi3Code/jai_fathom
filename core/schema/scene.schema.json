@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fathom.localhost/schema/scene.schema.json",
+  "title": "FATHOM scene contract v0.6",
+  "description": "Two-layer scene contract (ADR 0002): visual representation (how it looks) and semantic representation (what it means), kept separate. Seven semantic categories (ADR 0002). Stable element keys with grammar ^[A-Z]{1,2}[0-9]{1,4}$ (ADR 0010). Agent actions as proposals (ADR 0005). v0.2 adds the hierarchical exploration spaces and harness session contract (ADR 0009/0011) on the board document, extends derives_from with qualified cross-space lineage references <space_id>/<KEY>, and extends change_kind with derive_space and discard_branch. v0.3 adds proposal batches (ADR 0013: batch_id on agent actions), candidate-set variants and source_comment_id (ADR 0014) and selected_variant on decision records. v0.4 (odd/tasks/fathom-core-v0.8.md T2) adds the typed relation layer: a first-class `relations` collection on the semantic layer (typed `rel:<slug>` edges between living elements, beside `keys` — not a new semantic category), the `relate`/`unrelate` change_kinds carrying relation edits through the proposal→decision flow, and the schema_version bump 0.3.0 → 0.4.0 (stored 0.1.0/0.2.0/0.3.0 scenes are lifted by upgradeScene on read; the lift adds the relations collection empty). Referential integrity that JSON Schema can express (required fields, enums, id patterns) is enforced here; existence and acyclicity of references are enforced in code. v0.5 (odd/tasks/fathom-core-v0.9.md T1) adds the provenance layer: the additive optional `provenance_trace` record `{ source_kind: session|proposal|command|manual, source_id?, created_at }` on every semantic element and on typed relations — the production anchor the applier paths stamp from the acting context (direct writes stamp `manual`) — and the schema_version bump 0.4.0 → 0.5.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0 scenes are lifted by upgradeScene on read; the 0.4.0 → 0.5.0 lift is the version bump alone and does NOT backfill traces: elements without the field stay valid). v0.9 T3 (odd/tasks/fathom-core-v0.9.md T3) adds the crystallization layer: the additive optional `crystallization` record `{ crystallized_at, evidence: [{ command_id, observed_at? }], state: draft|crystal }` on typed relations — the audit metadata the promotion path stamps when a human actor promotes an observed pattern with its command-log evidence (the Nowledge-Mem progressive-disclosure pattern absorbed) — and the schema_version bump 0.5.0 → 0.6.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0/0.5.0 scenes are lifted by upgradeScene on read; the 0.5.0 → 0.6.0 lift is the version bump alone and does NOT backfill crystallization records: relations without the field stay valid and absence IS the uncrystallized draft state).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scene_id", "schema_version", "space_id", "visual_layer", "semantic_layer"],
+  "properties": {
+    "scene_id": { "$ref": "#/$defs/scene_id" },
+    "schema_version": { "$ref": "#/$defs/schema_version" },
+    "space_id": { "$ref": "#/$defs/space_id" },
+    "visual_layer": { "$ref": "#/$defs/visual_layer" },
+    "semantic_layer": { "$ref": "#/$defs/semantic_layer" }
+  },
+  "$defs": {
+    "slug": {
+      "description": "Lowercase slug: letter or digit, then letters, digits, underscores or dashes.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "scene_id": {
+      "type": "string",
+      "pattern": "^scn:[a-z0-9][a-z0-9_-]*$"
+    },
+    "schema_version": {
+      "description": "Frozen for v0.6 (odd/tasks/fathom-core-v0.9.md T3); validateScene rejects any other or unknown version. Stored 0.1.0, 0.2.0, 0.3.0, 0.4.0 and 0.5.0 scenes are lifted by upgradeScene on read (the lift adds the relations collection empty to pre-0.4.0 scenes; the 0.4.0 → 0.5.0 and 0.5.0 → 0.6.0 lifts are the version bump alone and do not backfill provenance traces or crystallization records).",
+      "const": "0.6.0"
+    },
+    "batch_id": {
+      "description": "Proposal batch id (ADR 0013): btc:<slug>, lowercase, 1..64 chars after the prefix.",
+      "type": "string",
+      "pattern": "^btc:[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "space_id": {
+      "description": "page:<slug> (primary canvas) or xspace:<slug> (exploration space).",
+      "type": "string",
+      "pattern": "^(page|xspace):[a-z0-9][a-z0-9_-]*$"
+    },
+    "element_id": {
+      "description": "Opaque internal storage identity; never shown in conversation.",
+      "type": "string",
+      "pattern": "^el:[a-z0-9][a-z0-9_-]*$"
+    },
+    "relation_id": {
+      "description": "Relation record id (v0.8 T2): relrec:<slug-body> — the same body grammar as element_id under its own prefix.",
+      "type": "string",
+      "pattern": "^relrec:[a-z0-9][a-z0-9_-]*$"
+    },
+    "relation_type": {
+      "description": "Typed relation type (v0.8 T2): rel:<slug>, following the batch_id/command grammar convention — one source for the domain validation and the prose that describes it.",
+      "type": "string",
+      "pattern": "^rel:[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "relation_record": {
+      "description": "First-class typed semantic relation (v0.8 T2, odd/tasks/fathom-core-v0.8.md): a typed edge between two living elements of the scene, guided by the FATHOM ontology. A scene-level record beside `keys` — not a semantic category (ADR 0002's seven stay intact) and not an edge element. Endpoints must be LIVING elements of this scene (enforced in code: a dangling relation is the typed dangling_reference integrity error); relations never point at retired elements.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relation_id", "rel_type", "source", "target", "provenance", "created_at"],
+      "properties": {
+        "relation_id": { "$ref": "#/$defs/relation_id" },
+        "rel_type": { "$ref": "#/$defs/relation_type" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "source": { "$ref": "#/$defs/element_id" },
+        "target": { "$ref": "#/$defs/element_id" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "label": { "$ref": "#/$defs/non_empty_string" },
+        "crystallization": { "$ref": "#/$defs/crystallization_record" }
+      }
+    },
+    "crystallization_evidence_entry": {
+      "description": "One crystallization evidence entry (v0.9 T3, odd/tasks/fathom-core-v0.9.md T3): a command-log entry id that observed the pattern the relation records. command_id is a non-empty string (the generated clog:<uuid> grammar or a caller-provided unique id — recordCommand accepts any non-empty id, so no prefix grammar is imposed here); the EXISTENCE check against the command log is the real gate and lives at the MCP boundary (the pure builder cannot read the log). observed_at is an optional ISO date-time of the observation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command_id"],
+      "properties": {
+        "command_id": { "$ref": "#/$defs/non_empty_string" },
+        "observed_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "crystallization_record": {
+      "description": "Crystallization record (v0.9 T3, odd/tasks/fathom-core-v0.9.md T3): the additive optional audit metadata on a typed relation — when the relation was promoted from a draft observation to a crystal, with which command-log evidence, and in which lifecycle state (draft|crystal, CRYSTALLIZATION_STATES). The only writer is the promotion path (crystallizeRelation behind the _relation_crystallize MCP tool), which stamps state crystal; a stored record is always a crystal and the ABSENCE of the record on a relation IS the uncrystallized draft state (the documented choice — the 0.5.0 → 0.6.0 lift does not backfill). Crystallization is metadata promotion, never a silent scene write (ADR 0005 discipline): the lifecycle is recorded in the command log (cmd:relation-crystallized) by the MCP layer and the relation's provenance_trace is untouched.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["crystallized_at", "evidence", "state"],
+      "properties": {
+        "crystallized_at": { "$ref": "#/$defs/date_time" },
+        "evidence": {
+          "description": "Non-empty evidence list: the command-log entries that observed the pattern (existence enforced at the MCP boundary).",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/crystallization_evidence_entry" }
+        },
+        "state": { "enum": ["draft", "crystal"] }
+      }
+    },
+    "element_key": {
+      "description": "Short human-facing stable key (ADR 0010).",
+      "type": "string",
+      "pattern": "^[A-Z]{1,2}[0-9]{1,4}$"
+    },
+    "proposal_id": {
+      "type": "string",
+      "pattern": "^prp:[a-z0-9][a-z0-9_-]*$"
+    },
+    "decision_id": {
+      "type": "string",
+      "pattern": "^dec:[a-z0-9][a-z0-9_-]*$"
+    },
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "date_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "origin"],
+      "properties": {
+        "kind": { "enum": ["human", "agent"] },
+        "origin": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "provenance_trace": {
+      "description": "Provenance trace (v0.9 T1, odd/tasks/fathom-core-v0.9.md): the additive optional per-record production anchor — what produced the record. source_kind: `session` (a work session originated the write; source_id ses:<slug>), `proposal` (the proposal→human-decision flow applied it, ADR 0005; source_id prp:<slug>), `command` (a command-log mutation produced it; source_id cmd:<slug> command kind or clog:<slug> command-log entry id) or `manual` (a direct write with no acting context; no source_id). The per-kind source_id pairing is enforced here with if/then (the board schema's event-pairing precedent) AND in code (validateProvenanceTrace, core/src/provenance.ts). Elements and relations WITHOUT the field stay valid (stored records predate the provenance era; the upgrade lift does not backfill). Provenance is metadata, never a gate (S4).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_kind", "created_at"],
+      "properties": {
+        "source_kind": { "enum": ["session", "proposal", "command", "manual"] },
+        "source_id": {
+          "type": "string",
+          "pattern": "^(ses|prp):[a-z0-9][a-z0-9_-]*$|^cmd:[a-z0-9][a-z0-9-]{0,63}$|^clog:[a-z0-9][a-z0-9_-]*$"
+        },
+        "created_at": { "$ref": "#/$defs/date_time" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source_kind": { "const": "session" } }, "required": ["source_kind"] },
+          "then": {
+            "required": ["source_kind", "source_id", "created_at"],
+            "properties": { "source_id": { "pattern": "^ses:[a-z0-9][a-z0-9_-]*$" } }
+          }
+        },
+        {
+          "if": { "properties": { "source_kind": { "const": "proposal" } }, "required": ["source_kind"] },
+          "then": {
+            "required": ["source_kind", "source_id", "created_at"],
+            "properties": { "source_id": { "pattern": "^prp:[a-z0-9][a-z0-9_-]*$" } }
+          }
+        },
+        {
+          "if": { "properties": { "source_kind": { "const": "command" } }, "required": ["source_kind"] },
+          "then": {
+            "required": ["source_kind", "source_id", "created_at"],
+            "properties": { "source_id": { "pattern": "^(cmd:[a-z0-9][a-z0-9-]{0,63}|clog:[a-z0-9][a-z0-9_-]*)$" } }
+          }
+        },
+        {
+          "if": { "properties": { "source_kind": { "const": "manual" } }, "required": ["source_kind"] },
+          "then": { "not": { "required": ["source_id"] } }
+        }
+      ]
+    },
+    "qualified_key_ref": {
+      "description": "Qualified cross-space lineage reference <space_id>/<KEY> (ontology §3.2): points at a keyed element of another space; existence lives in the source scene, lineage integrity is enforced in code.",
+      "type": "string",
+      "pattern": "^(page|xspace):[a-z0-9][a-z0-9_-]*/[A-Z]{1,2}[0-9]{1,4}$"
+    },
+    "derives_from": {
+      "description": "Lineage: child copy points at the element(s) it derives from — either an element id of this scene or a qualified cross-space reference <space_id>/<KEY> (v0.2, consolidation); acyclicity enforced in code (INV-10).",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/element_id" },
+          { "$ref": "#/$defs/qualified_key_ref" }
+        ]
+      }
+    },
+    "visual_shape": {
+      "description": "The visual layer defines no meaning (INV-14).",
+      "enum": ["rectangle", "ellipse", "diamond", "text", "sticky", "frame", "image", "group"]
+    },
+    "visual_element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "x", "y", "w", "h"],
+      "properties": {
+        "shape": { "$ref": "#/$defs/visual_shape" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number", "minimum": 0 },
+        "h": { "type": "number", "minimum": 0 },
+        "style": { "type": "object" },
+        "z": { "type": "integer" }
+      }
+    },
+    "visual_layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["elements"],
+      "properties": {
+        "elements": {
+          "description": "Map element_id -> visual representation; every key must point at an existing semantic element (enforced in code).",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/element_id" },
+          "additionalProperties": { "$ref": "#/$defs/visual_element" }
+        }
+      }
+    },
+    "semantic_element_base": {
+      "description": "Shared base properties; each category schema repeats them with additionalProperties: false.",
+      "type": "object",
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" }
+      }
+    },
+    "node": {
+      "description": "Concepts, tasks, components and entities. Key is required on nodes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at", "key"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "nodes" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" }
+      }
+    },
+    "edge": {
+      "description": "Relations between elements (connects); cycles are allowed (feedback loops).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at", "source", "target"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "edges" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "source": { "$ref": "#/$defs/element_id" },
+        "target": { "$ref": "#/$defs/element_id" },
+        "relation": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "container": {
+      "description": "Groups, frames and areas; contains is acyclic (INV-11, enforced in code).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "containers" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "contains": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/element_id" }
+        }
+      }
+    },
+    "document": {
+      "description": "Text, documentation and specifications.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "documents" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" }
+      }
+    },
+    "media": {
+      "description": "Images, files and references.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "media" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" }
+      }
+    },
+    "comment": {
+      "description": "Annotations anchored to an existing element.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at", "anchor"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "comments" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "anchor": { "$ref": "#/$defs/element_id" },
+        "body": { "type": "string" }
+      }
+    },
+    "decision_record": {
+      "description": "Human decision resolving a proposal (ADR 0005): only an actor drives terminal states. v0.3 (ADR 0014): accepted/modified decisions on candidate-set proposals record the selected variant.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision_id", "proposal_id", "outcome", "actor", "timestamp"],
+      "properties": {
+        "decision_id": { "$ref": "#/$defs/decision_id" },
+        "proposal_id": { "$ref": "#/$defs/proposal_id" },
+        "outcome": { "enum": ["accepted", "modified", "rejected"] },
+        "actor": { "$ref": "#/$defs/non_empty_string" },
+        "timestamp": { "$ref": "#/$defs/date_time" },
+        "rationale": { "type": "string" },
+        "selected_variant": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "agent_action": {
+      "description": "Agent changes as proposals (ADR 0005): pending never mutates content; terminal states are recorded decisions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "semantic_type", "title", "provenance", "created_at", "proposal_id", "state", "change_kind", "target", "preview", "origin"],
+      "properties": {
+        "id": { "$ref": "#/$defs/element_id" },
+        "category": { "const": "agent_actions" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "proposal_id": { "$ref": "#/$defs/proposal_id" },
+        "state": { "enum": ["pending", "accepted", "modified", "rejected"] },
+        "change_kind": { "enum": ["create", "modify", "connect", "split", "merge", "integrate", "discard", "derive_space", "discard_branch", "relate", "unrelate"] },
+        "target": { "$ref": "#/$defs/non_empty_string" },
+        "preview": { "$ref": "#/$defs/non_empty_string" },
+        "origin": { "$ref": "#/$defs/non_empty_string" },
+        "payload": { "type": "object" },
+        "decision": { "$ref": "#/$defs/decision_record" },
+        "batch_id": { "$ref": "#/$defs/batch_id" },
+        "variants": {
+          "description": "Candidate set (ADR 0014): 2..5 alternative payloads for the same change; an accepted/modified decision must select exactly one (selected_variant on the decision record), the rest is discarded.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["variant_id", "label", "payload"],
+            "properties": {
+              "variant_id": { "$ref": "#/$defs/non_empty_string" },
+              "label": { "$ref": "#/$defs/non_empty_string" },
+              "payload": { "type": "object" }
+            }
+          }
+        },
+        "source_comment_id": {
+          "description": "Comment the proposal originates from (ADR 0014 comment -> proposal); a comment element id.",
+          "$ref": "#/$defs/element_id"
+        }
+      }
+    },
+    "alias_entry": {
+      "description": "Append-only alias history entry (ADR 0010): retired keys stay resolvable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "element_id", "valid_from", "reason"],
+      "properties": {
+        "key": { "$ref": "#/$defs/element_key" },
+        "element_id": { "$ref": "#/$defs/element_id" },
+        "valid_from": { "$ref": "#/$defs/date_time" },
+        "valid_to": { "$ref": "#/$defs/date_time" },
+        "reason": { "$ref": "#/$defs/non_empty_string" },
+        "alias_of": { "type": "string" }
+      }
+    },
+    "key_registry": {
+      "description": "Key registry for the scene (uniqueness scope v0.1 = within the scene): monotonic per-prefix counters, tombstones for retired keys, append-only alias history.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["counters", "tombstones", "aliases"],
+      "properties": {
+        "counters": {
+          "description": "prefix -> last allocated counter; monotonic, never reused.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Z]{1,2}$" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "tombstones": {
+          "description": "retired key -> element_id it belonged to; never reallocated (INV-03).",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/element_key" },
+          "additionalProperties": { "$ref": "#/$defs/element_id" }
+        },
+        "aliases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/alias_entry" }
+        }
+      }
+    },
+    "semantic_layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nodes", "edges", "containers", "documents", "media", "agent_actions", "comments", "keys", "relations"],
+      "properties": {
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
+        "containers": { "type": "array", "items": { "$ref": "#/$defs/container" } },
+        "documents": { "type": "array", "items": { "$ref": "#/$defs/document" } },
+        "media": { "type": "array", "items": { "$ref": "#/$defs/media" } },
+        "agent_actions": { "type": "array", "items": { "$ref": "#/$defs/agent_action" } },
+        "comments": { "type": "array", "items": { "$ref": "#/$defs/comment" } },
+        "keys": { "$ref": "#/$defs/key_registry" },
+        "relations": {
+          "description": "First-class typed semantic relations (v0.8 T2): scene-level records beside `keys`, not a semantic category. Required on 0.4.0; the upgrade lift adds it empty to stored legacy scenes. Endpoint existence (living elements) is enforced in code.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/relation_record" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{
+ "tool": "chrome-devtools-mcp@1.15.0",
+ "note": "scripted clicks + state reads; observation of the inline script, not a gate rule",
+ "pages": {
+  "15-instrumento-ontologico.html": {
+   "initial": {
+    "spineLabel": "mirando cmd:relation-crystallized · solo lectura, nunca se re-aplica",
+    "handoffChip": "handoff pendiente",
+    "railMeta": "3 miembros · 2 enlaces · 1 handoff pendiente"
+   },
+   "afterTick": {
+    "spineLabel": "mirando cmd:proposal-batch · solo lectura, nunca se re-aplica",
+    "pressed": "true"
+   },
+   "afterHandoff": {
+    "chip": "handoff aceptado",
+    "chipClass": "o-handoff-chip is-accepted",
+    "railMeta": "3 miembros · 2 enlaces · 0 handoffs pendientes",
+    "actionsHidden": true
+   },
+   "afterLensOff": {
+    "pressed": "false",
+    "stageLens": "relaciones:on,cristal:on,procedencia:on,organigrama:off,eventos:on,rutinas:off",
+    "railOpacity": "0"
+   },
+   "afterLensOn": {
+    "pressed": "true",
+    "railOpacity": "1"
+   },
+   "afterSlider100": {
+    "out": "crystal 100%",
+    "state": "crystal · evidencia guardada en el registro",
+    "draftOpacity": "0",
+    "crystalOpacity": "1",
+    "tick0": "1"
+   },
+   "afterReplay": {
+    "slider": "100",
+    "out": "crystal 100%"
+   },
+   "afterRoutine": {
+    "doorHidden": true,
+    "outHidden": false,
+    "chip": "cristalizada",
+    "stencilClass": "o-stencil is-crystal",
+    "outText": "La rutina se promociona con la misma condensación que una re"
+   },
+   "afterBudget40": {
+    "out": "6 min",
+    "read": "presupuesto restante 6 min · mirando, el diseño no cambia"
+   },
+   "afterPalFilter": {
+    "visible": 1,
+    "status": "1 comandos visibles · para «crist»"
+   }
+  }
+ },
+ "consoleIssuesPage15": "## Console messages\n<no console messages found>"
+}

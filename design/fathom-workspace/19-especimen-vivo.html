@@ -1,0 +1,995 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Especimen Vivo · dirección T16</title>
+<meta name="description" content="Dirección visual T16 de FATHOM: el lienzo es un organismo vivo. Tejido bioluminiscente generativo en canvas, grafo orbital, propuestas como gotas que cristalizan en ámbar, puerta de decisión como apertura focal y glifos que enseñan la gramática de relaciones.">
+<style>
+:root{
+  --n-base:#0A1628; --n-surface:#0D1B2E; --n-well:#16213E;
+  --n-ink:#E8F1F8; --n-muted:#9FB3C8; --n-key:#C6D7E6;
+  --n-cyan:#22D3EE; --n-cyan-dim:#67E8F9; --n-glow-cyan:#0E3A46;
+  --n-amber:#F59E0B; --n-amber-ink:#FCD34D; --n-amber-soft:#2B1D07;
+  --n-vignette:#050B16; --n-grid:#13253D;
+  --n-glass-regular:#1B2637; --n-glass-side:#202B3D; --n-glass-clear:#081120; --n-glass-amber:#2B2924;
+  --n-hairline:#1E4456;
+  --fs-h1:30px; --fs-lede:16px; --fs-body:15px; --fs-small:13px; --fs-label:13px; --fs-gauge:22px; --fs-big:18px;
+  --r-card:18px; --r-chip:12px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--n-vignette);color:var(--n-ink);font:var(--fs-body)/1.5 var(--sans);}
+.page{max-width:1480px;margin:0 auto;padding:28px 20px 56px;}
+.kicker{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--n-cyan);letter-spacing:.14em;margin:0 0 6px;}
+h1{font-size:var(--fs-h1);letter-spacing:-.03em;line-height:1.08;margin:0 0 8px;}
+.lede{color:var(--n-muted);max-width:62ch;margin:0 0 22px;font-size:var(--fs-lede);}
+.note{color:var(--n-muted);font-size:var(--fs-small);max-width:78ch;}
+:focus-visible{outline:2px solid var(--n-cyan);outline-offset:2px;border-radius:4px;}
+/* ---------- frame ---------- */
+.frame{position:relative;width:100%;max-width:1440px;height:900px;margin:0 auto;border-radius:22px;overflow:hidden;
+  background:radial-gradient(1300px 700px at 62% -10%, #12233C 0%, var(--n-base) 52%, var(--n-vignette) 100%);
+  box-shadow:0 30px 80px rgb(2 6 16/.7), inset 0 0 0 1px rgb(103 232 249/.12);}
+.stage{position:absolute;inset:0;}
+/* ---------- generative tissue: the organism lives on this canvas (rAF, JS-drawn) ---------- */
+.tissue{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;}
+.vignette{position:absolute;inset:0;z-index:2;pointer-events:none;
+  background:radial-gradient(120% 92% at 50% 42%, transparent 52%, rgb(5 11 22/.78) 100%);}
+/* ---------- glass recipe (navy edition, lab-slide: clean planes, no traveling sheen) ---------- */
+.hglass{background:linear-gradient(160deg,rgb(255 255 255/.09),rgb(255 255 255/.028) 40%,rgb(255 255 255/.045)),var(--n-glass-regular);
+  backdrop-filter:blur(20px) saturate(150%);-webkit-backdrop-filter:blur(20px) saturate(150%);
+  border-radius:var(--r-card);
+  box-shadow:0 10px 34px rgb(2 8 20/.55), inset 0 0 0 1px rgb(103 232 249/.20), inset 0 1px 0 rgb(255 255 255/.15), inset 0 -1px 0 rgb(2 8 20/.38);}
+.hglass--side{background:linear-gradient(165deg,rgb(255 255 255/.06),rgb(255 255 255/.02)),var(--n-glass-side);
+  box-shadow:0 14px 40px rgb(2 8 20/.5), inset 0 0 0 1px rgb(103 232 249/.15), inset 0 1px 0 rgb(255 255 255/.11), inset 0 -1px 0 rgb(2 8 20/.34);}
+.hglass--clear{background:rgb(4 10 20/.42);backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%);
+  box-shadow:0 18px 48px rgb(2 8 20/.6), inset 0 0 0 1px rgb(103 232 249/.20), inset 0 1px 0 rgb(255 255 255/.13), inset 0 -1px 0 rgb(2 8 20/.40);}
+.hglass--amber{background:linear-gradient(160deg,rgb(245 158 11/.12),rgb(245 158 11/.04) 45%,rgb(255 255 255/.03)),var(--n-glass-amber);
+  box-shadow:0 22px 56px rgb(2 8 20/.65), inset 0 0 0 1px rgb(245 158 11/.42), inset 0 1px 0 rgb(252 211 77/.24), inset 0 -1px 0 rgb(20 12 2/.45), 0 0 34px rgb(245 158 11/.10);}
+@supports not (backdrop-filter:blur(1px)){
+  .hglass{background:var(--n-glass-regular)} .hglass--side{background:var(--n-glass-side)}
+  .hglass--clear{background:var(--n-glass-clear)} .hglass--amber{background:var(--n-glass-amber)}
+  .mote{backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media (prefers-reduced-transparency:reduce){
+  .hglass,.hglass--side,.hglass--clear,.hglass--amber,.mote{backdrop-filter:none;-webkit-backdrop-filter:none}
+  .hglass{background:var(--n-glass-side)} .hglass--clear{background:var(--n-glass-clear)} .hglass--amber{background:var(--n-glass-amber)}
+}
+@media (prefers-contrast:more){
+  .hglass,.hglass--side,.hglass--clear{box-shadow:0 10px 34px rgb(2 8 20/.55), inset 0 0 0 1px rgb(103 232 249/.55), inset 0 1px 0 rgb(255 255 255/.14)}
+  .hglass--clear{background:var(--n-surface)}
+}
+/* ---------- chrome ---------- */
+.topbar{position:absolute;left:20px;right:20px;top:16px;height:58px;display:flex;align-items:center;gap:8px;padding:0 14px;z-index:30;overflow:hidden;}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--n-ink);letter-spacing:.22em;}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--n-cyan);box-shadow:0 0 12px var(--n-cyan),0 0 26px rgb(34 211 238/.5);}
+.crumb{color:var(--n-muted);font-family:var(--mono);font-size:var(--fs-label);max-width:300px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.spacer{flex:1}
+.seg{display:flex;gap:6px;background:var(--n-well);border-radius:999px;padding:4px;box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);}
+.seg button{min-height:48px;min-width:48px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:var(--n-muted);font:var(--fs-label) var(--sans);cursor:pointer;transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.seg button:hover{transform:translateY(-1px);opacity:1;color:var(--n-key);}
+.seg button[aria-pressed="true"]{background:rgb(34 211 238/.16);color:var(--n-cyan-dim);font-weight:600;box-shadow:inset 0 0 0 1px rgb(34 211 238/.55),0 0 14px rgb(34 211 238/.12);}
+.chip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 10px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);white-space:nowrap;}
+.chip .pd{width:8px;height:8px;border-radius:50%;background:var(--n-cyan);}
+.chip--amber{box-shadow:inset 0 0 0 1px rgb(245 158 11/.45);color:var(--n-amber-ink);}
+.chip--amber .pd{background:var(--n-amber);box-shadow:0 0 8px rgb(245 158 11/.8);}
+.sidebar{position:absolute;left:20px;top:90px;bottom:160px;width:232px;padding:12px;z-index:20;display:flex;flex-direction:column;gap:9px;overflow:hidden;}
+.side-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.1em;margin:0;}
+.side-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px;padding:0 11px;border-radius:var(--r-chip);background:var(--n-well);color:var(--n-key);font-size:var(--fs-small);box-shadow:inset 0 0 0 1px rgb(103 232 249/.10);transition:transform .18s var(--ease);}
+.side-item:hover{transform:translateX(2px);}
+.side-item[aria-current="true"]{box-shadow:inset 0 0 0 1px rgb(34 211 238/.55),0 0 18px rgb(34 211 238/.10);color:var(--n-cyan-dim);}
+.side-item .tag{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);}
+.hudmod{border-radius:14px;background:rgb(8 17 32/.55);box-shadow:inset 0 0 0 1px rgb(34 211 238/.26);padding:10px;display:flex;flex-direction:column;gap:6px;}
+.hud-label{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-cyan);letter-spacing:.08em;margin:0;}
+.hud-label-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
+.hud-label-row .hud-count{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);}
+.gauge-row{display:flex;align-items:center;gap:12px;}
+.gauge-wrap{position:relative;width:60px;height:60px;flex:none;}
+.gauge-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
+.gauge-center .big{font-family:var(--mono);font-size:var(--fs-gauge);color:var(--n-cyan);letter-spacing:.02em;}
+.gauge-side{display:flex;flex-direction:column;gap:4px;}
+.readout{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-key);}
+.readout--dim{color:var(--n-muted);}
+.budgetbar{height:8px;border-radius:999px;background:var(--n-glow-cyan);overflow:hidden;box-shadow:inset 0 0 0 1px rgb(34 211 238/.2);}
+.budgetbar i{display:block;height:100%;width:25%;border-radius:999px;background:linear-gradient(90deg,var(--n-cyan),var(--n-amber));}
+.seg-meter{display:flex;gap:3px;margin-top:2px;}
+.seg-meter i{flex:1;height:5px;border-radius:2px;background:rgb(34 211 238/.16);box-shadow:inset 0 0 0 1px rgb(34 211 238/.12);}
+.seg-meter i.on{background:var(--n-amber);box-shadow:0 0 7px rgb(245 158 11/.55);}
+/* ---------- canvas: the specimen under glass ---------- */
+.canvas{position:absolute;left:268px;right:360px;top:90px;bottom:160px;z-index:10;}
+.canvas::after{content:"";position:absolute;inset:5px;border-radius:14px;pointer-events:none;
+  box-shadow:inset 0 0 0 1px rgb(103 232 249/.10), inset 0 0 60px rgb(5 11 22/.35);}
+.plate{position:absolute;left:16px;top:13px;z-index:12;display:flex;flex-direction:column;gap:5px;pointer-events:none;}
+.plate-name{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-key);letter-spacing:.12em;}
+.plate-scale{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);}
+.plate-scale i{width:14px;height:4px;background:rgb(103 232 249/.55);display:inline-block;}
+.plate-scale i:nth-child(2n){background:rgb(103 232 249/.18);}
+.graph{position:absolute;inset:0 0 64px 0;width:100%;height:calc(100% - 64px);}
+.graph text{font-family:var(--mono);}
+.layer{transition:opacity .2s var(--ease);}
+.layer.is-off{opacity:0;}
+.hud-tag{font-family:var(--mono);font-size:var(--fs-label);}
+.node-glow{opacity:.5;}
+/* agent motes: flocking presence, positioned by rAF transform */
+.mote{position:absolute;left:0;top:0;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+  background:rgb(8 17 32/.94);backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%);
+  box-shadow:inset 0 0 0 1px rgb(34 211 238,.62),0 6px 18px rgb(2 8 20/.55);
+  color:var(--n-key);font:var(--fs-label) var(--mono);z-index:13;pointer-events:none;will-change:transform;}
+.mote i{width:8px;height:8px;border-radius:50%;background:var(--n-cyan);box-shadow:0 0 10px rgb(34 211 238/.8);flex:none;}
+.mote--act{box-shadow:inset 0 0 0 1px rgb(245 158 11,.55),0 6px 18px rgb(2 8 20/.5);color:var(--n-amber-ink);}
+.mote--act i{background:var(--n-amber);box-shadow:0 0 10px rgb(245 158 11/.85);}
+.mote--soft{opacity:.68;}
+.mote--soft i{background:var(--n-muted);box-shadow:none;}
+.edit-glow{position:absolute;border-radius:16px;pointer-events:none;z-index:9;background:radial-gradient(closest-side,rgb(34 211 238/.13),transparent 72%);}
+.composer{position:absolute;left:24px;right:24px;bottom:10px;max-width:620px;margin:0 auto;height:54px;display:flex;align-items:center;gap:10px;padding:0 8px 0 14px;z-index:14;overflow:hidden;}
+.composer input{flex:1;min-width:0;min-height:48px;border:0;border-radius:999px;background:var(--n-well);color:var(--n-ink);padding:0 16px;font:var(--fs-small) var(--sans);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);}
+.composer input::placeholder{color:var(--n-muted);}
+.iconbtn{width:48px;height:48px;flex:none;border-radius:50%;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(34 211 238/.18);color:var(--n-cyan-dim);cursor:pointer;font-size:var(--fs-body);transition:transform .18s var(--ease);}
+.iconbtn:hover{transform:translateY(-1px);}
+/* ---------- agent panel ---------- */
+.agentpanel{position:absolute;right:20px;top:90px;bottom:160px;width:340px;padding:14px;z-index:20;display:flex;flex-direction:column;gap:8px;overflow:hidden;}
+.panel-scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px;}
+.panel-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.1em;margin:0;}
+.panel-title--amber{color:var(--n-amber-ink);}
+.agent-row{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 12px;border-radius:var(--r-chip);background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.10);}
+.agent-row .aring{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 2px var(--n-cyan),0 0 10px rgb(34 211 238/.4);}
+.agent-row .nm{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-key);}
+.agent-row .st{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);padding:2px 10px;border-radius:999px;}
+.st-run{color:var(--n-cyan-dim);box-shadow:inset 0 0 0 1px rgb(34 211 238,.5);}
+.st-act{color:var(--n-amber-ink);box-shadow:inset 0 0 0 1px rgb(245 158 11,.55);}
+.st-wait{color:var(--n-muted);box-shadow:inset 0 0 0 1px rgb(159 179 200,.35);}
+.agent-row--soft{opacity:.8;}
+.agent-row--deferred{opacity:.55;}
+.agent-row--deferred .aring{box-shadow:inset 0 0 0 2px var(--n-muted);}
+.agent-row--act .aring{box-shadow:inset 0 0 0 2px var(--n-amber),0 0 12px rgb(245 158 11/.5);}
+.proposal{position:relative;background:rgb(4 10 20/.66);border-radius:14px;padding:10px 12px 10px 18px;box-shadow:0 12px 30px rgb(2 8 20/.45), inset 0 0 0 1px rgb(103 232 249/.16), inset 0 1px 0 rgb(255 255 255/.08);}
+.proposal::before{content:"";position:absolute;left:6px;top:10px;bottom:10px;width:3px;border-radius:2px;
+  background:repeating-linear-gradient(180deg,var(--n-cyan) 0 6px,transparent 6px 11px);}
+.proposal.is-accepted::before{background:var(--n-amber);box-shadow:0 0 10px rgb(245 158 11/.8);}
+.proposal.is-rejected{opacity:.5;}
+.proposal p{margin:0 0 6px;font-size:var(--fs-small);color:var(--n-key);}
+.proposal .p-ev{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);margin:0 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.proposal .row{display:flex;gap:8px;}
+.p-state{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);margin:8px 0 0;opacity:0;transition:opacity .2s var(--ease);}
+.proposal.is-accepted .p-state,.proposal.is-rejected .p-state{opacity:1;}
+.proposal.is-rejected .p-state{color:var(--n-muted);}
+.relchip{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--n-glow-cyan);color:var(--n-cyan-dim);font-family:var(--mono);font-size:var(--fs-label);box-shadow:inset 0 0 0 1px rgb(34 211 238,.35);margin-right:6px;}
+.btn{min-height:48px;min-width:48px;padding:0 16px;border-radius:999px;border:0;cursor:pointer;font:var(--fs-small) var(--sans);transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.btn:hover{transform:translateY(-1px);}
+.btn--accept{background:var(--n-cyan);color:#06222B;font-weight:600;}
+.btn--reject{background:var(--n-well);color:var(--n-key);box-shadow:inset 0 0 0 1px rgb(159 179 200,.35);}
+.btn--confirm{background:var(--n-amber);color:#241303;font-weight:700;box-shadow:0 0 22px rgb(245 158 11/.55);}
+.btn--confirm[disabled]{opacity:.6;box-shadow:none;cursor:default;transform:none;}
+/* ---------- the door: a focal aperture, not a button row ---------- */
+.door{padding:12px 14px;display:flex;align-items:center;gap:14px;position:relative;flex:none;overflow:hidden;background:var(--n-glass-amber);
+  box-shadow:0 -10px 30px rgb(2 8 20/.5), inset 0 0 0 1px rgb(245 158 11/.42), inset 0 1px 0 rgb(252 211 77/.22), 0 0 34px rgb(245 158 11/.10);border-radius:14px;}
+.aperture{position:relative;width:96px;height:96px;flex:none;}
+.aperture svg{position:absolute;inset:0;width:100%;height:100%;}
+.aperture .core{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px;min-height:56px;padding:0;border-radius:50%;
+  background:var(--n-amber);color:#241303;font-weight:700;font:var(--fs-small) var(--sans);cursor:pointer;
+  box-shadow:0 0 24px rgb(245 158 11/.6), inset 0 1px 0 rgb(252 211 77/.5);transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.aperture .core:hover{transform:translate(-50%,-50%) scale(1.05);}
+.aperture .core[disabled]{opacity:.65;box-shadow:none;cursor:default;transform:translate(-50%,-50%);}
+.aperture.is-open{animation:ap-open .24s var(--ease) 1;}
+.door-body{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.door-text{font-size:var(--fs-small);color:var(--n-key);margin:0;}
+.door-row{display:flex;gap:10px;align-items:center;}
+.door-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);}
+.ripple{position:absolute;left:50%;top:50%;width:140px;height:140px;margin:-70px 0 0 -70px;border-radius:50%;box-shadow:0 0 0 2px rgb(245 158 11/.6);opacity:0;pointer-events:none;}
+.ripple.is-on{animation:rip .24s ease-out 1;}
+@keyframes rip{0%{opacity:.8;transform:scale(.4)}100%{opacity:0;transform:scale(1.2)}}
+@keyframes ap-open{0%{transform:scale(1)}45%{transform:scale(1.13)}100%{transform:scale(1)}}
+/* ---------- substrate: the flat shore band, never glass ---------- */
+.substrate{position:absolute;left:20px;right:20px;bottom:16px;height:128px;display:flex;align-items:stretch;gap:14px;padding:12px 16px;z-index:22;overflow:hidden;
+  background:rgb(5 11 22/.55);border-radius:16px;box-shadow:inset 0 0 0 1px rgb(34 211 238/.14), inset 0 1px 0 rgb(255 255 255/.04);}
+.bb-group{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.bb-group--spine{flex:1.5;}
+.bb-group--events{flex:1.3;}
+.bb-group--routines{flex:1.4;}
+.bb-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.1em;margin:0;}
+.ticks{display:flex;gap:8px;flex-wrap:nowrap;overflow:hidden;}
+.tick{min-height:48px;padding:0 12px;border-radius:10px;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);color:var(--n-key);font:var(--fs-label) var(--mono);cursor:pointer;white-space:nowrap;transition:transform .18s var(--ease);}
+.tick:hover{transform:translateY(-1px);}
+.tick[aria-pressed="true"]{box-shadow:inset 0 0 0 1px rgb(34 211 238,.6);color:var(--n-cyan-dim);}
+.event{display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-small);color:var(--n-key);}
+.event .ed{width:8px;height:8px;border-radius:50%;flex:none;}
+.ed--alta{background:var(--n-amber);box-shadow:0 0 8px rgb(245 158 11/.8);}
+.ed--media{background:var(--n-cyan);}
+.ed--baja{background:var(--n-muted);}
+.event .et{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);margin-left:auto;white-space:nowrap;}
+.routines{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:0;}
+.routine-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);transition:transform .18s var(--ease);}
+.routine-chip.is-crystal{box-shadow:inset 0 0 0 1px rgb(245 158 11,.6),0 0 16px rgb(245 158 11/.15);color:var(--n-amber-ink);}
+.routine-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);}
+/* responsive fallbacks */
+@media (max-width:1360px){
+  .sidebar{width:212px}
+  .canvas{left:248px}
+  .agentpanel{width:320px}
+  .canvas{right:340px}
+  .bb-group--routines .routine-out{display:none}
+}
+@media (max-width:1180px){
+  .sidebar{display:none}
+  .canvas{left:20px;right:340px}
+  .crumb{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;}
+  .hglass,.hglass--side,.hglass--clear{backdrop-filter:blur(26px) saturate(120%);-webkit-backdrop-filter:blur(26px) saturate(120%);}
+  .aperture.is-open{animation:none}
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+<p class="kicker">FATHOM · T16 · DIRECCIÓN RECOMENDADA</p>
+<h1>Especimen Vivo</h1>
+<p class="lede">El lienzo es un organismo: tejido generativo, grafo orbital y gotas de propuesta que cristalizan en ámbar.</p>
+</header>
+
+<div class="frame"><div class="stage">
+  <canvas class="tissue" id="tissue" aria-hidden="true"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <header class="topbar hglass">
+    <span class="brand"><span class="dot"></span>FATHOM</span>
+    <span class="crumb">checkout-architecture · xspace</span>
+    <span class="spacer"></span>
+    <div class="seg" role="group" aria-label="Lentes">
+      <button type="button" data-lens="relaciones" aria-pressed="true">Relaciones</button>
+      <button type="button" data-lens="cristalizacion" aria-pressed="true">Cristalización</button>
+      <button type="button" data-lens="procedencia" aria-pressed="false">Procedencia</button>
+      <button type="button" data-lens="organigrama" aria-pressed="true">Organigrama</button>
+    </div>
+    <span class="chip chip--amber"><span class="pd"></span>1 núcleo activado</span>
+    <span class="chip chip--amber"><span class="pd"></span>2 decisiones</span>
+    <div class="seg" role="group" aria-label="Material">
+      <button type="button" data-material="liquid" aria-pressed="true">Líquido</button>
+      <button type="button" data-material="solid" aria-pressed="false">Sólido</button>
+    </div>
+  </header>
+
+  <aside class="sidebar hglass--side hglass" aria-label="Espacios y pulso">
+    <p class="side-title">ESPACIOS</p>
+    <span class="side-item" aria-current="true">Checkout architecture <span class="tag">xspace</span></span>
+    <span class="side-item">Motor de reglas <span class="tag">xspace</span></span>
+    <span class="side-item">Conciliación <span class="tag">xspace</span></span>
+    <span class="side-item">Auditoría <span class="tag">space</span></span>
+    <span class="side-item">Onboarding <span class="tag">space</span></span>
+    <div class="hudmod">
+      <div class="hud-label-row"><p class="hud-label">PULSO DEL TABLERO</p><span class="hud-count">CRISTAL 3/9</span></div>
+      <div class="gauge-row">
+        <div class="gauge-wrap">
+          <svg viewBox="0 0 96 96" style="width:100%;height:100%" role="img" aria-label="Gauge de pulso del tablero">
+            <circle cx="48" cy="48" r="46" fill="none" stroke="#22D3EE" stroke-width="3" stroke-dasharray="1.6 22.5" opacity=".3"/>
+            <circle cx="48" cy="48" r="40" fill="none" stroke="#0E3A46" stroke-width="9"/>
+            <circle cx="48" cy="48" r="40" fill="none" stroke="#22D3EE" stroke-width="9" stroke-linecap="round"
+              stroke-dasharray="219 251" transform="rotate(-90 48 48)" data-gauge-arc/>
+          </svg>
+          <div class="gauge-center"><span class="big" data-gauge-val>87%</span></div>
+        </div>
+        <div class="gauge-side">
+          <span class="readout">EVENTOS 3/H</span>
+          <span class="readout readout--dim">SISTEMA ÓPTIMO</span>
+        </div>
+      </div>
+      <div class="seg-meter" role="img" aria-label="Elementos cristalizados: 3 de 9">
+        <i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+    </div>
+    <div class="hudmod">
+      <p class="hud-label">FLUJO 12/H</p>
+      <svg viewBox="0 0 200 44" style="width:100%;height:44px" role="img" aria-label="Sparkline de flujo por hora">
+        <path d="M0 36 L25 28 L50 32 L75 18 L100 24 L125 12 L150 18 L175 8 L200 14 L200 44 L0 44 Z" fill="#22D3EE" opacity=".14"/>
+        <path d="M0 36 L25 28 L50 32 L75 18 L100 24 L125 12 L150 18 L175 8 L200 14" stroke="#22D3EE" stroke-width="2" fill="none"/>
+        <path d="M0 36 L25 28 L50 32 L75 18 L100 24 L125 12 L150 18 L175 8 L200 14" stroke="#67E8F9" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".9" data-spark/>
+        <circle cx="175" cy="8" r="3" fill="#67E8F9"/>
+      </svg>
+      <span class="readout">LATENCIA 20 MS</span>
+    </div>
+    <div class="hudmod">
+      <p class="hud-label">PRESUPUESTO REALTIME</p>
+      <div class="budgetbar"><i data-budget-fill></i></div>
+      <span class="readout readout--dim" data-budget-out>15 / 60 min · realtime</span>
+    </div>
+  </aside>
+
+  <main class="canvas" aria-label="Lienzo semántico">
+    <div class="plate" aria-hidden="true">
+      <span class="plate-name">LÁMINA VII · checkout-architecture</span>
+      <span class="plate-scale"><i></i><i></i><i></i><i></i>10 cmd</span>
+    </div>
+
+    <svg class="graph" viewBox="0 0 812 586" role="img" aria-label="Organismo semántico del espacio checkout-architecture: nueve células orbitando un núcleo ámbar activado, filamentos con pulso de circulación, una gota de propuesta en barrido de cristalización y un filamento ya cristalizado con ticks de evidencia.">
+      <defs>
+        <filter id="glowC" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="glowBloom" x="-120%" y="-120%" width="340%" height="340%"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="glowA" x="-90%" y="-90%" width="280%" height="280%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <radialGradient id="coreA"><stop offset="0" stop-color="#FCD34D"/><stop offset=".45" stop-color="#F59E0B"/><stop offset="1" stop-color="#F59E0B" stop-opacity="0"/></radialGradient>
+        <radialGradient id="dropGlow"><stop offset="0" stop-color="#67E8F9" stop-opacity=".55"/><stop offset=".55" stop-color="#22D3EE" stop-opacity=".22"/><stop offset="1" stop-color="#22D3EE" stop-opacity="0"/></radialGradient>
+      </defs>
+
+      <!-- filaments: the circulation of the organism (cyan, flowing) -->
+      <g class="layer" data-layer="relaciones" stroke="#22D3EE" fill="none" stroke-width="1.5" opacity=".5">
+        <path d="M140 140 C200 104 266 86 330 84"/>
+        <path d="M140 140 C180 220 240 280 296 320"/>
+        <path d="M296 320 C350 280 400 232 452 196"/>
+        <path d="M452 196 C540 162 620 132 700 110"/>
+        <path d="M136 412 C190 382 244 350 296 320"/>
+        <path d="M452 196 C520 262 584 344 636 420"/>
+        <path d="M330 84 C372 122 412 160 452 196" stroke-width="1" opacity=".8"/>
+      </g>
+      <!-- traveling pulses: bright band + slow wide tail (rAF dashoffset) -->
+      <g class="layer" data-layer="relaciones" stroke="#67E8F9" fill="none" stroke-width="2.4" stroke-linecap="round" filter="url(#glowC)">
+        <path class="pulse" data-speed="60" data-offset="0" d="M140 140 C200 104 266 86 330 84"/>
+        <path class="pulse" data-speed="48" data-offset="40" d="M140 140 C180 220 240 280 296 320"/>
+        <path class="pulse" data-speed="55" data-offset="90" d="M296 320 C350 280 400 232 452 196"/>
+        <path class="pulse" data-speed="42" data-offset="20" d="M452 196 C540 162 620 132 700 110"/>
+        <path class="pulse" data-speed="50" data-offset="70" d="M136 412 C190 382 244 350 296 320"/>
+        <path class="pulse" data-speed="64" data-offset="150" d="M452 196 C520 262 584 344 636 420"/>
+        <path class="pulse" data-speed="70" data-offset="120" d="M330 84 C372 122 412 160 452 196" opacity=".6"/>
+      </g>
+      <g class="layer" data-layer="relaciones" stroke="#22D3EE" fill="none" stroke-width="5" stroke-linecap="round" opacity=".1" filter="url(#glowC)">
+        <path class="pulse-tail" data-speed="26" data-offset="0" data-dash="30" d="M140 140 C200 104 266 86 330 84"/>
+        <path class="pulse-tail" data-speed="24" data-offset="100" data-dash="30" d="M296 320 C350 280 400 232 452 196"/>
+        <path class="pulse-tail" data-speed="20" data-offset="30" data-dash="30" d="M452 196 C540 162 620 132 700 110"/>
+        <path class="pulse-tail" data-speed="28" data-offset="160" data-dash="30" d="M452 196 C520 262 584 344 636 420"/>
+      </g>
+
+      <!-- crystallized filament with evidence ticks -->
+      <g class="layer" data-layer="cristalizacion">
+        <path d="M368 492 C430 520 492 532 556 530" stroke="#F59E0B" stroke-width="2.4" fill="none" filter="url(#glowA)"/>
+        <g fill="#FCD34D" filter="url(#glowA)">
+          <circle cx="430" cy="518" r="3.4"/><circle cx="492" cy="530" r="3.4"/><circle cx="530" cy="531" r="3.4"/>
+        </g>
+        <!-- pending filament: draft hairline, condensation front, crystal end state -->
+        <path id="sweep-base" d="M296 320 C400 352 524 392 636 420" stroke="#67E8F9" stroke-width="1.4" fill="none" stroke-dasharray="3 7" opacity=".45"/>
+        <path id="sweep-front" d="M296 320 C400 352 524 392 636 420" stroke="#FCD34D" stroke-width="3.2" fill="none" stroke-linecap="round" opacity="0" filter="url(#glowA)"/>
+        <g id="sweep-ticks" fill="#FCD34D" opacity="0" filter="url(#glowA)">
+          <g transform="translate(480,377)"><circle r="3.2" data-tick/></g>
+          <g transform="translate(533,392)"><circle r="3.2" data-tick/></g>
+          <g transform="translate(585,407)"><circle r="3.2" data-tick/></g>
+        </g>
+      </g>
+
+      <!-- cells: the organism's organs (bloom layer + body layer) -->
+      <g filter="url(#glowBloom)">
+        <g transform="translate(140,140)"><polygon class="node-glow" data-pulse points="0,-30 26,-15 26,15 0,30 -26,15 -26,-15" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(330,84)"><circle class="node-glow" data-pulse r="26" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(452,196)"><polygon class="node-glow" data-pulse points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(700,110)"><circle class="node-glow" data-pulse r="22" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(296,320)"><circle class="node-glow" data-pulse r="26" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(136,412)"><circle class="node-glow" data-pulse r="24" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(636,420)"><polygon class="node-glow" data-pulse points="0,-26 22,-13 22,13 0,26 -22,13 -22,-13" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(368,492)"><polygon class="node-glow" data-pulse points="0,-26 22,-13 22,13 0,26 -22,13 -22,-13" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+        <g transform="translate(556,530)"><circle class="node-glow" data-pulse r="26" fill="none" stroke="#22D3EE" stroke-width="2"/></g>
+      </g>
+      <g filter="url(#glowC)">
+        <g data-cell="140,140" transform="translate(140,140)"><polygon points="0,-30 26,-15 26,15 0,30 -26,15 -26,-15" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-13 -7 h26 M-13 6 h26" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="330,84" transform="translate(330,84)"><circle r="26" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-12 -6 h24 M-12 7 h24" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="452,196" transform="translate(452,196)"><polygon points="0,-28 24,-14 24,14 0,28 -24,14 -24,-14" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-12 -7 h24 M-12 6 h24" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="700,110" transform="translate(700,110)"><circle r="22" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.6" stroke-dasharray="5 4"/><path d="M-10 -5 h20 M-10 6 h20" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="296,320" transform="translate(296,320)"><circle r="26" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-12 -6 h24 M-12 7 h24" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="136,412" transform="translate(136,412)"><circle r="24" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-11 -6 h22 M-11 6 h22" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="636,420" transform="translate(636,420)"><polygon points="0,-26 22,-13 22,13 0,26 -22,13 -22,-13" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-11 -6 h22 M-11 6 h22" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="368,492" transform="translate(368,492)"><polygon points="0,-26 22,-13 22,13 0,26 -22,13 -22,-13" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-11 -6 h22 M-11 6 h22" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+        <g data-cell="556,530" transform="translate(556,530)"><circle r="26" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-12 -6 h24 M-12 7 h24" stroke="#22D3EE" stroke-width="1" opacity=".5"/></g>
+      </g>
+
+      <!-- the amber nucleus: the activated core the organism orbits -->
+      <g class="layer" data-layer="cristalizacion" transform="translate(556,296)">
+        <circle r="56" fill="url(#coreA)" opacity=".75" data-core-bloom/>
+        <g data-core-ring><circle r="34" fill="none" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="10 14" opacity=".85"/></g>
+        <g data-core-ring2><circle r="44" fill="none" stroke="#FCD34D" stroke-width="1" stroke-dasharray="2 10" opacity=".45"/></g>
+        <circle r="16" fill="#0D1B2E" stroke="#F59E0B" stroke-width="2.2" filter="url(#glowA)"/>
+      </g>
+
+      <!-- the proposal droplet: a luminous drop tethered to the cell it would change -->
+      <g class="layer" data-layer="cristalizacion">
+        <path id="drop-tether" d="M466 368 L280 314" stroke="#67E8F9" stroke-width="1" stroke-dasharray="2 5" opacity=".35" fill="none"/>
+        <g id="drop" data-drop transform="translate(466,368)">
+          <circle r="17" fill="url(#dropGlow)" data-drop-glow/>
+          <circle r="24" fill="none" stroke="#FCD34D" stroke-width="1.3" opacity="0" data-cond-ring/>
+          <circle r="5" fill="#67E8F9" data-drop-core/>
+          <circle r="1.8" cx="-1.6" cy="-1.6" fill="#E8F1F8" opacity=".9"/>
+        </g>
+        <g transform="translate(508,384)" aria-hidden="true">
+          <circle r="12" fill="none" stroke="#FCD34D" stroke-width="2" opacity="0" data-flash-ring/>
+        </g>
+      </g>
+
+      <!-- agent working rings: rotating dash + progress arc with a leading dot -->
+      <g class="layer" data-layer="organigrama" fill="none">
+        <g transform="translate(452,196)" data-work-ring="1">
+          <circle r="42" stroke="#22D3EE" stroke-width="1.4" stroke-dasharray="8 12" opacity=".8"/>
+          <circle r="42" stroke="#67E8F9" stroke-width="2" opacity=".9" transform="rotate(-90)" data-ring-prog/>
+          <circle r="2.6" fill="#67E8F9" stroke="none" data-ring-dot/>
+        </g>
+        <g transform="translate(368,492)" data-work-ring="2">
+          <circle r="42" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="8 12" opacity=".8"/>
+          <circle r="42" stroke="#FCD34D" stroke-width="2" opacity=".9" transform="rotate(-90)" data-ring-prog/>
+          <circle r="2.6" fill="#FCD34D" stroke="none" data-ring-dot/>
+        </g>
+      </g>
+
+      <!-- provenance overlay (lens) -->
+      <g class="layer is-off" data-layer="procedencia" fill="none">
+        <path d="M556 342 C520 420 470 470 430 496" stroke="#FCD34D" stroke-width="1.4" stroke-dasharray="4 6" opacity=".8"/>
+        <path d="M296 346 C280 420 268 490 262 556" stroke="#FCD34D" stroke-width="1.2" stroke-dasharray="4 6" opacity=".55"/>
+      </g>
+
+      <!-- relation chips: each glyph draws the stroke grammar of its family -->
+      <g class="hud-tag layer" data-layer="relaciones">
+        <g><rect x="196" y="92" width="122" height="24" rx="8" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".75"/><circle cx="207" cy="104" r="2" fill="#22D3EE"/><circle cx="215" cy="104" r="2" fill="#22D3EE"/><path d="M209 104 h4" stroke="#22D3EE" stroke-width="1.6"/><text x="222" y="109" fill="#67E8F9">rel:depende</text></g>
+        <g><rect x="168" y="238" width="116" height="24" rx="8" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".75"/><path d="M178 252 Q185 245 192 252" stroke="#67E8F9" stroke-width="1.6" stroke-dasharray="0.1 3.6" stroke-linecap="round" fill="none"/><text x="198" y="255" fill="#67E8F9">rel:deriva</text></g>
+        <g><rect x="330" y="238" width="122" height="24" rx="8" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".75"/><path d="M340 252 Q347 246 354 252" stroke="#67E8F9" stroke-width="1.6" fill="none"/><circle cx="347" cy="252" r="1.7" fill="#67E8F9"/><text x="360" y="255" fill="#67E8F9">rel:observa</text></g>
+        <g><rect x="356" y="116" width="144" height="24" rx="8" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".75"/><path d="M366 128 h9 M372 125 l3 3 -3 3" stroke="#67E8F9" stroke-width="1.2" fill="none"/><text x="382" y="133" fill="#67E8F9">rel:transicion</text></g>
+      </g>
+      <g class="hud-tag layer" data-layer="cristalizacion">
+        <g><rect x="388" y="548" width="216" height="24" rx="8" fill="#241303" fill-opacity=".95" stroke="#F59E0B" stroke-opacity=".7"/><rect x="398" y="556" width="7" height="7" transform="rotate(45 401.5 559.5)" fill="#F59E0B"/><text x="412" y="565" fill="#FCD34D">cristalizada · rel:concilia</text></g>
+        <g><rect x="430" y="398" width="204" height="24" rx="8" fill="#241303" fill-opacity=".95" stroke="#F59E0B" stroke-opacity=".55"/><path d="M440 410 Q447 404 454 410" stroke="#67E8F9" stroke-width="1.4" stroke-dasharray="0.1 3.4" stroke-linecap="round" fill="none"/><text x="460" y="415" fill="#FCD34D" data-sweep-chip>barrido de cristalización</text></g>
+        <g><rect x="640" y="250" width="136" height="24" rx="8" fill="#241303" fill-opacity=".95" stroke="#F59E0B" stroke-opacity=".7"/><circle cx="652" cy="262" r="3" fill="#F59E0B"/><text x="662" y="267" fill="#FCD34D">núcleo activado</text><path d="M640 262 L604 284" stroke="#F59E0B" stroke-width="1.2"/></g>
+      </g>
+      <g class="hud-tag layer is-off" data-layer="procedencia">
+        <g><rect x="600" y="486" width="150" height="24" rx="8" fill="#241303" fill-opacity=".95" stroke="#F59E0B" stroke-opacity=".55"/><text x="612" y="503" fill="#FCD34D">sesión #07 · evidencia</text></g>
+        <g><rect x="250" y="556" width="188" height="24" rx="8" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".75"/><text x="262" y="573" fill="#67E8F9">cmd:relation-crystallized</text></g>
+      </g>
+
+      <!-- specimen labels -->
+      <g class="hud-tag" fill="#C6D7E6">
+        <g><rect x="78" y="186" width="128" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="89" y="202">Servicio de cobros</text></g>
+        <g><rect x="282" y="36" width="104" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="293" y="52">Pasarela Stripe</text></g>
+        <g><rect x="470" y="152" width="108" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="481" y="168">Motor de reglas</text></g>
+        <g><rect x="648" y="66" width="116" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="659" y="82">Auditoría semanal</text></g>
+        <g><rect x="228" y="350" width="118" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="239" y="366">Regla de reintento</text></g>
+        <g><rect x="76" y="448" width="116" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="87" y="464">Métricas de fallo</text></g>
+        <g><rect x="596" y="458" width="92" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="607" y="474">Reembolsos</text></g>
+        <g><rect x="286" y="516" width="104" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="297" y="532">Conciliación</text></g>
+        <g><rect x="512" y="486" width="92" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="523" y="502">Libro mayor</text></g>
+      </g>
+    </svg>
+
+    <span class="edit-glow" style="left:47%;top:24%;width:150px;height:110px" aria-hidden="true"></span>
+    <span class="mote" data-mote="0"><i></i>claude-code</span>
+    <span class="mote mote--act" data-mote="1"><i></i>sesión #07</span>
+    <span class="mote mote--soft" data-mote="2"><i></i>auditor fantasma</span>
+
+    <div class="composer hglass--clear hglass">
+      <button type="button" class="iconbtn" aria-label="Dictar">◍</button>
+      <input type="text" name="comando" placeholder="Pide, dicta o escribe… (⌘K)" aria-label="Comando">
+      <button type="button" class="iconbtn" aria-label="Enviar">➤</button>
+    </div>
+  </main>
+
+  <aside class="agentpanel hglass" aria-label="Agentes, propuestas y puerta de decisión">
+    <div class="panel-scroll">
+    <p class="panel-title">AGENTES · 4</p>
+    <div class="agent-row"><span class="aring" data-aring="1"></span><span class="nm">claude-code</span><span class="st st-run">pensando</span></div>
+    <div class="agent-row agent-row--act"><span class="aring" data-aring="2"></span><span class="nm">sesión #07</span><span class="st st-act">activado</span></div>
+    <div class="agent-row agent-row--soft"><span class="aring"></span><span class="nm">adaptador · pi</span><span class="st st-wait">en espera</span></div>
+    <div class="agent-row agent-row--deferred"><span class="aring"></span><span class="nm">auditor fantasma</span><span class="st st-wait">en cola</span></div>
+
+    <p class="panel-title">STAGING · 2 PROPUESTAS</p>
+    <div class="proposal" data-proposal>
+      <p><span class="relchip">rel:observa</span>A2 recibe «rel:observa → A5» con evidencia del registro.</p>
+      <p class="p-ev">cmd:relation-added · sesión #07 · hace 4 min</p>
+      <div class="row"><button type="button" class="btn btn--accept" data-accept>Aceptar</button><button type="button" class="btn btn--reject" data-reject>Rechazar</button></div>
+      <p class="p-state" data-pstate>aceptada · aplicada al lienzo</p>
+    </div>
+    <div class="proposal" data-proposal>
+      <p><span class="relchip">presupuesto</span>A4 gana presupuesto realtime tras el evento alto.</p>
+      <p class="p-ev">event-publish · hace 2 min</p>
+      <div class="row"><button type="button" class="btn btn--accept" data-accept>Aceptar</button><button type="button" class="btn btn--reject" data-reject>Rechazar</button></div>
+      <p class="p-state" data-pstate>aceptada · aplicada al lienzo</p>
+    </div>
+    </div>
+
+    <div class="door hglass--amber hglass">
+      <div class="aperture" data-aperture aria-hidden="true">
+        <svg viewBox="0 0 96 96">
+          <circle cx="48" cy="48" r="46" fill="none" stroke="#F59E0B" stroke-width="1" opacity=".25" data-ap-halo/>
+          <circle cx="48" cy="48" r="40" fill="none" stroke="#F59E0B" stroke-width="1.2" stroke-dasharray="6 8" opacity=".7" data-ap-ring/>
+          <g data-ap-iris stroke="#FCD34D" stroke-width="1.2" opacity=".5">
+            <path d="M79 48 L83 48"/><path d="M74.9 63.5 L78.3 65.5"/><path d="M63.5 74.9 L65.5 78.3"/>
+            <path d="M48 79 L48 83"/><path d="M32.5 74.9 L30.5 78.3"/><path d="M21.1 63.5 L17.7 65.5"/>
+            <path d="M17 48 L13 48"/><path d="M21.1 32.5 L17.7 30.5"/><path d="M32.5 21.1 L30.5 17.7"/>
+            <path d="M48 17 L48 13"/><path d="M63.5 21.1 L65.5 17.7"/><path d="M74.9 32.5 L78.3 30.5"/>
+          </g>
+        </svg>
+        <button type="button" class="core" data-confirm>Confirmar</button>
+      </div>
+      <div class="door-body">
+        <p class="panel-title panel-title--amber">APERTURA DE DECISIÓN</p>
+        <p class="door-text">La relación «Regla de reintento → Reembolsos» espera tu decisión. La gota cristaliza al confirmar.</p>
+        <div class="door-row">
+          <button type="button" class="btn btn--reject" data-reject-door>Rechazar</button>
+          <span class="door-out" data-door-out aria-live="polite">pendiente</span>
+        </div>
+      </div>
+      <span class="ripple" data-ripple aria-hidden="true"></span>
+    </div>
+  </aside>
+
+  <div class="substrate">
+    <div class="bb-group bb-group--spine">
+      <p class="bb-title">ESPINA DEL REGISTRO</p>
+      <div class="ticks">
+        <button type="button" class="tick" data-cmd aria-pressed="false">relation-added</button>
+        <button type="button" class="tick" data-cmd aria-pressed="true">relation-crystallized</button>
+        <button type="button" class="tick" data-cmd aria-pressed="false">handoff-proposed</button>
+      </div>
+    </div>
+    <div class="bb-group bb-group--events">
+      <p class="bb-title">EVENTOS POR NIVEL</p>
+      <div class="event"><span class="ed ed--alta" data-event-dot></span>fallo de cobro &gt; umbral<span class="et">hace 2 min</span></div>
+      <div class="event"><span class="ed ed--media"></span>reintento #3 · pasarela<span class="et">hace 9 min</span></div>
+      <div class="event"><span class="ed ed--baja"></span>snapshot del espacio<span class="et">hace 1 h</span></div>
+    </div>
+    <div class="bb-group bb-group--routines">
+      <p class="bb-title">RUTINAS</p>
+      <div class="routines">
+        <span class="routine-chip" data-routine-chip>auditoría semanal</span>
+        <span class="routine-chip">conciliación nocturna</span>
+        <button type="button" class="btn btn--accept" data-routine>Cristalizar rutina</button>
+        <span class="routine-out" data-routine-out></span>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<p class="note">Una escena, no tres marcos: el lienzo es un organismo. El tejido bioluminiscente de fondo, las gotas de propuesta, los motes de agente y el pulso de los filamentos son movimiento ambiental continuo (rAF y canvas); toda respuesta de interfaz se queda en 240 ms. Con prefers-reduced-motion el ambiente se detiene y cada estado conserva su forma final compuesta.</p>
+
+<footer><p class="note">Dirección T16 sobre el lenguaje Navy HUD Glass de T14/T15. El ámbar queda reservado a la puerta humana, al núcleo activado y a los estados cristalizados; el cyan porta datos y semántica; el navy #0A1628 es la base. Los artboards 15 a 18 se conservan como evidencia.</p></footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var $ = function(s,c){ return (c||document).querySelector(s); };
+  var $$ = function(s,c){ return Array.prototype.slice.call((c||document).querySelectorAll(s)); };
+  var frameEl = $(".frame");
+  var canvasEl = $(".canvas");
+
+  /* ---------- material toggle ---------- */
+  $$("[data-material]").forEach(function(b){
+    b.addEventListener("click",function(){
+      $$("[data-material]").forEach(function(x){ x.setAttribute("aria-pressed", x===b ? "true" : "false"); });
+      var solid = b.getAttribute("data-material")==="solid";
+      if(frameEl) frameEl.classList.toggle("is-solid", solid);
+      $$(".hglass,.hglass--side,.hglass--clear,.hglass--amber").forEach(function(g){
+        g.style.backdropFilter = solid ? "none" : "";
+        g.style.webkitBackdropFilter = solid ? "none" : "";
+      });
+    });
+  });
+
+  /* ---------- lenses ---------- */
+  $$("[data-lens]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var on = b.getAttribute("aria-pressed")==="true";
+      b.setAttribute("aria-pressed", on ? "false" : "true");
+      var name = b.getAttribute("data-lens");
+      $$('[data-layer="'+name+'"]').forEach(function(l){ l.classList.toggle("is-off", on); });
+    });
+  });
+
+  /* ---------- proposals ---------- */
+  $$("[data-accept]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var p = b.closest("[data-proposal]"); if(!p) return;
+      p.classList.add("is-accepted"); p.classList.remove("is-rejected");
+      var s = $("[data-pstate]",p); if(s) s.textContent = "aceptada · aplicada al lienzo";
+    });
+  });
+  $$("[data-reject]").forEach(function(b){
+    b.addEventListener("click",function(){
+      var p = b.closest("[data-proposal]"); if(!p) return;
+      p.classList.add("is-rejected"); p.classList.remove("is-accepted");
+      var s = $("[data-pstate]",p); if(s) s.textContent = "rechazada · el lienzo no cambia";
+    });
+  });
+
+  /* ---------- spine ticks ---------- */
+  $$("[data-cmd]").forEach(function(t){
+    t.addEventListener("click",function(){ t.setAttribute("aria-pressed","true"); });
+  });
+
+  /* ---------- routines ---------- */
+  var routineBtn = $("[data-routine]"), routineOut = $("[data-routine-out]");
+  if(routineBtn) routineBtn.addEventListener("click",function(){
+    var chip = $("[data-routine-chip]"); if(chip) chip.classList.add("is-crystal");
+    if(routineOut) routineOut.textContent = "cristalizada";
+  });
+
+  /* ---------- generative tissue: one organism, a flow field orbiting the nucleus ---------- */
+  var tissue = $("#tissue");
+  var tctx = tissue ? tissue.getContext("2d") : null;
+  var TW = 1440, TH = 900;
+  var NX = 824, NY = 386; /* nucleus position in frame coordinates */
+  var PARTS = [], NP = 240, BREATH = 11; /* BREATH: seconds per organism breath */
+  function seedTissue(){
+    PARTS.length = 0;
+    for(var i=0;i<NP;i++){
+      var z = Math.random(); /* depth: far particles are dimmer, thinner, slower */
+      PARTS.push({ x:Math.random()*TW, y:Math.random()*TH, life:Math.random()*12,
+        max:8+Math.random()*12, sp:(9+Math.random()*13)*(.62+.62*z),
+        a:(.04+Math.random()*.075)*(.5+.75*z), w:(.6+Math.random()*.8)*(.55+.75*z),
+        ph:Math.random()*6.283, z:z, c:z>.72?"103,232,249":"34,211,238" });
+    }
+  }
+  function fieldAngle(x,y,t){
+    var dx=x-NX, dy=y-NY;
+    var dist=Math.sqrt(dx*dx+dy*dy)+40;
+    var swirl=Math.atan2(dy,dx)+Math.PI/2+.4*Math.sin(dist*.012-t*.35);
+    /* the swirl breathes: its weight swells and relaxes on a slow cycle */
+    var wgt=Math.min(1,170/dist)*(.86+.14*Math.sin(t*.3));
+    var drift=2.1*Math.sin(x*.004+t*.12)+1.7*Math.cos(y*.0046-t*.09)+1.1*Math.sin(x*.002+y*.0016+t*.05);
+    return drift*(1-wgt*.85)+swirl*(wgt*.85);
+  }
+  function stepTissue(t,dt){
+    if(!tctx) return;
+    /* one organism breathing: a slow light wave leaves the nucleus every BREATH seconds */
+    var bp=(t%BREATH)/BREATH;
+    var waveR=80+480*(1-Math.pow(1-bp,3));
+    var decay=.04+.012*(.5+.5*Math.sin(t*.28));
+    tctx.globalCompositeOperation="destination-out";
+    tctx.fillStyle="rgba(0,0,0,"+decay.toFixed(3)+")";
+    tctx.fillRect(0,0,TW,TH);
+    tctx.globalCompositeOperation="lighter";
+    tctx.lineCap="round";
+    for(var i=0;i<PARTS.length;i++){
+      var p=PARTS[i];
+      p.life+=dt;
+      if(p.life>p.max||p.x<-20||p.x>TW+20||p.y<-20||p.y>TH+20){
+        p.x=Math.random()*TW; p.y=Math.random()*TH; p.life=0; p.max=8+Math.random()*12;
+        continue;
+      }
+      var a=fieldAngle(p.x,p.y,t)+.35*Math.sin(p.ph+t*.6);
+      var vx=Math.cos(a)*p.sp, vy=Math.sin(a)*p.sp;
+      var dx=p.x-NX, dy=p.y-NY, dist=Math.sqrt(dx*dx+dy*dy)+.001;
+      var al=p.a;
+      if(dist<110) al*=1.22; /* core energy: the tissue brightens near the nucleus */
+      var band=Math.abs(dist-waveR);
+      if(band<70){ /* the breath wave nudges the tissue outward and lights it */
+        var push=26*(1-band/70);
+        vx+=dx/dist*push; vy+=dy/dist*push;
+        al*=1+.55*(1-band/70);
+      }
+      var nx=p.x+vx*dt, ny=p.y+vy*dt;
+      tctx.strokeStyle="rgba("+p.c+","+Math.min(.3,al).toFixed(3)+")";
+      tctx.lineWidth=p.w;
+      tctx.beginPath(); tctx.moveTo(p.x,p.y); tctx.lineTo(nx,ny); tctx.stroke();
+      p.x=nx; p.y=ny;
+    }
+  }
+  if(tissue){ tissue.width=TW; tissue.height=TH; }
+  seedTissue();
+  if(reduce && tctx){
+    /* composed still: run the field to a settled tissue, then stop */
+    var st=0;
+    for(var si=0; si<260; si++){ st+=1/24; stepTissue(st,1/24); }
+  }
+
+  /* ---------- the droplet: drifts, condenses, then crystallizes on the human decision ---------- */
+  var dropEl=$("#drop"), dropCore=$("[data-drop-core]"), dropGlow=$("[data-drop-glow]"), tether=$("#drop-tether");
+  var condRing=$("[data-cond-ring]"), flashRing=$("[data-flash-ring]");
+  var sweepBase=$("#sweep-base"), sweepFront=$("#sweep-front"), sweepTicks=$("#sweep-ticks"), sweepChip=$("[data-sweep-chip]");
+  var tickEls=$$("[data-tick]");
+  var sweepLen=220;
+  if(sweepBase && sweepBase.getTotalLength) sweepLen=sweepBase.getTotalLength();
+  var dropState="drift"; /* drift | condense | travel | settle | crystal | dissolved */
+  var dropT0=0, CONDENSE=480, DROP_TRAVEL=900, SETTLE=640, DROP_REST=5200, DROP_DISSOLVE=600, DRIFT_HOLD=3500;
+  var cycleAt=0, crystalUntil=0, nucleusKick=0, doorPending=false;
+  var dropAnchor={x:466,y:368}, dropTarget={x:508,y:384};
+  var dropFrom={x:466,y:368}, dropPos={x:466,y:368};
+
+  function easeInOut(k){ return k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2; }
+  function easeOutCubic(k){ return 1-Math.pow(1-k,3); }
+  function easeOutBack(k){ var c1=1.70158,c3=c1+1; return 1+c3*Math.pow(k-1,3)+c1*Math.pow(k-1,2); }
+  function setDrop(x,y,s){ if(dropEl) dropEl.setAttribute("transform","translate("+x.toFixed(1)+" "+y.toFixed(1)+")"+(s&&Math.abs(s-1)>.001?" scale("+s.toFixed(3)+")":"")); }
+  function setTether(x,y,o){ if(tether){ tether.setAttribute("d","M"+x.toFixed(1)+" "+y.toFixed(1)+" L280 314"); if(o!=null) tether.setAttribute("opacity",String(o)); } }
+  function setTicks(scale){ for(var i=0;i<tickEls.length;i++){ if(scale==null) tickEls[i].removeAttribute("transform"); else tickEls[i].setAttribute("transform","scale("+scale+")"); } }
+
+  function dropDraft(){
+    dropState="drift";
+    if(sweepBase){
+      sweepBase.setAttribute("stroke","#67E8F9");
+      sweepBase.setAttribute("stroke-width","1.4");
+      sweepBase.setAttribute("stroke-dasharray","3 7");
+      sweepBase.setAttribute("opacity",".45");
+      sweepBase.removeAttribute("filter");
+    }
+    if(sweepFront) sweepFront.setAttribute("opacity","0");
+    if(sweepTicks) sweepTicks.setAttribute("opacity","0");
+    setTicks(null);
+    if(condRing) condRing.setAttribute("opacity","0");
+    if(flashRing) flashRing.setAttribute("opacity","0");
+    if(sweepChip) sweepChip.textContent="barrido de cristalización";
+    if(dropCore) dropCore.setAttribute("fill","#67E8F9");
+    if(dropGlow) dropGlow.setAttribute("opacity","1");
+    if(dropEl) dropEl.setAttribute("opacity","1");
+    setDrop(dropPos.x,dropPos.y,1);
+    setTether(dropPos.x,dropPos.y,.35);
+  }
+  function dropCrystal(){
+    dropState="crystal";
+    dropPos.x=dropTarget.x; dropPos.y=dropTarget.y;
+    setDrop(dropPos.x,dropPos.y,1);
+    if(sweepBase){
+      sweepBase.setAttribute("stroke","#F59E0B");
+      sweepBase.setAttribute("stroke-width","2.4");
+      sweepBase.setAttribute("stroke-dasharray","none");
+      sweepBase.setAttribute("opacity","1");
+      sweepBase.setAttribute("filter","url(#glowA)");
+    }
+    if(sweepFront) sweepFront.setAttribute("opacity","0");
+    if(sweepTicks) sweepTicks.setAttribute("opacity","1");
+    setTicks(1);
+    if(condRing) condRing.setAttribute("opacity","0");
+    if(flashRing) flashRing.setAttribute("opacity","0");
+    if(sweepChip) sweepChip.textContent="cristalizada · evidencia 3/3";
+    if(dropCore) dropCore.setAttribute("fill","#FCD34D");
+    if(dropGlow) dropGlow.setAttribute("opacity",".9");
+    setTether(dropPos.x,dropPos.y,0);
+    if(doorPending){ doorPending=false; var dout=$("[data-door-out]"); if(dout) dout.textContent="cristalizada"; }
+  }
+  function startCondense(){
+    if(reduce){ dropCrystal(); return; }
+    if(dropState==="dissolved") return;
+    dropState="condense"; dropT0=performance.now();
+  }
+  function tickDrop(now,t){
+    if(dropState==="drift"){
+      dropPos.x=dropAnchor.x+Math.cos(t*.5)*8;
+      dropPos.y=dropAnchor.y+Math.sin(t*.37)*6;
+      setDrop(dropPos.x,dropPos.y,1);
+      setTether(dropPos.x,dropPos.y,.35);
+      if(cycleAt>0 && now>=cycleAt){ cycleAt=0; startCondense(); }
+    } else if(dropState==="condense"){
+      /* the held beat: vapor converges into the droplet, the tether tightens */
+      var kc=Math.min((now-dropT0)/CONDENSE,1);
+      var ec=kc*kc;
+      if(condRing){
+        condRing.setAttribute("transform","scale("+(2.3-1.3*ec).toFixed(3)+")");
+        condRing.setAttribute("opacity",String((Math.sin(kc*Math.PI)*.85).toFixed(3)));
+      }
+      setDrop(dropPos.x,dropPos.y,1+.14*ec);
+      setTether(dropPos.x,dropPos.y,.35+.3*ec);
+      if(kc>=1){ dropState="travel"; dropT0=now; dropFrom.x=dropPos.x; dropFrom.y=dropPos.y; }
+    } else if(dropState==="travel"){
+      var k=Math.min((now-dropT0)/DROP_TRAVEL,1);
+      var e=easeInOut(k);
+      /* an arced travel, not a straight line: the droplet swings toward its relation */
+      var fx=dropFrom.x, fy=dropFrom.y, tx=dropTarget.x, ty=dropTarget.y;
+      var mx=(fx+tx)/2, my=(fy+ty)/2, ax=tx-fx, ay=ty-fy;
+      var alen=Math.sqrt(ax*ax+ay*ay)||1;
+      var cx=mx-ay/alen*26, cy=my+ax/alen*26, u=1-e;
+      dropPos.x=u*u*fx+2*u*e*cx+e*e*tx;
+      dropPos.y=u*u*fy+2*u*e*cy+e*e*ty;
+      setDrop(dropPos.x,dropPos.y,1.14-.14*e);
+      setTether(dropPos.x,dropPos.y,.35*(1-e));
+      if(sweepFront){
+        var dash=70;
+        sweepFront.setAttribute("stroke-dasharray",dash+" "+(sweepLen+dash));
+        sweepFront.setAttribute("stroke-dashoffset",String(sweepLen+dash-e*(sweepLen+dash*2)));
+        sweepFront.setAttribute("opacity",k<.08 ? k/.08 : (k>.92 ? (1-k)/.08 : 1));
+      }
+      if(sweepBase){
+        sweepBase.setAttribute("stroke", e>.55 ? "#F59E0B" : "#67E8F9");
+        sweepBase.setAttribute("stroke-width",String(1.4+e*1.0));
+        sweepBase.setAttribute("opacity",String(.45+e*.55));
+        sweepBase.setAttribute("stroke-dasharray", e>.8 ? "none" : (3+(1-e)*4)+" "+(7-e*5));
+      }
+      if(dropCore && e>.55) dropCore.setAttribute("fill","#FCD34D");
+      if(k>=1){
+        dropState="settle"; dropT0=now; nucleusKick=now;
+        if(sweepFront) sweepFront.setAttribute("opacity","0");
+        if(sweepTicks) sweepTicks.setAttribute("opacity","1");
+      }
+    } else if(dropState==="settle"){
+      /* the phase change lands: a flash, staggered evidence ticks, a settle overshoot */
+      var ks=Math.min((now-dropT0)/SETTLE,1);
+      if(flashRing){
+        flashRing.setAttribute("transform","scale("+(0.4+2.1*easeOutCubic(ks)).toFixed(3)+")");
+        flashRing.setAttribute("opacity",String(((1-ks)*.9).toFixed(3)));
+      }
+      for(var ti=0;ti<tickEls.length;ti++){
+        var tk=(ks-(.1+.24*ti))/.34;
+        tk=Math.max(0,Math.min(1,tk));
+        tickEls[ti].setAttribute("transform","scale("+(tk<=0?0.001:(.2+.8*easeOutBack(tk))).toFixed(3)+")");
+      }
+      setDrop(dropTarget.x,dropTarget.y,1+.2*Math.sin(ks*Math.PI)*(1-.5*ks));
+      if(ks>=1){ dropCrystal(); crystalUntil=now+DROP_REST; }
+    } else if(dropState==="crystal"){
+      if(now>=crystalUntil){ dropPos.x=dropAnchor.x; dropPos.y=dropAnchor.y; dropDraft(); cycleAt=now+DRIFT_HOLD; }
+    } else if(dropState==="dissolved"){
+      var dk=Math.min((now-dropT0)/DROP_DISSOLVE,1);
+      if(dropEl) dropEl.setAttribute("opacity",String(1-dk));
+      setTether(dropPos.x,dropPos.y,.35*(1-dk));
+    }
+  }
+
+  /* ---------- the amber door: confirm crystallizes the droplet ---------- */
+  var confirmBtn=$("[data-confirm]"), doorOut=$("[data-door-out]"), aperture=$("[data-aperture]");
+  if(confirmBtn) confirmBtn.addEventListener("click",function(){
+    confirmBtn.setAttribute("disabled","");
+    confirmBtn.textContent="Listo";
+    if(doorOut) doorOut.textContent="cristalizando…";
+    doorPending=true;
+    var rip=$("[data-ripple]");
+    if(rip){ rip.classList.remove("is-on"); void rip.offsetWidth; rip.classList.add("is-on"); }
+    if(aperture){ aperture.classList.remove("is-open"); void aperture.offsetWidth; aperture.classList.add("is-open"); }
+    startCondense();
+  });
+  var doorReject=$("[data-reject-door]");
+  if(doorReject) doorReject.addEventListener("click",function(){
+    if(doorOut) doorOut.textContent="rechazada · sigue pendiente";
+    if(!reduce && dropState!=="dissolved"){ dropState="dissolved"; dropT0=performance.now(); }
+  });
+
+  /* ---------- agent motes: gentle flocking with inertia ---------- */
+  var moteHomes=[[452,196],[556,296],[700,110]];
+  var motes=$$(".mote").map(function(el,i){
+    var h=moteHomes[i]||[400,300];
+    return { el:el, x:h[0], y:h[1], vx:0, vy:0, hx:h[0], hy:h[1], ph:i*2.1 };
+  });
+  var mouse={x:-999,y:-999,on:false};
+  if(canvasEl){
+    canvasEl.addEventListener("pointermove",function(e){
+      var r=canvasEl.getBoundingClientRect();
+      mouse.x=e.clientX-r.left; mouse.y=e.clientY-r.top; mouse.on=true;
+    });
+    canvasEl.addEventListener("pointerleave",function(){ mouse.on=false; mouse.x=-999; mouse.y=-999; });
+  }
+  function stepMotes(t,dt){
+    for(var i=0;i<motes.length;i++){
+      var m=motes[i];
+      var fx=(m.hx-m.x)*.8, fy=(m.hy-m.y)*.8;
+      fx+=Math.sin(t*.7+m.ph)*11; fy+=Math.cos(t*.55+m.ph*1.3)*9;
+      for(var j=0;j<motes.length;j++){
+        if(j===i) continue;
+        var o=motes[j], dx=m.x-o.x, dy=m.y-o.y, d2=dx*dx+dy*dy;
+        if(d2<3600 && d2>.01){ var d=Math.sqrt(d2); fx+=dx/d*26; fy+=dy/d*26; }
+      }
+      if(mouse.on){
+        var mdx=mouse.x-m.x, mdy=mouse.y-m.y, md2=mdx*mdx+mdy*mdy;
+        if(md2<19600 && md2>1){ var md=Math.sqrt(md2); fx+=mdx/md*9; fy+=mdy/md*9; }
+      }
+      m.vx=(m.vx+fx*dt)*Math.max(0,1-3*dt);
+      m.vy=(m.vy+fy*dt)*Math.max(0,1-3*dt);
+      var sp=Math.sqrt(m.vx*m.vx+m.vy*m.vy);
+      if(sp>30){ m.vx*=30/sp; m.vy*=30/sp; }
+      m.x+=m.vx*dt; m.y+=m.vy*dt;
+      m.el.style.transform="translate("+m.x.toFixed(1)+"px,"+m.y.toFixed(1)+"px)";
+    }
+  }
+
+  /* ---------- magnetic lean: cells lean gently toward the cursor ---------- */
+  var cells=$$("[data-cell]").map(function(el){
+    var p=(el.getAttribute("data-cell")||"0,0").split(",");
+    return { el:el, bx:+p[0], by:+p[1], lx:0, ly:0 };
+  });
+  function stepLean(dt){
+    for(var i=0;i<cells.length;i++){
+      var c=cells[i], tx=0, ty=0;
+      if(mouse.on){
+        var dx=mouse.x-c.bx, dy=mouse.y-c.by, d=Math.sqrt(dx*dx+dy*dy);
+        if(d<170 && d>1){ var f=(1-d/170)*5; tx=dx/d*f; ty=dy/d*f; }
+      }
+      c.lx+=(tx-c.lx)*Math.min(1,dt*6);
+      c.ly+=(ty-c.ly)*Math.min(1,dt*6);
+      c.el.setAttribute("transform","translate("+(c.bx+c.lx).toFixed(1)+" "+(c.by+c.ly).toFixed(1)+")");
+    }
+  }
+
+  /* ---------- ambient engine (rAF) ---------- */
+  var pulses=$$(".pulse,.pulse-tail").map(function(p){
+    var len=200;
+    if(p.getTotalLength) len=p.getTotalLength();
+    return { el:p, len:len, speed:+(p.getAttribute("data-speed")||50), off:+(p.getAttribute("data-offset")||0), dash:+(p.getAttribute("data-dash")||16) };
+  });
+  pulses.forEach(function(p){
+    p.el.setAttribute("stroke-dasharray",p.dash+" "+(p.len+p.dash));
+    p.el.setAttribute("stroke-dashoffset",String(p.len));
+  });
+  var rings=$$("[data-work-ring]");
+  var ringProgs=$$("[data-ring-prog]");
+  var ringDots=$$("[data-ring-dot]");
+  var RING_C=2*Math.PI*42;
+  var spark=$("[data-spark]");
+  var sparkLen=220;
+  if(spark && spark.getTotalLength) sparkLen=spark.getTotalLength();
+  if(spark) spark.setAttribute("stroke-dasharray","12 "+(sparkLen+12));
+  var coreRing=$("[data-core-ring]"), coreRing2=$("[data-core-ring2]"), coreBloom=$("[data-core-bloom]");
+  var arings=$$("[data-aring]");
+  var eventDot=$("[data-event-dot]");
+  var apRing=$("[data-ap-ring]"), apHalo=$("[data-ap-halo]"), apIris=$("[data-ap-iris]");
+  var gaugeArc=$("[data-gauge-arc]"), gaugeVal=$("[data-gauge-val]");
+  var GAUGE_C=2*Math.PI*40;
+
+  function setGauge(v){
+    if(gaugeArc) gaugeArc.setAttribute("stroke-dasharray",(GAUGE_C*v/100).toFixed(1)+" "+GAUGE_C.toFixed(1));
+    if(gaugeVal) gaugeVal.textContent=Math.round(v)+"%";
+  }
+
+  function applyReducedEndStates(){
+    dropCrystal();
+    setGauge(87);
+    pulses.forEach(function(p){ p.el.setAttribute("opacity",".8"); });
+    ringProgs.forEach(function(el,i){
+      var p=i===0 ? .62 : .4;
+      el.setAttribute("stroke-dasharray",(RING_C*p).toFixed(1)+" "+RING_C.toFixed(1));
+    });
+    ringDots.forEach(function(el,i){
+      var a=((i===0 ? .62 : .4)*360-90)*Math.PI/180;
+      el.setAttribute("cx",(42*Math.cos(a)).toFixed(1));
+      el.setAttribute("cy",(42*Math.sin(a)).toFixed(1));
+    });
+    if(spark) spark.setAttribute("opacity","0");
+    if(apHalo) apHalo.setAttribute("opacity",".5");
+    motes.forEach(function(m){ m.el.style.transform="translate("+m.hx+"px,"+m.hy+"px)"; });
+  }
+
+  if(reduce){
+    applyReducedEndStates();
+  } else {
+    var last=performance.now(), paused=document.hidden;
+    document.addEventListener("visibilitychange",function(){ paused=document.hidden; last=performance.now(); });
+
+    /* the droplet drifts on its own and cycles; the door re-runs the crystallization */
+    cycleAt = performance.now() + 6000;
+
+    function loop(now){
+      requestAnimationFrame(loop);
+      if(paused){ last=now; return; }
+      var dt=Math.min((now-last)/1000,.05); last=now;
+      var t=now/1000;
+
+      stepTissue(t,dt);
+      tickDrop(now,t);
+      stepMotes(t,dt);
+      stepLean(dt);
+
+      for(var i=0;i<pulses.length;i++){
+        var p=pulses[i];
+        p.off=(p.off+p.speed*dt)%(p.len+32);
+        p.el.setAttribute("stroke-dashoffset",String(p.len+16-p.off));
+      }
+      for(var r=0;r<rings.length;r++){
+        rings[r].setAttribute("transform",rings[r].getAttribute("transform").replace(/rotate\([^)]*\)/,"")+" rotate("+((t*(r===0?24:-18))%360)+")");
+      }
+      if(coreRing) coreRing.setAttribute("transform","rotate("+((t*30)%360)+")");
+      if(coreRing2) coreRing2.setAttribute("transform","rotate("+((-t*20)%360)+")");
+      if(coreBloom){
+        /* the nucleus answers the crystallization: a brief bloom kick */
+        var kick=nucleusKick?Math.max(0,1-(now-nucleusKick)/900):0;
+        coreBloom.setAttribute("opacity",String(Math.min(1,.62+.16*Math.sin(t*1.4)+.3*kick)));
+      }
+      for(var a=0;a<arings.length;a++){
+        arings[a].style.opacity=String(.65+.35*Math.sin(t*2.2+a*1.7));
+      }
+      var glows=$$("[data-pulse]");
+      for(var g=0;g<glows.length;g++){
+        glows[g].setAttribute("opacity",String(.38+.2*Math.sin(t*1.1+g*.9)));
+      }
+      if(eventDot) eventDot.style.opacity=String(.6+.4*Math.sin(t*2.6));
+      if(apRing) apRing.setAttribute("transform","rotate("+((t*14)%360)+" 48 48)");
+      if(apIris) apIris.setAttribute("transform","rotate("+((-t*9)%360)+" 48 48)");
+      /* the door halo brightens while the door-triggered phase change is in flight */
+      var seq=(dropState==="condense"||dropState==="travel"||dropState==="settle")?.22:0;
+      if(apHalo) apHalo.setAttribute("opacity",String(Math.min(.9,.4+.22*Math.sin(t*1.15)+seq)));
+      if(spark) spark.setAttribute("stroke-dashoffset",String(sparkLen+12-((t*46)%(sparkLen+24))));
+      setGauge(87+1.6*Math.sin(t*.7));
+    }
+    requestAnimationFrame(loop);
+  }
+})();
+</script>
+</body>
+</html>

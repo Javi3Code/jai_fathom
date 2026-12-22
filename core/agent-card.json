@@ -1,0 +1,411 @@
+{
+  "name": "FATHOM Core",
+  "description": "FATHOM semantic core: the configurable piece of FATHOM, the intelligent thinking space. Exposes a two-layer scene JSON contract (visual layer + semantic layer with seven categories), stable element keys, agent actions as proposals with human approval — groupable into proposal batches and candidate-set variants, with comment -> proposal —, a board document with primary space registration (v0.4), hierarchical exploration spaces, branches, batch-anchored versions, harness adapter sessions with a question/answer channel, bounded semantic agent contexts and results, the v0.6 additions — the agent inbox decision queue, mid-run steering, candidate-variant requests and a live draft-vs-applied control surface (additive board fields only; the MCP surface grows from 22 to 26 tools) —, the v0.8 additions — the append-only typed command log with its read-only replay tool, the typed relation layer (scene contract 0.4.0), the agent org chart (delegation links and handoffs) and the tiered event channel (additive board fields; the MCP surface grows from 26 to 34 tools) —, the v0.9 additions — the per-element provenance record and the navigable version chain on the command-log spine (scene contract 0.5.0), the scheduler with priority classes and age-based budget, crystallization with evidence (scene contract 0.6.0) and the routine ledger with REM command-log compaction (additive board fields; the MCP surface grows from 34 to 40 tools) — and an MCP surface for embedding into other agents and tools.",
+  "version": "0.6.0",
+  "schema_version": "0.6.0",
+  "protocols": {
+    "mcp": {
+      "transport": "stdio",
+      "command": "fathom-mcp",
+      "resources": [
+        "fathom://scene/{space_id}",
+        "fathom://board"
+      ],
+      "mimeType": "application/json",
+      "tools": [
+        "_scene_get",
+        "_scene_validate",
+        "_scene_propose",
+        "_comment_propose",
+        "_proposal_decide",
+        "_key_resolve",
+        "_scene_search",
+        "_batch_list",
+        "_board_get",
+        "_inbox_list",
+        "_board_pulse",
+        "_space_create",
+        "_space_derive",
+        "_branch_create",
+        "_branch_verdict",
+        "_session_open",
+        "_session_update",
+        "_session_question",
+        "_session_answer",
+        "_session_steer",
+        "_session_variants",
+        "_context_build",
+        "_result_record",
+        "_result_decide",
+        "_adapter_add",
+        "_adapter_remove",
+        "_command_log",
+        "_relation_list",
+        "_delegation_add",
+        "_delegation_remove",
+        "_handoff_propose",
+        "_handoff_decide",
+        "_event_publish",
+        "_event_action",
+        "_scene_history",
+        "_priority_set",
+        "_relation_crystallize",
+        "_routine_list",
+        "_routine_set",
+        "_command_log_compact"
+      ],
+      "tool_inputs": {
+        "_scene_get": ["space_id"],
+        "_scene_validate": ["scene"],
+        "_scene_propose": [
+          "space_id",
+          "change_kind",
+          "target",
+          "preview",
+          "origin",
+          "payload",
+          "batch_id",
+          "variants",
+          "source_comment_id"
+        ],
+        "_proposal_decide": [
+          "space_id",
+          "proposal_id",
+          "outcome",
+          "actor",
+          "rationale",
+          "patch",
+          "selected_variant"
+        ],
+        "_comment_propose": ["space_id", "comment_id", "change_kind", "payload"],
+        "_key_resolve": ["space_id", "key"],
+        "_scene_search": ["space_id", "query", "key", "category", "limit"],
+        "_batch_list": ["space_id", "batch_id"],
+        "_board_get": [],
+        "_inbox_list": ["space_id", "limit"],
+        "_board_pulse": ["space_id"],
+        "_space_create": ["space_id", "title"],
+        "_space_derive": ["from_space_id", "space_id", "title", "element_keys", "label"],
+        "_branch_create": ["space_id", "label", "base_version_id", "alternative_of"],
+        "_branch_verdict": ["branch_id", "verdict", "actor", "rationale"],
+        "_session_open": ["adapter_id", "originating_space_id", "scope_keys", "goal"],
+        "_session_update": ["session_id", "state"],
+        "_session_question": ["session_id", "prompt", "options"],
+        "_session_answer": ["session_id", "answer"],
+        "_session_steer": ["session_id", "instruction"],
+        "_session_variants": ["session_id", "scope_keys", "count"],
+        "_context_build": ["space_id", "scope_keys"],
+        "_result_record": ["session_id", "kind", "summary", "artifact_refs"],
+        "_result_decide": ["result_id", "outcome", "actor", "rationale"],
+        "_adapter_add": [
+          "adapter_id",
+          "kind",
+          "endpoint",
+          "capabilities",
+          "owner",
+          "permissions",
+          "credential_ref"
+        ],
+        "_adapter_remove": ["adapter_id"],
+        "_command_log": ["kind", "space_id", "limit"],
+        "_relation_list": ["space_id", "rel_type", "element_id"],
+        "_delegation_add": ["from", "to", "kind", "actor"],
+        "_delegation_remove": ["link_id", "actor"],
+        "_handoff_propose": ["from", "to", "scope", "goal"],
+        "_handoff_decide": ["handoff_id", "outcome", "actor", "rationale"],
+        "_event_publish": ["adapter_id", "severity", "kind", "summary", "space_id"],
+        "_event_action": ["event_id", "space_id", "change_kind", "target", "preview", "payload"],
+        "_scene_history": ["space_id", "element_id", "limit"],
+        "_priority_set": ["entity_id", "priority", "actor"],
+        "_relation_crystallize": ["space_id", "relation_id", "evidence", "actor"],
+        "_routine_list": ["state"],
+        "_routine_set": ["routine_id", "state", "actor"],
+        "_command_log_compact": ["keep", "actor"]
+      },
+      "tool_annotations": {
+        "_scene_get": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_scene_validate": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_scene_propose": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_comment_propose": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_proposal_decide": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_key_resolve": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_scene_search": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_batch_list": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_board_get": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_inbox_list": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_board_pulse": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_space_create": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_space_derive": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_branch_create": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_branch_verdict": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_session_open": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_session_update": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_session_question": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_session_answer": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_session_steer": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_session_variants": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_context_build": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_result_record": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_result_decide": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_adapter_add": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_adapter_remove": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+        "_command_log": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_relation_list": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_delegation_add": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_delegation_remove": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+        "_handoff_propose": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_handoff_decide": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_event_publish": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_event_action": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_scene_history": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_priority_set": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_relation_crystallize": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_routine_list": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_routine_set": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+        "_command_log_compact": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
+      }
+    }
+  },
+  "skills": [
+    {
+      "id": "scene-get",
+      "name": "Read a scene",
+      "description": "Read the scene JSON for a space (page:<slug> or xspace:<slug>) through the resource fathom://scene/{space_id} (application/json) or the _scene_get tool. space_id is validated against the page:/xspace: grammar (invalid_input otherwise); the store re-checks schema and referential integrity on read and upgrades a stored 0.1.0–0.5.0 scene to 0.6.0 on read.",
+      "tool": "_scene_get"
+    },
+    {
+      "id": "scene-validate",
+      "name": "Validate a scene",
+      "description": "Check an arbitrary scene JSON object against the frozen scene contract v0.6 (schema_version 0.6.0) and return { valid, errors }; invalid scenes never throw.",
+      "tool": "_scene_validate"
+    },
+    {
+      "id": "scene-propose",
+      "name": "Propose a scene change",
+      "description": "Register an agent-originated change as a pending proposal with a human-readable preview. Pending proposals never mutate scene content; payload is validated against the variant schema for change_kind at the server boundary (invalid_payload when malformed, scene unchanged). v0.3: optional batch_id groups proposals decided as one unit (ADR 0013, grammar ^btc:[a-z0-9][a-z0-9-]{0,63}$, invalid_batch_id otherwise), optional variants carry a candidate set of 2..5 { variant_id, label, payload } (ADR 0014 — an accepted/modified decision must then carry selected_variant) and optional source_comment_id records the originating comment. Scene-level kinds create/modify/connect/discard are applied on acceptance; the v0.8 typed-relation kinds relate/unrelate carry relation edits applied scene-pure on acceptance and recorded in the command log (cmd:relation-added / cmd:relation-removed, reported as command_id); board-level kinds integrate/derive_space/discard_branch validate their payload at propose time but deciding them accepted/modified returns board_level_apply_required (apply through consolidate()/deriveSpace/setBranchVerdict); split/merge stay record-only (unsupported_change_kind).",
+      "tool": "_scene_propose"
+    },
+    {
+      "id": "comment-propose",
+      "name": "Propose a change from a comment",
+      "description": "Create a pending agent_action proposal from an existing scene comment (ADR 0014 comment -> proposal): comment_id must exist in the scene (unknown_comment otherwise), the target derives from the comment anchor (its element key when it has one, otherwise its element id), the proposal carries source_comment_id and the decision stays human as always. Payload is validated at propose time (invalid_payload when malformed); never mutates scene content beyond appending the pending proposal.",
+      "tool": "_comment_propose"
+    },
+    {
+      "id": "proposal-decide",
+      "name": "Decide a proposal",
+      "description": "Record a human decision (accepted, modified or rejected) on a pending proposal, with actor and optional rationale, patch and selected_variant; accepted/modified apply the proposed change, rejected leaves the scene unchanged. v0.3 (ADR 0014): on proposals carrying variants, an accepted/modified decision must carry selected_variant — its payload is applied and the remaining candidates discarded (selected_variant is ignored on rejected and on proposals without variants). When the decision terminalizes the last pending action of a proposal batch (ADR 0013), a batch-anchored board version is recorded best-effort and reported as version_id (a board-level failure never fails the decision). actor must be a non-empty string; the runtime cannot verify human vs agent identity at runtime. patch is validated (invalid_payload when malformed); a failed decision leaves the proposal pending. v0.8 T2: an accepted/modified decision on a relate/unrelate proposal applies the relation edit and records it in the command log (cmd:relation-added / cmd:relation-removed), reported as command_id.",
+      "tool": "_proposal_decide"
+    },
+    {
+      "id": "key-resolve",
+      "name": "Resolve an element key",
+      "description": "Resolve a short human-facing element key (grammar ^[A-Z]{1,2}[0-9]{1,4}$) case-insensitively to its element, including retired keys via tombstones (retired: true) and append-only alias history. Verified pure: resolveKey and aliasesFor only read the scene, so the tool's readOnlyHint annotation is sound.",
+      "tool": "_key_resolve"
+    },
+    {
+      "id": "scene-search",
+      "name": "Search scene elements",
+      "description": "Directed read over a scene: { matches: [{ id, key?, category, semantic_type, title }] } for the semantic elements matching ALL provided criteria — query (case-insensitive substring of title or semantic_type), key (case-insensitive; aliases and tombstones resolve through the core key resolution, an unresolvable key matches nothing) and category (one of the seven SEMANTIC_CATEGORIES, invalid_input otherwise). v0.3: limit (integer 1..500) truncates the matches after filtering and the result reports truncated: true when matches were dropped (invalid limits error invalid_input; non-numeric limits are rejected by the SDK input validation as an isError result). Never returns visual data and never mutates; space_id is validated against the page:/xspace: grammar (invalid_input otherwise).",
+      "tool": "_scene_search"
+    },
+    {
+      "id": "batch-list",
+      "name": "List a proposal batch",
+      "description": "Read-only listing of one proposal batch (ADR 0013): every agent_action carrying the batch_id, across states (pending, accepted, modified, rejected), as summaries { id, change_kind, state, target, preview, origin, batch_id }. Summaries never expose payloads; invalid batch grammar errors invalid_batch_id; an unknown batch yields an empty list. Never mutates anything.",
+      "tool": "_batch_list"
+    },
+    {
+      "id": "board-get",
+      "name": "Read the board",
+      "description": "Read the board document (board.json) through the resource fathom://board (always listed) or the _board_get tool: spaces, derivation links, branches, versions (batch-anchored versions carry batch_id), harness adapters, work sessions (with the question/answer channel), agent contexts, results, the v0.8 additive org chart fields (delegation_links, handoffs) and tiered event channel (events), and the v0.9 additive scheduler registry (proposal_priorities) and routine ledger (routines). A missing board.json maps to a board_not_found error, never a crash; no MCP tool creates the board — initialize it with the library (createBoard/saveBoard).",
+      "tool": "_board_get"
+    },
+    {
+      "id": "inbox-list",
+      "name": "List the agent inbox",
+      "description": "Read-only board-wide decision queue (v0.6 Agent Inbox): aggregates everything that needs a human decision — pending proposals from every space's scene, awaiting_input sessions with their open question, returned results not yet decided and (v0.8 T4 additive) open high-severity board events from the tiered event channel. Each item carries kind, space_id/session_id, id, preview (proposal preview / question prompt / result summary / event summary), origin and queue age from the stored timestamp (proposal created_at / question asked_at / result recorded_at / event published_at; results predating the additive recorded_at field report queued_age_ms null, never a guess). Items are ordered oldest-first; limit (integer 1..500, default 100) truncates after aggregation with truncated: true; totals count the full queue per kind (totals.events is the additive key). Optional space_id filter (proposals by space, sessions/results by originating space, events by their optional space_id — an event without one is excluded under a filter). Missing board → board_not_found. Never mutates anything.",
+      "tool": "_inbox_list"
+    },
+    {
+      "id": "board-pulse",
+      "name": "Read the board pulse",
+      "description": "Read-only live control-surface view (v0.6): one row per space on the board separating the DRAFT — pending proposals, active sessions (requested/running/awaiting_input) with their state, steering queue depth, the open question while awaiting_input and variant-request presence, and returned results not yet decided — from the APPLIED effect (decided proposals, terminal sessions, decided results); every item is classified into exactly one side. Board-level totals align with the _inbox_list aggregation (v0.8 T4 additive: totals.open_events counts the open high-severity events). v0.8 adds two additive board-wide dimensions: org_chart (the team view — one member per adapter and session with active-session counts, delegation links in/out and pending vs decided handoff counts) and events (the tiered event channel — counts per state/severity plus the bounded batched_summaries); the space_id filter does not narrow them and the spaces rows/totals keep their exact v0.6 shape. Renders recoverability, never a risk score. Optional space_id filter narrows rows and totals. Missing board → board_not_found. Never mutates anything.",
+      "tool": "_board_pulse"
+    },
+    {
+      "id": "space-create",
+      "name": "Create a primary space",
+      "description": "Register a primary space (page:<slug>) on the board and create its empty scene (v0.4): the scene file is created exclusively (an existing file errors scene_exists and is never overwritten), then the board gains { space_id, kind: \"primary\", title, status: \"open\" }. An xspace:<slug> id is rejected with invalid_space_id pointing at _space_derive (exploration spaces derive from a parent); a duplicate id errors duplicate_space; a failing board write best-effort removes only the file this call created.",
+      "tool": "_space_create"
+    },
+    {
+      "id": "space-derive",
+      "name": "Derive an exploration space",
+      "description": "Create an exploration space (xspace:<slug>) derived from a parent space: the board gains the space and its derivation link (element_keys must resolve to living elements of the parent scene), and the space gets its own empty validated scene file. An existing scene file at the target id is rejected with scene_exists (never overwritten); the derived scene file is written before the board write, and a failing board write best-effort removes the just-created scene file (board_write_failed when that removal also fails).",
+      "tool": "_space_derive"
+    },
+    {
+      "id": "branch-create",
+      "name": "Create a branch",
+      "description": "Create an active branch for a space on the board: a line of evolution from a base version or a compared alternative (alternative_of resolves to a branch or version). Branches also anchor batch-anchored versions (recordBatchVersion uses the space's first active branch).",
+      "tool": "_branch_create"
+    },
+    {
+      "id": "branch-verdict",
+      "name": "Record a branch verdict",
+      "description": "Record a one-shot human verdict (kept, discarded or promoted) on a branch with actor and optional rationale: discarded isolates the branch, promoted archives it, kept leaves it active. The decision is recorded on the branch.",
+      "tool": "_branch_verdict"
+    },
+    {
+      "id": "session-open",
+      "name": "Open a work session",
+      "description": "Open a harness work session (state requested) over a scope of elements: snapshots the adapter, builds the bounded semantic agent context from the originating scene (semantic identity, relations, containers, referenced Documents/Media and anchored comments — never geometry, coordinates, styles, pixels, viewport or secrets; secret-shaped material is redacted under policy no_secrets_inv_08) and records both on the board. Requires the originating scene file (scene_not_found when missing); never mutates the design.",
+      "tool": "_session_open"
+    },
+    {
+      "id": "session-update",
+      "name": "Transition a work session",
+      "description": "Move a work session through its lifecycle: requested -> running -> completed, failed or cancelled. Terminal states are final. The awaiting_input state of the ADR 0014 question channel is reached and left through _session_question/_session_answer, not this tool.",
+      "tool": "_session_update"
+    },
+    {
+      "id": "session-question",
+      "name": "Ask a work session a question",
+      "description": "Move a running work session to awaiting_input and attach its open question (ADR 0014 notify/question/review channel): session.question = { prompt, options?, asked_at }. Requires state running (invalid_session_state otherwise); answer it with _session_answer.",
+      "tool": "_session_question"
+    },
+    {
+      "id": "session-answer",
+      "name": "Answer a work session question",
+      "description": "Answer the open question of an awaiting_input session (ADR 0014): the session returns to running, { prompt, answer, answered_at } is appended to session.answers[] and the question is cleared. Requires state awaiting_input with an open question (invalid_session_state otherwise); the state check runs before the answer-string validation.",
+      "tool": "_session_answer"
+    },
+    {
+      "id": "session-steer",
+      "name": "Steer a running work session",
+      "description": "Queue a mid-run steering instruction (v0.6): { instruction, queued_at } is appended to the additive session.steer_queue[] field, visible in the board document. Requires state running (any other state errors invalid_session_state; an unknown session errors unknown_session — existence and state are checked before the bounds); the instruction must be a non-empty string after trim of at most 2000 code points (invalid_input otherwise, board untouched). The session keeps running — steering never changes its state and adds no gate.",
+      "tool": "_session_steer"
+    },
+    {
+      "id": "session-variants",
+      "name": "Request candidate variants",
+      "description": "Register a candidate-variant set request on a running work session (v0.6 crazy 8s — sketch one direction, spin N variations, curate): the additive session.variant_request field records { scope_keys, count, requested_at }, visible in the board document. Requires state running (existence and state checked before everything else); count is an integer 2..8 (default 4, invalid_input otherwise); scope_keys must be a non-empty array resolving to living elements of the session's originating scene (unresolvable or retired keys → invalid_input, malformed grammar → invalid_key, missing scene → scene_not_found). A re-request replaces the previous request (latest wins). The request is a record, never a design write: the generated variations reach scene content only through _scene_propose and a human decision via _proposal_decide (the frozen candidate-set cap stays 2..5 — a 6..8 request must be curated down to at most 5 candidates before it can be proposed as one candidate set).",
+      "tool": "_session_variants"
+    },
+    {
+      "id": "context-build",
+      "name": "Build an agent context",
+      "description": "Build the bounded semantic agent context of a space's scene for the given scope keys and record it on the board (agent_contexts), returning it. Excluded tokens are recorded on the context: visual_layer, geometry, coordinates, styles, pixels, viewport, unselected_elements, scene_history, credentials_and_secrets; redaction policy no_secrets_inv_08 (secret-shaped material — sk-… tokens, ghp_… tokens, AKIA… key ids, PEM blocks — is replaced with [redacted] in titles, comment bodies, referenced/container titles and provenance origin).",
+      "tool": "_context_build"
+    },
+    {
+      "id": "result-record",
+      "name": "Record a session result",
+      "description": "Record what a work session returned (state returned) with kind, summary and optional artifact references. The session must be running or completed (invalid_session_state otherwise). Results never mutate the design; they live on the board until a human decision, and design integration still goes through an accepted proposal.",
+      "tool": "_result_record"
+    },
+    {
+      "id": "result-decide",
+      "name": "Decide a session result",
+      "description": "Record a human decision (accepted, changes_requested or discarded) on a returned result with actor and optional rationale. Outcome and actor are validated before the state check, so invalid input is reported as such even on an already-decided result. Acceptance records the decision only — design integration still goes through an accepted proposal.",
+      "tool": "_result_decide"
+    },
+    {
+      "id": "adapter-add",
+      "name": "Register a harness adapter",
+      "description": "Register a pluggable agent harness adapter (kind mcp, acp, a2a, http, cli or sdk) with endpoint and optional capabilities, owner, permissions and credential_ref. credential_ref must be an indirect reference (env:, keychain:, vault: or file: followed by a name), never the secret itself; the trimmed validated reference is what gets stored.",
+      "tool": "_adapter_add"
+    },
+    {
+      "id": "adapter-remove",
+      "name": "Remove a harness adapter",
+      "description": "Remove a harness adapter from the board; returns { adapter_id, removed: true }. Past sessions are never orphaned: they keep their adapter_snapshot. v0.8 T3: the removal also cascades through the org chart — the adapter's delegation links and pending handoffs are removed with it (decided handoffs stay as historical records).",
+      "tool": "_adapter_remove"
+    },
+    {
+      "id": "command-log",
+      "name": "Read the command log",
+      "description": "Read-only replay-as-read view of the append-only typed command log (v0.8 T1): every v0.8 mutation (relation edits, org chart links/handoffs, events) is recorded as a typed command { command_id, kind, space_id?, actor, payload, recorded_at } in <scenesDir>/command-log.json — a separate document from board.json, so log growth never bloats the locked board write. Renders the command sequence oldest-first (kind exact filter, grammar cmd:<slug>; space_id filter; limit integer 1..500, default 100, truncates after filtering with truncated: true; total counts the full filtered log); it never re-applies the log — no destructive re-execution exists. A missing log file reads as an empty list, never an error (stored boards predate it); a corrupt one surfaces its typed error (invalid_json / invalid_command_log). Never mutates anything.",
+      "tool": "_command_log"
+    },
+    {
+      "id": "relation-list",
+      "name": "List typed relations",
+      "description": "Read-only directed read over a scene's typed relation layer (v0.8 T2): { relations: [{ relation_id, rel_type, source, target, provenance, created_at, updated_at?, label?, crystallization? }] } for the first-class typed semantic edges recorded in the scene's semantic_layer.relations collection (schema 0.6.0). v0.9 T3 (additive output): a promoted relation carries its stored crystallization record as-is ({ crystallized_at, evidence: [{ command_id, observed_at? }], state }); an uncrystallized draft simply lacks the field (absence IS the draft state). rel_type an exact filter (grammar rel:<slug>; invalid grammar errors invalid_relation_type before any read), element_id a filter for relations touching that element on either endpoint (an unknown element matches nothing, never an error). Relation edits reach scene content only through the proposal→decision flow (_scene_propose change_kind relate/unrelate + _proposal_decide), which records each accepted/modified mutation in the command log (cmd:relation-added / cmd:relation-removed, reported as command_id); promotion to crystal is the _relation_crystallize human-actor operation (cmd:relation-crystallized). Never mutates anything.",
+      "tool": "_relation_list"
+    },
+    {
+      "id": "delegation-add",
+      "name": "Draw a delegation link",
+      "description": "Draw a delegation link between two org chart members (v0.8 T3 agent org chart): a harness adapter (adp:<slug>) or a work session (ses:<slug>) on either side, recorded in the additive board field delegation_links[] and visible in the board document. Delegation links are board TOPOLOGY, not scene content: drawn/removed through this human-actor operation (the _adapter_add/_adapter_remove convention), NEVER through the proposal flow. Validation: endpoint grammar (invalid_input), endpoint existence (unknown_adapter / unknown_session), the self-link guard and the duplicate guard (duplicate_link — the same directed from/to pair; the reverse direction is different topology), the optional kind label (non-empty after trim, at most 200 code points). The mutation is recorded in the command log (cmd:delegation-added), reported as command_id. actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation).",
+      "tool": "_delegation_add"
+    },
+    {
+      "id": "delegation-remove",
+      "name": "Remove a delegation link",
+      "description": "Remove a delegation link from the board by its dlg: id (v0.8 T3 agent org chart): the human-actor topology operation twin of _delegation_add — board topology, never the proposal flow. An unknown link_id errors unknown_link; a blank id errors invalid_input. The mutation is recorded in the command log (cmd:delegation-removed), reported as command_id. actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Destructive: the link entry is removed irreversibly.",
+      "tool": "_delegation_remove"
+    },
+    {
+      "id": "handoff-propose",
+      "name": "Propose a handoff of work",
+      "description": "Propose a handoff of work between two org chart members (v0.8 T3 agent org chart): a harness adapter (adp:<slug>) or a work session (ses:<slug>) hands a scope plus a goal to another. The proposal is recorded as a PENDING record in the additive board field handoffs[] (visible in the board document) — never a silent write: only a human decision via _handoff_decide reaches a terminal state (the board-level twin of the results discipline, _result_record/_result_decide). Validation: endpoint grammar (invalid_input), endpoint existence (unknown_adapter / unknown_session), the self-handoff guard (invalid_input) and the scope/goal bounds (non-empty after trim, at most 2000 code points each — the steering-instruction convention). Several pending handoffs between the same pair are allowed (handoffs are events, not topology). The proposal is recorded in the command log (cmd:handoff-proposed, actor = the proposing member), reported as command_id.",
+      "tool": "_handoff_propose"
+    },
+    {
+      "id": "handoff-decide",
+      "name": "Decide a handoff",
+      "description": "Human decision on a pending handoff (v0.8 T3 agent org chart): accepted | rejected (binary — a handoff is a transfer decision, there is no modified outcome). The decision is recorded on the handoff (state, decided_at, decision; INV-07) and the lifecycle is recorded in the command log (cmd:handoff-accepted / cmd:handoff-rejected), reported as command_id. Only a pending handoff can be decided (already_decided otherwise; unknown_handoff for an unknown id); the outcome enum and the actor are validated BEFORE the lookup (invalid_outcome / invalid_actor — the decideResult precedence). actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation).",
+      "tool": "_handoff_decide"
+    },
+    {
+      "id": "event-publish",
+      "name": "Publish a board event",
+      "description": "Publish an event on the board's tiered event channel (v0.8 T4): a harness adapter (adp:<slug>, must exist on the board — unknown_adapter otherwise) publishes { severity: low|medium|high, kind: evk:<slug>, summary, space_id? } into the additive board field events[]. The tiered routing is decided at BIRTH by severity: high events are born open and interrupt the _inbox_list decision queue until actioned (they never auto-expire); low/medium events are born batched, batch into the _board_pulse events dimension and expire after a bounded lifetime (24 hours — a state transition, cheap, no model calls; the lazy sweep runs inside every event mutation and records cmd:event-expired for each transition). Validation (invalid_input conventions, board untouched): adapter grammar, severity enum (the domain owns it), kind grammar (evk:<slug>), summary bounds (non-empty after trim, at most 500 code points, stored trimmed), space_id grammar (optional, grammar-checked only). Publishing NEVER writes scene content: an event that requires a change becomes a proposal through _event_action and a human decision — never a silent write. Recorded in the command log (cmd:event-published, actor = the publishing adapter), reported as command_id.",
+      "tool": "_event_publish"
+    },
+    {
+      "id": "event-action",
+      "name": "Action an event as a proposal",
+      "description": "Turn an event that requires a change into a proposal through the existing _scene_propose discipline (v0.8 T4: action becomes proposal — never a silent write). The pending proposal commits FIRST (the same validation as _scene_propose; origin = the event's publishing adapter), then the event records actioned with the proposal_id reference (the board write); the human decision stays the gate for scene content (_proposal_decide, ADR 0005). Any severity may be actioned; only an open or batched event can be actioned — an already-actioned event errors already_actioned, an expired one invalid_event_state (expiry wins). The event state is pre-checked BEFORE the scene write (unknown_event before any proposal is created — a proposal never dangles without its event reference). Recorded in the command log (cmd:event-actioned, actor = the event's publishing adapter), reported as command_id.",
+      "tool": "_event_action"
+    },
+    {
+      "id": "scene-history",
+      "name": "Read the scene history",
+      "description": "Read-only navigable version chain of a scene (v0.9 T1): { space_id, entries: [{ record_id, category, key?, title?, rel_type?, created_at, updated_at?, provenance_trace, commands }], total, truncated? } — every semantic element and every typed relation (category relation) of the scene, oldest-first by created_at, each entry carrying its additive optional provenance_trace (null when the record predates the provenance era — the 0.4.0 → 0.5.0 lift does not backfill) and linked to its command-log entries where one exists (the command log is the spine: payload reference to the record, the exact clog:<slug> entry id or the cmd:<slug> kind a command-sourced trace references; links are link-only { command_id, kind, recorded_at } — the full entry stays reachable through _command_log). element_id narrows to one element (unknown → empty, the _relation_list convention); limit integer 1..500 (default 100) truncates after ordering with truncated: true; total counts the full record set. The command-log spine window is the space's commands, bounded by the frozen COMMAND_LOG_LIMIT_MAX read. Invalid input errors invalid_input before any read; a missing scene errors scene_not_found. Never mutates anything.",
+      "tool": "_scene_history"
+    },
+    {
+      "id": "priority-set",
+      "name": "Set a work item's priority class",
+      "description": "Assign or replace the priority class (realtime|soft|deferred — the domain owns the enum, invalid_input otherwise; the default when a record carries no class is soft, PRIORITY_DEFAULT) of a live work item (v0.9 T2 scheduler), dispatched by id prefix: a pending handoff (hnd:; unknown_handoff / already_decided on the rest — a decided handoff is a historical record), an awaiting-action event (evt:; unknown_event / invalid_event_state on the terminal states — the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched) or a pending proposal (prp: — the board-side registry proposal_priorities[] upserts one { proposal_id, priority, set_at } entry, latest wins; the scene schema is frozen at 0.6.0, so the proposal record itself cannot carry the class; unknown_proposal / already_decided; the MCP layer pre-checks existence and pending state by a scene scan — the _event_action precedent — and a malformed prp: id errors invalid_input before the scan). The lifecycle is recorded in the command log (cmd:priority-set, actor = the actor), reported as command_id. Never writes scene content; the class is scheduling metadata, never a gate (S4) — the proposal→decision discipline (ADR 0005) stays the only approval point. actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation).",
+      "tool": "_priority_set"
+    },
+    {
+      "id": "relation-crystallize",
+      "name": "Crystallize a typed relation with evidence",
+      "description": "Promote a draft typed relation to a crystal with its command-log evidence (v0.9 T3 crystallization — the Nowledge-Mem progressive-disclosure pattern absorbed: Trace → Unit → Crystal): a human-actor operation (the _delegation_add convention, NEVER the proposal flow — crystallization is audited metadata promotion, not scene content: the relation topology is immutable and the evidence IS the command-log spine) stamping the additive optional crystallization record { crystallized_at, evidence: [{ command_id, observed_at? }], state: 'crystal' } on an existing typed relation. Validation precedence: blank actor → invalid_input; space_id grammar → invalid_input; missing scene → scene_not_found; unknown relation → unknown_relation; broken stored rel_type → invalid_relation_type; already promoted → already_crystallized (one-way — re-promotion would rewrite audited metadata); malformed evidence → invalid_crystallization_evidence; evidence command id not in the log → unknown_command_id (whole-log scope). The lifecycle is recorded in the command log (cmd:relation-crystallized, actor = the actor, space-scoped, best-effort), reported as command_id. The relation's provenance_trace is untouched (the production anchor stays; the crystallization record carries its own audit trail). Never a silent scene write (S4).",
+      "tool": "_relation_crystallize"
+    },
+    {
+      "id": "routine-list",
+      "name": "List routines",
+      "description": "Read-only view of the board-side routine ledger (v0.9 T4 routines — the MAGMA pattern absorbed: recurring proposal patterns become draft routines promoted after two successful applications): { routines: [{ routine_id, pattern_key, state, success_count, created_at, promoted_at?, last_success_at? }], total } for the additive optional board field routines[] (S3: stored boards stay valid; a board without the field reads as empty). A routine is born draft on the first observed success of a pattern and promotes to active at the two-success threshold (ROUTINE_PROMOTION_THRESHOLD); the observation path is the existing proposal flow (an accepted/modified _proposal_decide decision observes the proposal's edit shape — pat:relate:<rel_type body> / pat:create:<category> / pat:unrelate:any / pat:<change_kind>:any). Optional state filter (draft|active — the domain owns the enum, invalid_input otherwise). The lifecycle is recorded in the command log (cmd:routine-promoted / cmd:routine-demoted); manual promote/demote is the _routine_set human-actor operation. The ledger is also visible in the board document (_board_get). Never mutates anything.",
+      "tool": "_routine_list"
+    },
+    {
+      "id": "routine-set",
+      "name": "Promote or demote a routine",
+      "description": "Manually promote or demote a routine in the board-side routine ledger (v0.9 T4 — the human-actor override, the _delegation_add convention, never the proposal flow: the routine ledger is board state, not scene content). A routine is born draft on the first observed success and promotes to active automatically at the two-success threshold (the observation path); this tool is the manual path: active promotes a draft (stamps promoted_at, the success_count kept), draft demotes an active routine (clears promoted_at, KEEPS the success_count — honest telemetry; the demotion sticks: the automatic crossing rule never re-promotes a routine above the threshold, so re-activation is a fresh human decision). Validation precedence: blank actor → invalid_input; routine_id grammar → invalid_input; state enum → invalid_input; unknown_routine; already_active / already_draft. The lifecycle is recorded in the command log (cmd:routine-promoted / cmd:routine-demoted, actor = the actor, board-level — no space_id), reported as command_id (best-effort, the T2/T3 relation-command discipline). Never writes scene content; routines are telemetry about the proposal→decision flow, never a bypass of it (S4). actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation).",
+      "tool": "_routine_set"
+    },
+    {
+      "id": "command-log-compact",
+      "name": "Compact the command log (REM)",
+      "description": "Compact the append-only command log with anchor-preserving bounded retention (v0.9 T4 REM — the bounded retention the log lacked since v0.8 T1): keep the last keep entries (integer 1..500, default 100) PLUS every provenance anchor — entries referenced by a crystallization evidence[].command_id or by a command-sourced provenance_trace.source_id (a clog:<slug> entry id keeps the exact entry; a cmd:<slug> kind keeps EVERY entry of that kind) — survive regardless of age/position. Anchor-preserving retention, never blind truncation (S4): compaction never destroys an anchor (provenance/crystallization references stay resolvable). An EXPLICIT operation (never an automatic sweep on write — a sweep would make the log non-deterministic); recorded as cmd:log-compacted (best-effort) ONLY when it removed something — a no-op never appends to the log it compacts (the stored file stays byte-identical). A scene file that fails to read or validate ABORTS the compaction with its typed error (never proceed while an anchor source is unreadable). Validation: blank actor → invalid_input; keep bounds → invalid_input. Destructive: the removed non-anchor entries are gone irreversibly (the anchor preservation is the S4 guarantee, the removal is still irreversible). actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation).",
+      "tool": "_command_log_compact"
+    }
+  ]
+}

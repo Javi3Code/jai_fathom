@@ -1,0 +1,61 @@
+{
+ "tool": "chrome-devtools-mcp@1.15.0",
+ "note": "scripted clicks + state reads; observation of the inline script, not a gate rule",
+ "pages": {
+  "13-instrumento-agil.html": {
+   "initial": {
+    "step": "0",
+    "count": "1 de 2",
+    "text": "A5 Registro de auditoría · ¿conservas este cambio del lote?",
+    "spanelHidden": true,
+    "scrub": "v4 · lote Architect · ahora"
+   },
+   "afterKeep1": {
+    "count": "2 de 2",
+    "text": "A6 Cuadre de conciliación · ¿conservas este cambio del lote?",
+    "keptA5": true
+   },
+   "afterKeep2": {
+    "count": "2 de 2",
+    "text": "Lote revisado: A5 y A6 conservados uno a uno; la decisión queda en el ",
+    "keptA6": true
+   },
+   "afterUndo": {
+    "count": "2 de 2",
+    "keptA6": false
+   },
+   "promoteOpen": {
+    "spanelHidden": false,
+    "scrimHidden": false,
+    "focus": "Cerrar panel de sesión"
+   },
+   "promoteEsc": {
+    "spanelHidden": true,
+    "focusBack": true
+   },
+   "snapV2": {
+    "label": "mirando v2 · lote Flow · el diseño no cambia",
+    "pressed": "true"
+   },
+   "palFilter": {
+    "visible": 0,
+    "status": "0 comandos visibles · para «tot»"
+   },
+   "altPick": {
+    "picked": true,
+    "stage": "true",
+    "consText": "Consolidar en el diseño principal: A2 recibe Alt 1 · Motor de reglas y la descom"
+   },
+   "altConsolidate": {
+    "decisionHidden": true,
+    "outcomeHidden": false,
+    "chip": "incorporated"
+   }
+  },
+  "14-estados.html": {
+   "static": true,
+   "headings": 8
+  }
+ },
+ "consoleIssuesPage13": "## Console messages\n<no console messages found>"
+}

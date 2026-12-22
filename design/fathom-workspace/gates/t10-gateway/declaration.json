@@ -1,0 +1,43 @@
+{
+  "brief": "Rethink FATHOM's visual design so the T9 evolution is visible and coherent in the interface — short element keys, hierarchical exploration spaces with lineage and consolidation by accepted proposal, pluggable Agent Harness work sessions — keeping the agile Instrumento direction, under the zero-payment free stack (T10, S14, S13, S12, S8, S1); deliverable under design/fathom-workspace/ of jai_fathom.",
+  "declared_deliverables": 1,
+  "deliverables": [
+    {
+      "front": "ui-web",
+      "description": "Three-level Instrumento artboards, restated state gallery and gate records",
+      "path": "design/fathom-workspace/verdict-t10.md"
+    }
+  ],
+  "fronts": {
+    "ui-web": {
+      "refs": [],
+      "roles": [
+        "design/ui_design_agents/agents/design-agents.md"
+      ],
+      "skills": [
+        "design/ui_design_agents/.agents/skills/design-agents/SKILL.md"
+      ],
+      "gates": [
+        {
+          "gate": 1,
+          "class": "script",
+          "command": "npx -y @google/design.md@0.4.0 lint DESIGN.md"
+        },
+        {
+          "gate": 2,
+          "class": "script",
+          "command": "npx -y modern-web-guidance@latest legacy-scan <source paths> --json"
+        },
+        {
+          "gate": 3,
+          "class": "headless",
+          "command": "chrome-devtools-mcp"
+        }
+      ]
+    }
+  },
+  "agent_artifact": {
+    "name": "design-ui-web",
+    "path": "design/.agents/skills/design-full/agents/design-ui-web.md"
+  }
+}

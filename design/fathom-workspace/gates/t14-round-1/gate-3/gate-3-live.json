@@ -1,0 +1,60 @@
+{
+ "gate": "gate 3 (live, headless)",
+ "tool": "chrome-devtools-mcp@1.15.0 (npx cache bin)",
+ "driver": "scratch stdio JSON-RPC client in session TMPDIR; local node static server on 127.0.0.1",
+ "noiseControls": {
+  "device": "desktop",
+  "viewport": "1280x720",
+  "includePreservedMessages": false,
+  "lighthouseMode": "snapshot"
+ },
+ "serverStaticPort": 56152,
+ "pages": {
+  "index.html": {
+   "url": "http://127.0.0.1:56152/index.html",
+   "new_page": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:56152/index.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:56152/index.html) [selected]",
+   "pageId": 2,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:56152/index.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 26\nFailed: 0\nTotal timing: 1211.6100000000001ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaEA6Em/chrome-devtools-mcp-QbQ2gn/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaEA6Em/chrome-devtools-mcp-7VPP5j/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Direcciones visuales del espacio de pensamiento\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":0,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":216,\\\"fails\\\":0,\\\"minRatio\\\":6.96,\\\"minPair\\\":\\\"RECOMENDADA · DIRECCIÓN NAVY HUD GLASS,  :: rgb(90, 200, 176) on rgb(18, 48, 43)\\\"},\\\"targets\\\":17,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":48}\"\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Direcciones visuales del espacio de pensamiento\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":0,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":216,\\\"fails\\\":0,\\\"minRatio\\\":6.96,\\\"minPair\\\":\\\"RECOMENDADA · DIRECCIÓN NAVY HUD GLASS,  :: rgb(90, 200, 176) on rgb(18, 48, 43)\\\"},\\\"targets\\\":17,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,15,20,32],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":48}\"\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=1_0 RootWebArea \"FATHOM · Direcciones visuales del espacio de pensamiento\" url=\"http://127.0.0.1:56152/index.html\"\n  uid=1_1 banner\n    uid=1_2 \"FATHOM · Instrumento · direcciones visuales\"\n    uid=1_3 heading \"Navy HUD Glass: el lienzo es un node-graph\" level=\"1\"\n  uid=1_4 \"Nodos cyan brillantes y líneas que fluyen sobre navy; el chrome es vidrio navy y la telemetría un HUD cyan con núcleo ámbar activado.\"\n  uid=1_5 main\n    uid=1_6 region \"Dirección recomendada\"\n      uid=1_7 heading \"Dirección recomendada\" level=\"2\"\n      uid=1_8 \"RECOMENDADA · DIRECCIÓN NAVY HUD GLASS, T14\"\n      uid=1_9 heading \"El lienzo es un node-graph y el chrome es vidrio navy\" level=\"3\"\n      uid=1_10 \"Refinamiento humano del vidrio líquido hacia cuatro referencias: el lienzo semántico es un node-graph cyan brillante (nodos con patrones internos, relaciones que fluyen, núcleo ámbar activado) y el chrome es vidrio navy redondeado con hairline y glow suave.\"\n      uid=1_11 \"La profundidad son planos de vidrio apilados (evidencia, demo, puerta) y la telemetría un HUD cyan (gauge circular, gráfico de línea, módulos bordeados). La puerta de decisión pasa de violeta a ámbar: el mome",
+   "screenshot": "Took a screenshot of the current page's viewport.\nSaved screenshot to /private/var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaEA6Em/fathom-t12-index.png.",
+   "tab1": "Successfully pressed key: Tab",
+   "shiftTab": "Successfully pressed key: Shift+Tab"
+  },
+  "17-navy-hud-glass.html": {
+   "url": "http://127.0.0.1:56152/17-navy-hud-glass.html",
+   "new_page": "## Pages\n1: about:blank\n3: FATHOM · Navy HUD Glass · dirección T14 (http://127.0.0.1:56152/17-navy-hud-glass.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n3: FATHOM · Navy HUD Glass · dirección T14 (http://127.0.0.1:56152/17-navy-hud-glass.html) [selected]",
+   "pageId": 3,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:56152/17-navy-hud-glass.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 31\nFailed: 0\nTotal timing: 1214.1699999999998ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaEA6Em/chrome-devtools-mcp-19iXcG/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaEA6Em/chrome-devtools-mcp-Qu0Dqo/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Navy HUD Glass · dirección T14\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":4,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":107,\\\"fails\\\":0,\\\"minRatio\\\":7.07,\\\"minPair\\\":\\\"checkout-architecture · xspace :: rgb(159, 179, 200) on rgb(27, 38, 55)\\\"},\\\"targets\\\":25,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,16,18,22,26,30],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":4}\"\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n\"{\\\"lang\\\":\\\"es\\\",\\\"title\\\":\\\"FATHOM · Navy HUD Glass · dirección T14\\\",\\\"viewport\\\":\\\"width=device-width, initial-scale=1\\\",\\\"reducedMotionBlock\\\":true,\\\"inputCount\\\":4,\\\"orphanedInputs\\\":0,\\\"contrast\\\":{\\\"measured\\\":107,\\\"fails\\\":0,\\\"minRatio\\\":7.07,\\\"minPair\\\":\\\"checkout-architecture · xspace :: rgb(159, 179, 200) on rgb(27, 38, 55)\\\"},\\\"targets\\\":25,\\\"under48\\\":[],\\\"docOverflow\\\":0,\\\"containerOverflows\\\":0,\\\"infiniteAnimations\\\":0,\\\"h1Opacity\\\":\\\"1\\\",\\\"typeSizes\\\":[13,16,18,22,26,30],\\\"smallText\\\":0,\\\"dialogs\\\":0,\\\"headings\\\":4}\"\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=2_0 RootWebArea \"FATHOM · Navy HUD Glass · dirección T14\" url=\"http://127.0.0.1:56152/17-navy-hud-glass.html\"\n  uid=2_1 banner\n    uid=2_2 heading \"Navy HUD Glass\" level=\"1\"\n  uid=2_3 \"Dirección T14: el lienzo es un node-graph cyan con núcleo ámbar activado; el chrome es vidrio navy; la telemetría es un HUD con gauges y módulos. Puerta de decisión en ámbar.\"\n  uid=2_4 heading \"Marco 1 · Workspace: node-graph cyan sobre vidrio navy\" level=\"2\"\n  uid=2_5 banner\n    uid=2_6 \"FATHOM\"\n    uid=2_7 \"checkout-architecture · xspace\"\n    uid=2_8 button \"Líquido\" pressed\n    uid=2_9 button \"Sólido\"\n    uid=2_10 \"2 harnesses conectados\"\n    uid=2_11 \"1 núcleo activado\"\n  uid=2_12 complementary \"Espacios\"\n    uid=2_13 \"ESPACIOS\"\n    uid=2_14 \"Checkout architecture\"\n    uid=2_15 \"xspace\"\n    uid=2_16 \"Motor de reglas\"\n    uid=2_17 \"xspace\"\n    uid=2_18 \"Conciliación\"\n    uid=2_19 \"xspace\"\n    uid=2_20 \"Auditoría\"\n    uid=2_21 \"space\"\n    uid=2_22 \"Onboarding\"\n    uid=2_23 \"space\"\n  uid=2_24 main \"Lienzo semántico\"\n    uid=2_25 image \"Node-graph de elementos y relaciones tipadas\"\n    uid=2_26 \"claude-code\"\n    uid=2_27 \"sesión #07\"\n    uid=2_28 \"adaptador · pi\"\n    uid=",
+   "screenshot": "Took a screenshot of the current page's viewport.\nSaved screenshot to /private/var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpDqp9ac/gaaEA6Em/fathom-t12-17-navy-hud-glass.png.",
+   "tab1": "Successfully pressed key: Tab",
+   "shiftTab": "Successfully pressed key: Shift+Tab"
+  }
+ }
+}

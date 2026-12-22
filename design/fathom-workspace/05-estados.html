@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Espacio · Galería de estados</title>
+<meta name="description" content="Galería de estados de la dirección consolidada de FATHOM: modo semántico, estados de voz, prompt directo con contexto de selección, manipulación directa, comentarios, Time Travel, Canvas Linking y export.">
+<style>
+  :root{
+    --paper:#F4F1EA; --canvas:#FBF9F4; --surface:#FFFDF8; --ink:#1C1917; --muted:#57534E; --line:#DED7C8;
+    --accent:#0F6E63; --on-accent:#FFFFFF; --accent-soft:#DDEFEA;
+    --concept:#2563EB; --concept-fill:#E4EDFD;
+    --task:#B45309; --task-fill:#FBEFD9;
+    --component:#15803D; --component-fill:#E1F3E5;
+    --system:#0F766E; --system-fill:#DDF2EF;
+    --generic:#57534E; --generic-fill:#ECE8E0;
+    --edge-dependency:#44403C; --edge-transition:#1D4ED8; --edge-communication:#15803D;
+    --pending:#6D28D9; --pending-fill:#EDE9FE; --pending-ink:#4C1D95; --rejected:#6B7280;
+    --fs-1:11px; --fs-2:12px; --fs-3:13px; --fs-4:15px; --fs-5:18px; --fs-6:24px;
+    --sans: system-ui, sans-serif; --mono: ui-monospace, monospace;
+    --elev-1: 0 1px 2px rgba(28,25,23,.06), 0 0 0 1px #DED7C8;
+    --elev-2: 0 10px 28px rgba(28,25,23,.14), 0 0 0 1px #DED7C8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#EFEBE2}
+  body{font-family:var(--sans);color:var(--ink);font-size:var(--fs-3);line-height:1.45;-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;min-width:48px;min-height:48px}
+  input{font:inherit;color:inherit;min-height:48px}
+  ul{list-style:none}
+  a{color:inherit}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  .page{width:100%;max-width:1440px;margin:0 auto;padding:28px 28px 72px}
+  .page-head{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+  .back{color:var(--muted);text-decoration:none;font-size:var(--fs-2);font-family:var(--mono);display:inline-flex;align-items:center;min-height:48px}
+  .back:hover{color:var(--ink)}
+  h1{font-size:var(--fs-6);font-weight:650;letter-spacing:-0.02em;line-height:1.15;max-width:30ch}
+  h2{font-size:var(--fs-5);font-weight:600;letter-spacing:-0.02em;line-height:1.2}
+  h3{font-size:var(--fs-3);font-weight:650}
+  .lede{font-size:var(--fs-4);color:var(--muted);max-width:64ch}
+  .sec{margin-top:34px}
+  .sec h2{margin-bottom:6px}
+  .sec-copy{font-size:var(--fs-3);color:var(--muted);max-width:72ch;margin-bottom:12px}
+  .grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+  .grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .vstack{display:flex;flex-direction:column;gap:12px}
+
+  .board{background:var(--canvas);border-radius:14px;padding:16px;box-shadow:var(--elev-1);display:flex;flex-direction:column;gap:10px;min-width:0}
+  .board > p{font-size:var(--fs-2);color:var(--muted);line-height:1.5}
+  .board .note{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);line-height:1.5}
+
+  .diagram{display:block;width:100%;height:auto}
+  .diagram text{font-family:var(--sans)}
+  .m-lbl{font-size:var(--fs-1);font-weight:600;fill:var(--ink)}
+  .m-type{font-family:var(--mono);font-size:var(--fs-1);fill:var(--muted)}
+  .m-edge{font-family:var(--mono);font-size:var(--fs-1);font-weight:600;fill:var(--ink)}
+  .m-pend{font-family:var(--mono);font-size:var(--fs-1);font-weight:600;fill:var(--pending-ink)}
+  .m-num{font-family:var(--mono);font-size:var(--fs-1);font-weight:700;fill:#FFFFFF}
+  .m-pin{font-family:var(--mono);font-size:var(--fs-1);font-weight:700;fill:#FFFFFF}
+
+  /* controls */
+  .layers{display:flex;gap:2px;background:var(--surface);border-radius:999px;padding:2px;box-shadow:var(--elev-1);flex:none}
+  .layers button{min-height:48px;padding:0 12px;border-radius:999px;font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);transition:transform 160ms ease-out}
+  .layers button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+  .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .hint{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted)}
+  .btn{min-height:48px;padding:0 14px;border-radius:10px;font-size:var(--fs-2);font-weight:600;background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);display:inline-flex;align-items:center;justify-content:center;transition:transform 160ms ease-out}
+  .btn:hover{transform:translateY(-1px)}
+  .chip{font-family:var(--mono);font-size:var(--fs-1);padding:4px 9px;border-radius:999px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line);color:var(--muted)}
+  .chip.is-pending{background:var(--pending-fill);color:var(--pending-ink);box-shadow:inset 0 0 0 1px var(--pending)}
+  .chip.is-accent{background:var(--accent-soft);color:var(--accent);box-shadow:none}
+  .chip.is-rejected{background:var(--surface);color:var(--muted);box-shadow:inset 0 0 0 1px var(--rejected)}
+
+  /* composer strip */
+  .strip{display:flex;align-items:center;gap:10px;background:var(--surface);border-radius:14px;padding:10px 12px;box-shadow:var(--elev-1);flex-wrap:wrap;min-width:0}
+  .mic{width:48px;height:48px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--paper);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line);flex:none;transition:transform 160ms ease-out}
+  .mic:hover{transform:translateY(-1px)}
+  .mic[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);box-shadow:none}
+  .mic svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .voice{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:var(--fs-1);color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:5px 10px;flex:none}
+  .voice i{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+  .voice.is-idle{background:var(--surface);color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+  .field{flex:1;min-width:200px;display:flex;align-items:center;gap:8px;background:var(--canvas);border-radius:12px;padding:0 10px;min-height:48px;box-shadow:inset 0 0 0 1px var(--line)}
+  .field.is-focused{box-shadow:inset 0 0 0 1.5px var(--accent)}
+  .field .chan{font-family:var(--mono);font-size:var(--fs-1);font-weight:600;color:var(--accent);flex:none}
+  .field input{flex:1;min-width:0;background:none;border:none;outline:none;font-family:var(--sans);font-size:var(--fs-3);color:var(--ink)}
+  .field input::placeholder{color:var(--muted)}
+  .wave{display:inline-flex;align-items:center;gap:3px;flex:none}
+  .wave i{width:3px;border-radius:2px;background:var(--accent);display:inline-block}
+  .send{width:48px;height:48px;border-radius:12px;background:var(--paper);color:var(--muted);display:inline-flex;align-items:center;justify-content:center;flex:none;box-shadow:inset 0 0 0 1px var(--line);transition:transform 160ms ease-out}
+  .send:hover{transform:translateY(-1px)}
+  .send svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .strip .state-name{font-family:var(--mono);font-size:var(--fs-1);font-weight:700;color:var(--ink);flex:none;width:104px}
+
+  /* panel blocks reused in inspector / comments / history */
+  .panelish{background:var(--surface);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--elev-1);min-width:0}
+  .tabs{display:flex;align-items:center;gap:2px;box-shadow:inset 0 -1px 0 var(--line)}
+  .tabs button{min-height:48px;padding:0 10px;border-radius:10px 10px 0 0;font-size:var(--fs-2);font-weight:600;color:var(--muted)}
+  .tabs button[aria-selected="true"]{color:var(--ink);background:var(--paper);box-shadow:inset 0 -2px 0 var(--accent)}
+  .tabs .count{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);margin-left:4px}
+  .block{display:flex;flex-direction:column;gap:8px;background:var(--paper);border-radius:10px;padding:10px 12px}
+  .block-title{font-size:var(--fs-2);font-family:var(--mono);font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:var(--muted)}
+  .layer-tag{font-family:var(--mono);font-size:var(--fs-1);font-weight:600;color:var(--accent)}
+  .kv{display:grid;grid-template-columns:88px minmax(0,1fr);gap:4px 8px;font-size:var(--fs-2)}
+  .kv dt{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);padding-top:1px}
+  .kv dd{color:var(--ink)}
+  .msg{font-size:var(--fs-2);line-height:1.5}
+  .ctx{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted)}
+  .avatar{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:var(--fs-2);flex:none}
+  .agent-head{display:flex;align-items:center;gap:8px}
+  .agent-head b{font-size:var(--fs-3);font-weight:650}
+
+  /* categories */
+  .cats{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px}
+  .cats li{display:flex;align-items:center;gap:10px;background:var(--surface);border-radius:10px;padding:8px 10px;box-shadow:var(--elev-1);min-width:0}
+  .cats .sw{width:28px;height:18px;border-radius:5px;flex:none;display:inline-block}
+  .cats b{font-size:var(--fs-2);font-weight:650;display:block}
+  .cats .mean{font-size:var(--fs-2);color:var(--muted);line-height:1.4}
+  .cats .num{margin-left:auto;font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);flex:none}
+
+  /* lists */
+  .plain{display:flex;flex-direction:column;gap:4px}
+  .plain li{display:flex;gap:8px;font-size:var(--fs-2);line-height:1.45;color:var(--ink)}
+  .plain .mark{font-family:var(--mono);font-weight:700;flex:none;width:14px}
+  .plain .yes{color:var(--accent)}
+  .plain .no{color:var(--muted)}
+  .lt{font-family:var(--mono);font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin-bottom:4px}
+
+  /* comments */
+  .comment{display:flex;gap:8px;font-size:var(--fs-2);line-height:1.45}
+  .comment b{display:block;font-family:var(--mono);font-size:var(--fs-1);color:var(--muted);font-weight:600}
+  .pin-num{width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--surface);font-family:var(--mono);font-size:var(--fs-1);font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none}
+
+  /* history / link / export rows */
+  .rows{display:flex;flex-direction:column;gap:6px}
+  .rows li{display:flex;align-items:center;gap:10px;background:var(--surface);border-radius:10px;padding:6px 10px 6px 12px;box-shadow:var(--elev-1);min-width:0;flex-wrap:wrap}
+  .rows .ver{font-family:var(--mono);font-size:var(--fs-1);font-weight:700;color:var(--accent);flex:none}
+  .rows .what{font-size:var(--fs-2);min-width:0;flex:1}
+  .rows .what b{display:block;font-weight:650}
+  .rows .what span{font-family:var(--mono);font-size:var(--fs-1);color:var(--muted)}
+  .rows .btn{flex:none}
+
+  .err{font-size:var(--fs-2);color:var(--ink);line-height:1.5}
+  .err b{font-family:var(--mono);font-size:var(--fs-1);color:var(--pending-ink);display:block}
+
+  @media (prefers-reduced-motion: reduce){
+    *{transition:none !important; animation:none !important}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <a class="back" href="./index.html">FATHOM · direcciones</a>
+    <h1>Estados de Espacio: canales, capas y superficies</h1>
+  </header>
+  <p class="lede">Galería de estados de la dirección consolidada. Cada tablero documenta un estado o una superficie de los documentos de producto; el lienzo principal está en la dirección 04.</p>
+
+  <main>
+    <section class="sec" aria-labelledby="sem">
+      <h2 id="sem">Modo semántico: dos capas en el mismo elemento</h2>
+      <p class="sec-copy">El conmutador Visual / Semántica cambia lo que el lienzo muestra, no lo que el elemento significa. El inspector separa siempre la capa semántica de la capa visual.</p>
+      <div class="grid-2">
+        <div class="board">
+          <h3>Lienzo en modo semántico</h3>
+          <div class="bar">
+            <div class="layers" role="group" aria-label="Capa visible">
+              <button type="button" aria-pressed="false">Visual</button>
+              <button type="button" aria-pressed="true">Semántica</button>
+            </div>
+            <span class="hint">id, tipo y significado por elemento</span>
+          </div>
+          <svg class="diagram" viewBox="0 0 560 300" role="img" aria-label="Tres elementos del plano de control en modo semántico: Orquestador component el orch 01 que coordina la sesión, Agent Engine system el agent 02 que orquesta propuestas, y Contexto semántico concept el ctx 04, con sus aristas dependency y communication y un comentario anclado.">
+            <rect x="8" y="8" width="512" height="122" rx="14" fill="none" stroke="#57534E" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="3 5"/>
+            <text class="m-type" x="20" y="26">container · Plano de control · el:cont-01</text>
+
+            <line x1="190" y1="70" x2="292" y2="70" stroke="#44403C" stroke-width="2"/>
+            <path d="M284 64l9 6-9 6" fill="none" stroke="#44403C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="198" y="42" width="86" height="18" rx="9" fill="#FFFDF8" stroke="#44403C" stroke-width="0.8"/>
+            <text class="m-edge" x="203" y="55">dependency</text>
+            <text class="m-type" x="198" y="100">el:edge-01</text>
+
+            <g>
+              <rect x="20" y="34" width="170" height="72" rx="10" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+              <rect x="20" y="34" width="6" height="72" rx="3" fill="#15803D"/>
+              <text class="m-lbl" x="38" y="58">Orquestador</text>
+              <text class="m-type" x="38" y="76">component · el:orch-01</text>
+              <text class="m-type" x="38" y="92">coordina la sesión</text>
+            </g>
+            <g>
+              <rect x="300" y="34" width="190" height="72" rx="4" fill="#DDF2EF" stroke="#0F766E" stroke-width="1.5"/>
+              <rect x="305" y="39" width="180" height="62" rx="2" fill="none" stroke="#0F766E" stroke-width="1"/>
+              <text class="m-lbl" x="318" y="58">Agent Engine</text>
+              <text class="m-type" x="318" y="76">system · el:agent-02</text>
+              <text class="m-type" x="318" y="92">orquesta propuestas</text>
+            </g>
+
+            <line x1="398" y1="106" x2="330" y2="176" stroke="#15803D" stroke-width="2" stroke-dasharray="8 6"/>
+            <rect x="404" y="128" width="98" height="18" rx="9" fill="#FFFDF8" stroke="#15803D" stroke-width="0.8"/>
+            <text class="m-edge" x="409" y="141">communication</text>
+
+            <ellipse cx="250" cy="222" rx="100" ry="46" fill="none" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="246" y="172" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="246" y="264" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="146" y="218" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="346" y="218" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <ellipse cx="250" cy="222" rx="92" ry="38" fill="#E4EDFD" stroke="#2563EB" stroke-width="1.5"/>
+            <text class="m-lbl" x="250" y="216" text-anchor="middle">Contexto semántico</text>
+            <text class="m-type" x="250" y="234" text-anchor="middle">concept · el:ctx-04</text>
+            <text class="m-type" x="250" y="250" text-anchor="middle">significado compartido</text>
+
+            <circle cx="382" cy="196" r="11" fill="#1C1917"/>
+            <text class="m-pin" x="382" y="200" text-anchor="middle">1</text>
+          </svg>
+        </div>
+
+        <div class="panelish">
+          <h3>Inspector: pestaña Properties</h3>
+          <div class="tabs" role="tablist" aria-label="Panel derecho">
+            <button type="button" role="tab" aria-selected="false">Agent</button>
+            <button type="button" role="tab" aria-selected="true">Properties</button>
+            <button type="button" role="tab" aria-selected="false">Comments<span class="count">2</span></button>
+          </div>
+          <div class="block">
+            <span class="layer-tag">Capa semántica</span>
+            <dl class="kv">
+              <dt>categoría</dt><dd>Nodes</dd>
+              <dt>tipo</dt><dd>concept</dd>
+              <dt>id</dt><dd>el:ctx-04</dd>
+              <dt>significado</dt><dd>significado compartido entre agentes</dd>
+              <dt>relaciones</dt><dd>2 edges · 1 communication · 1 dependency</dd>
+              <dt>contenedor</dt><dd>Plano de control</dd>
+            </dl>
+          </div>
+          <div class="block">
+            <span class="layer-tag">Capa visual</span>
+            <dl class="kv">
+              <dt>forma</dt><dd>elipse</dd>
+              <dt>token</dt><dd>--node-concept</dd>
+              <dt>posición</dt><dd>250, 222</dd>
+              <dt>tamaño</dt><dd>184 × 76</dd>
+            </dl>
+            <p class="note">derivada del tipo: cambiar la forma no cambia el significado.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="board">
+        <h3>Las siete categorías semánticas en esta page</h3>
+        <ul class="cats">
+          <li><span class="sw" style="background:#E4EDFD;box-shadow:inset 0 0 0 1.5px #2563EB" aria-hidden="true"></span><span><b>Nodes</b><span class="mean">conceptos, tareas, componentes y entidades</span></span><span class="num">6</span></li>
+          <li><span class="sw" style="background:#FFFDF8;box-shadow:inset 0 0 0 1.5px #44403C" aria-hidden="true"></span><span><b>Edges</b><span class="mean">dependency, transition y communication</span></span><span class="num">5</span></li>
+          <li><span class="sw" style="background:#FBF9F4;box-shadow:inset 0 0 0 1.5px #57534E" aria-hidden="true"></span><span><b>Containers</b><span class="mean">grupos, frames y áreas</span></span><span class="num">1</span></li>
+          <li><span class="sw" style="background:#ECE8E0;box-shadow:inset 0 0 0 1.5px #57534E" aria-hidden="true"></span><span><b>Documents</b><span class="mean">texto, documentación y especificaciones</span></span><span class="num">1</span></li>
+          <li><span class="sw" style="background:#DDF2EF;box-shadow:inset 0 0 0 1.5px #0F766E" aria-hidden="true"></span><span><b>Media</b><span class="mean">imágenes, archivos y referencias</span></span><span class="num">1</span></li>
+          <li><span class="sw" style="background:#EDE9FE;box-shadow:inset 0 0 0 1.5px #6D28D9" aria-hidden="true"></span><span><b>Agent actions</b><span class="mean">cambios propuestos o ejecutados por agentes</span></span><span class="num">1</span></li>
+          <li><span class="sw" style="background:#1C1917;box-shadow:inset 0 0 0 1.5px #1C1917" aria-hidden="true"></span><span><b>Comments</b><span class="mean">anotaciones ancladas a elementos</span></span><span class="num">2</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="voz">
+      <h2 id="voz">Voz: cuatro estados en el composer</h2>
+      <p class="sec-copy">El botón de captura vive en el composer y es el mismo en los cuatro estados. Parakeet hace el STT en local; la respuesta hablada del agente depende del módulo de audio (ADR 0006, pendiente).</p>
+      <div class="vstack">
+        <div class="board">
+          <h3>idle</h3>
+          <div class="strip">
+            <span class="state-name">estado</span>
+            <button type="button" class="mic" aria-pressed="false" aria-label="Dictar por voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice is-idle"><i aria-hidden="true"></i>voz · idle</span>
+            <div class="field"><span class="chan" aria-hidden="true">prompt</span><input id="v-idle" name="voice-idle" type="text" aria-label="Intención para el agente en estado idle" placeholder="Escribe o dicta una intención"></div>
+            <button type="button" class="send" aria-label="Enviar al agente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+          </div>
+          <p>En espera: el composer funciona como prompt de texto y el micrófono está disponible.</p>
+        </div>
+
+        <div class="board">
+          <h3>listening</h3>
+          <div class="strip">
+            <span class="state-name">estado</span>
+            <button type="button" class="mic" aria-pressed="true" aria-label="Detener la captura de voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice"><i aria-hidden="true"></i>voz · escuchando</span>
+            <div class="field">
+              <span class="wave" aria-hidden="true"><i style="height:6px"></i><i style="height:14px"></i><i style="height:9px"></i><i style="height:17px"></i><i style="height:7px"></i><i style="height:12px"></i><i style="height:5px"></i></span>
+              <input id="v-listening" name="voice-listening" type="text" aria-label="Audio en captura" placeholder="Capturando audio…">
+            </div>
+            <button type="button" class="btn">Detener</button>
+          </div>
+          <p>El humano habla: el audio se captura para el STT local. Se puede cancelar desde el composer.</p>
+        </div>
+
+        <div class="board">
+          <h3>transcribing</h3>
+          <div class="strip">
+            <span class="state-name">estado</span>
+            <button type="button" class="mic" aria-pressed="true" aria-label="Detener la captura de voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice"><i aria-hidden="true"></i>voz · transcribiendo</span>
+            <div class="field"><span class="chan" aria-hidden="true">prompt</span><input id="v-transcribing" name="voice-transcribing" type="text" aria-label="Transcripción en curso" value="este servicio debería comunicarse con el backend, pero quiero una capa de validación"></div>
+            <button type="button" class="send" aria-label="Enviar al agente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+          </div>
+          <p>Parakeet convierte el audio en texto y el texto se confirma en el campo del composer.</p>
+        </div>
+
+        <div class="board">
+          <h3>responding</h3>
+          <div class="strip">
+            <span class="state-name">estado</span>
+            <button type="button" class="mic" aria-pressed="true" aria-label="Detener la respuesta por voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice"><i aria-hidden="true"></i>voz · respondiendo</span>
+            <div class="field"><span class="chan" aria-hidden="true">prompt</span><input id="v-responding" name="voice-responding" type="text" aria-label="Intención confirmada" value="añade un validador entre la aprobación y el Agent Engine"></div>
+            <button type="button" class="send" aria-label="Enviar al agente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+          </div>
+          <p>El agente procesa la intención, genera la propuesta pendiente y responde: por voz cuando el TTS esté disponible (ADR 0006), en texto en el panel Agent mientras tanto.</p>
+        </div>
+
+        <div class="board">
+          <h3>Audio no disponible</h3>
+          <div class="strip">
+            <span class="state-name">degradado</span>
+            <button type="button" class="mic" aria-pressed="false" aria-label="Dictado no disponible"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice is-idle"><i aria-hidden="true"></i>voz no disponible</span>
+            <div class="field is-focused"><span class="chan" aria-hidden="true">prompt</span><input id="v-off" name="voice-off" type="text" aria-label="Intención por texto con el audio no disponible" placeholder="El módulo de audio no está disponible: escribe la intención"></div>
+            <button type="button" class="send" aria-label="Enviar al agente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+          </div>
+          <p>Voice-to-Canvas degrada a texto: el composer sigue funcionando y la escena no cambia.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="prompt">
+      <h2 id="prompt">Prompt directo: texto a lienzo y lienzo al agente</h2>
+      <p class="sec-copy">El mismo campo sirve para crear (Text-to-Canvas) y para actuar sobre la selección (Canvas-to-Agent). Lo que viaja como contexto se muestra antes de enviar.</p>
+      <div class="vstack">
+        <div class="board">
+          <h3>Text-to-Canvas: escribir una intención</h3>
+          <div class="strip">
+            <button type="button" class="mic" aria-pressed="false" aria-label="Dictar por voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice is-idle"><i aria-hidden="true"></i>voz · idle</span>
+            <div class="field is-focused"><span class="chan" aria-hidden="true">prompt</span><input id="p-t2c" name="prompt-t2c" type="text" aria-label="Intención para el agente" value="diseña una arquitectura multi-agente con una capa de validación"></div>
+            <button type="button" class="send" aria-label="Enviar al agente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+          </div>
+          <p>El agente interpreta la intención sobre la capa semántica y devuelve una propuesta pending con nodos, conectores, agrupaciones y descripciones. Nada se aplica hasta aceptar, modificar o rechazar.</p>
+        </div>
+
+        <div class="board">
+          <h3>Canvas-to-Agent: la selección viaja como contexto</h3>
+          <div class="grid-2">
+            <svg class="diagram" viewBox="0 0 440 190" role="img" aria-label="Tres elementos: un contenedor con dos nodos seleccionados y una arista entre ellos; un tercer nodo fuera de la selección no viaja como contexto.">
+              <rect x="8" y="8" width="256" height="120" rx="12" fill="none" stroke="#57534E" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="3 5"/>
+              <text class="m-type" x="20" y="26">container · Plano de control</text>
+              <rect x="20" y="40" width="100" height="44" rx="8" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+              <text class="m-lbl" x="32" y="66">Orquestador</text>
+              <rect x="144" y="40" width="100" height="44" rx="8" fill="#FBEFD9" stroke="#B45309" stroke-width="1.5"/>
+              <text class="m-lbl" x="156" y="66">Aprobar</text>
+              <line x1="120" y1="62" x2="140" y2="62" stroke="#44403C" stroke-width="2"/>
+              <rect x="12" y="32" width="240" height="60" rx="10" fill="none" stroke="#0F6E63" stroke-width="1.8" stroke-dasharray="6 4"/>
+              <rect x="8" y="28" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+              <rect x="248" y="28" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+              <rect x="8" y="88" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+              <rect x="248" y="88" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+              <rect x="312" y="40" width="112" height="44" rx="8" fill="#E4EDFD" stroke="#2563EB" stroke-width="1.5"/>
+              <text class="m-lbl" x="324" y="66">Contexto</text>
+              <text class="m-type" x="312" y="104">fuera de la selección</text>
+              <text class="m-type" x="20" y="160">viaja: 2 Nodes · 1 Edge · 1 Container</text>
+            </svg>
+            <div class="vstack">
+              <div class="bar">
+                <span class="chip is-accent">contexto: 3 seleccionados</span>
+                <span class="chip">2 Nodes · 1 Edge</span>
+                <span class="chip">contenedor: Plano de control</span>
+              </div>
+              <div class="strip">
+                <button type="button" class="mic" aria-pressed="false" aria-label="Dictar por voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+                <div class="field is-focused"><span class="chan" aria-hidden="true">prompt</span><input id="p-c2a" name="prompt-c2a" type="text" aria-label="Pregunta sobre la selección" value="¿qué problemas ves en esta arquitectura?"></div>
+                <button type="button" class="send" aria-label="Enviar al agente"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+              </div>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div>
+              <p class="lt">Viaja como contexto</p>
+              <ul class="plain">
+                <li><span class="mark yes" aria-hidden="true">+</span>Identidad semántica de cada elemento seleccionado: categoría y tipo.</li>
+                <li><span class="mark yes" aria-hidden="true">+</span>Relaciones entre los seleccionados, con su tipo de relación.</li>
+                <li><span class="mark yes" aria-hidden="true">+</span>Contenedores y frames que contienen la selección.</li>
+                <li><span class="mark yes" aria-hidden="true">+</span>Documents y Media referenciados y Comments anclados.</li>
+              </ul>
+            </div>
+            <div>
+              <p class="lt">No viaja</p>
+              <ul class="plain">
+                <li><span class="mark no" aria-hidden="true">-</span>Píxeles, coordenadas de render y estilos visuales.</li>
+                <li><span class="mark no" aria-hidden="true">-</span>Geometría de la capa visual y estado de scroll o zoom.</li>
+                <li><span class="mark no" aria-hidden="true">-</span>Otros elementos del canvas no seleccionados.</li>
+                <li><span class="mark no" aria-hidden="true">-</span>El historial completo de la escena.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="mano">
+      <h2 id="mano">Mano: manipulación directa en el lienzo</h2>
+      <p class="sec-copy">La manipulación directa nunca requiere al agente: seleccionar, arrastrar, conectar, redimensionar, trazar, escribir y agrupar. Atajos: V Select · H Hand · P Pen · T Text · S Sticky · R Shapes · C Connectors · G Groups · F Frames · I Images.</p>
+      <div class="grid-3">
+        <div class="board">
+          <h3>Select y selección múltiple</h3>
+          <svg class="diagram" viewBox="0 0 300 150" role="img" aria-label="Dos nodos rodeados por un marco de selección con tiradores y un puntero.">
+            <rect x="24" y="34" width="120" height="52" rx="8" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+            <text class="m-lbl" x="36" y="64">Orquestador</text>
+            <rect x="164" y="34" width="110" height="52" rx="8" fill="#FBEFD9" stroke="#B45309" stroke-width="1.5"/>
+            <text class="m-lbl" x="176" y="64">Aprobar</text>
+            <rect x="14" y="24" width="272" height="72" rx="12" fill="none" stroke="#0F6E63" stroke-width="1.8" stroke-dasharray="6 4"/>
+            <rect x="10" y="20" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="282" y="20" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="10" y="92" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="282" y="92" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <path d="M126 104l12 7-5 1 4 8-3 1-4-8-4 5z" fill="#1C1917"/>
+            <text class="m-type" x="24" y="132">marco de selección + cmd/ctrl-click</text>
+          </svg>
+          <p>Selección simple o múltiple; los tiradores habilitan mover, agrupar y contexto para el agente.</p>
+        </div>
+
+        <div class="board">
+          <h3>Arrastrar y redimensionar</h3>
+          <svg class="diagram" viewBox="0 0 300 150" role="img" aria-label="Un nodo con tiradores en las cuatro esquinas y los cuatro lados, y una flecha de movimiento.">
+            <rect x="70" y="38" width="150" height="60" rx="8" fill="#E4EDFD" stroke="#2563EB" stroke-width="1.5"/>
+            <text class="m-lbl" x="84" y="72">Contexto</text>
+            <rect x="66" y="34" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="216" y="34" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="66" y="94" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="216" y="94" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="141" y="34" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="141" y="94" width="8" height="8" rx="2" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <path d="M238 68h38M266 58l12 10-12 10" fill="none" stroke="#1C1917" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <text class="m-type" x="70" y="128">arrastrar para mover · tiradores para tamaño</text>
+          </svg>
+          <p>Mover y redimensionar sin tocar el teclado ni invocar al agente.</p>
+        </div>
+
+        <div class="board">
+          <h3>Arrastrar conector</h3>
+          <svg class="diagram" viewBox="0 0 300 150" role="img" aria-label="Un conector en arrastre desde un nodo origen a un nodo destino destacado, con la etiqueta del tipo de relación communication.">
+            <rect x="20" y="52" width="96" height="46" rx="8" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+            <text class="m-lbl" x="32" y="80">Origen</text>
+            <circle cx="116" cy="75" r="5" fill="#FFFDF8" stroke="#0F6E63" stroke-width="1.5"/>
+            <rect x="184" y="52" width="96" height="46" rx="8" fill="#DDF2EF" stroke="#0F6E63" stroke-width="2.5"/>
+            <text class="m-lbl" x="196" y="80">Destino</text>
+            <path d="M121 75c28 0 30-16 60-16" fill="none" stroke="#15803D" stroke-width="2" stroke-dasharray="8 6"/>
+            <path d="M176 53l9 6-9 6" fill="none" stroke="#15803D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="112" y="22" width="102" height="18" rx="9" fill="#FFFDF8" stroke="#15803D" stroke-width="0.8"/>
+            <text class="m-edge" x="118" y="35">communication</text>
+            <text class="m-type" x="20" y="130">destinos compatibles destacados</text>
+          </svg>
+          <p>El conector muestra su tipo de relación antes de soltar; al soltar nace la arista con su semántica.</p>
+        </div>
+
+        <div class="board">
+          <h3>Pluma y nota</h3>
+          <svg class="diagram" viewBox="0 0 300 150" role="img" aria-label="Un trazo libre de pluma y una nota adhesiva en edición con el cursor de texto visible.">
+            <path d="M22 56c18-26 40 6 58-10s26-18 40 2 22 16 38 6" fill="none" stroke="#0F6E63" stroke-width="2.5" stroke-linecap="round"/>
+            <rect x="176" y="24" width="102" height="76" rx="8" fill="#FBEFD9" stroke="#B45309" stroke-width="1.5"/>
+            <text class="m-lbl" x="186" y="48">Nota rápida</text>
+            <text class="m-type" x="186" y="64">revisar el esquema</text>
+            <rect x="214" y="60" width="1.5" height="16" fill="#1C1917"/>
+            <text class="m-type" x="22" y="120">trazo libre · edición inline con cursor</text>
+          </svg>
+          <p>Pen y Sticky notes se dibujan y editan en el lienzo; Sketch to Structure llega en Fase 2.</p>
+        </div>
+
+        <div class="board">
+          <h3>Formas y texto</h3>
+          <svg class="diagram" viewBox="0 0 300 150" role="img" aria-label="Una forma rectangular, una elipse y un bloque de texto con dos líneas.">
+            <rect x="20" y="34" width="76" height="48" rx="8" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+            <ellipse cx="150" cy="58" rx="36" ry="24" fill="#E4EDFD" stroke="#2563EB" stroke-width="1.5"/>
+            <polygon points="212,34 262,34 276,48 276,82 212,82" fill="#FBEFD9" stroke="#B45309" stroke-width="1.5"/>
+            <text class="m-type" x="20" y="112">bloque de texto</text>
+            <rect x="20" y="120" width="160" height="4" rx="2" fill="#DED7C8"/>
+            <rect x="20" y="130" width="112" height="4" rx="2" fill="#DED7C8"/>
+          </svg>
+          <p>Formas de nodo y Documents con edición inline; el tipo semántico se asigna al crear.</p>
+        </div>
+
+        <div class="board">
+          <h3>Agrupar</h3>
+          <svg class="diagram" viewBox="0 0 300 150" role="img" aria-label="Tres nodos dentro de la vista previa de un contenedor discontinuo que se creará al agrupar.">
+            <rect x="14" y="18" width="272" height="96" rx="14" fill="none" stroke="#6D28D9" stroke-width="1.8" stroke-dasharray="7 4"/>
+            <text class="m-pend" x="26" y="36">group · vista previa</text>
+            <rect x="28" y="48" width="76" height="44" rx="8" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+            <rect x="118" y="48" width="76" height="44" rx="8" fill="#FBEFD9" stroke="#B45309" stroke-width="1.5"/>
+            <rect x="208" y="48" width="62" height="44" rx="8" fill="#DDF2EF" stroke="#0F766E" stroke-width="1.5"/>
+            <text class="m-type" x="14" y="136">selección múltiple + G</text>
+          </svg>
+          <p>Groups y Frames envuelven la selección en un contenedor que se mueve y redimensiona como unidad.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="prop">
+      <h2 id="prop">Propuesta: preview, decisión y estados</h2>
+      <p class="sec-copy">Toda acción del agente es una propuesta con preview y aprobación humana. Los tres estados son legibles en el lienzo y en el panel Agent.</p>
+      <div class="grid-3">
+        <div class="board">
+          <h3>pending</h3>
+          <svg class="diagram" viewBox="0 0 220 92" role="img" aria-label="Elemento pendiente con borde discontinuo, halo y etiqueta pending.">
+            <rect x="10" y="12" width="196" height="60" rx="16" fill="#6D28D9" opacity="0.12"/>
+            <rect x="16" y="18" width="184" height="48" rx="10" fill="#EDE9FE" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="7 4"/>
+            <text class="m-lbl" x="30" y="40">Validador</text>
+            <text class="m-pend" x="30" y="56">component · pending</text>
+          </svg>
+          <p>Borde discontinuo, halo y relleno translúcido; numerado contra el ledger del panel. La escena no cambia.</p>
+        </div>
+        <div class="board">
+          <h3>accepted</h3>
+          <svg class="diagram" viewBox="0 0 220 92" role="img" aria-label="Elemento aceptado con estilo normal y etiqueta accepted.">
+            <rect x="16" y="18" width="184" height="48" rx="10" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+            <rect x="16" y="18" width="6" height="48" rx="3" fill="#15803D"/>
+            <text class="m-lbl" x="34" y="40">Validador</text>
+            <text class="m-type" x="34" y="56">component · accepted</text>
+          </svg>
+          <p>Estilo normal del elemento; la agent action queda aceptada y entra en el historial de la page.</p>
+        </div>
+        <div class="board">
+          <h3>rejected</h3>
+          <svg class="diagram" viewBox="0 0 220 92" role="img" aria-label="Elemento rechazado atenuado en gris y etiqueta rejected.">
+            <rect x="16" y="18" width="184" height="48" rx="10" fill="#ECE8E0" stroke="#6B7280" stroke-width="1.5" stroke-dasharray="3 5"/>
+            <text class="m-lbl" x="34" y="40">Validador</text>
+            <text class="m-type" x="34" y="56">component · rejected</text>
+          </svg>
+          <p>Atenuada y fuera del lienzo activo; queda registrada en el historial y en la auditoría.</p>
+        </div>
+      </div>
+      <div class="board" style="margin-top:14px">
+        <h3>Decisión y ajuste</h3>
+        <div class="bar">
+          <span class="chip is-pending">pending</span>
+          <span class="hint">Aceptar aplica el cambio · Modificar ajusta la propuesta y regenera el preview · Rechazar descarta y registra rejected</span>
+        </div>
+        <div class="strip">
+          <div class="field is-focused"><span class="chan" aria-hidden="true">prompt</span><input id="p-modify" name="prompt-modify" type="text" aria-label="Ajuste de la propuesta pendiente" value="hazlo genérico y sin registro de auditoría"></div>
+          <button type="button" class="btn">Regenerar preview</button>
+        </div>
+        <p>Modificar acepta una instrucción breve o la edición directa de los elementos propuestos; la propuesta anterior no se aplica.</p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="com">
+      <h2 id="com">Comentarios y Visual Review</h2>
+      <p class="sec-copy">Los comentarios son la categoría Comments: anotaciones ancladas a elementos, con pin en el lienzo y lista en el panel derecho.</p>
+      <div class="grid-2">
+        <div class="board">
+          <h3>Pines anclados en el lienzo</h3>
+          <svg class="diagram" viewBox="0 0 440 170" role="img" aria-label="Dos pines de comentario anclados a nodos del plano de control.">
+            <rect x="10" y="14" width="246" height="112" rx="12" fill="none" stroke="#57534E" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="3 5"/>
+            <text class="m-type" x="22" y="32">container · Plano de control</text>
+            <rect x="24" y="44" width="104" height="46" rx="8" fill="#E1F3E5" stroke="#15803D" stroke-width="1.5"/>
+            <text class="m-lbl" x="36" y="72">Orquestador</text>
+            <rect x="150" y="44" width="98" height="46" rx="8" fill="#E4EDFD" stroke="#2563EB" stroke-width="1.5"/>
+            <text class="m-lbl" x="162" y="72">Contexto</text>
+            <circle cx="224" cy="40" r="11" fill="#1C1917"/>
+            <text class="m-pin" x="224" y="44" text-anchor="middle">1</text>
+            <circle cx="118" cy="96" r="11" fill="#1C1917"/>
+            <text class="m-pin" x="118" y="100" text-anchor="middle">2</text>
+            <text class="m-type" x="278" y="60">pin anclado al elemento</text>
+            <text class="m-type" x="278" y="78">1 comentario = 1 elemento Comments</text>
+          </svg>
+          <p>Cada pin referencia el elemento anotado; el agente puede leer los comentarios como contexto.</p>
+        </div>
+        <div class="panelish">
+          <div class="tabs" role="tablist" aria-label="Panel derecho">
+            <button type="button" role="tab" aria-selected="false">Agent</button>
+            <button type="button" role="tab" aria-selected="false">Properties</button>
+            <button type="button" role="tab" aria-selected="true">Comments<span class="count">2</span></button>
+          </div>
+          <div class="block">
+            <div class="comment"><span class="pin-num" aria-hidden="true">1</span><span><b>revisión de arquitectura · hace 12 min</b>¿Concepto o componente? El agente lo trata como concept.</span></div>
+            <div class="comment"><span class="pin-num" aria-hidden="true">2</span><span><b>revisión de arquitectura · hace 5 min</b>La propuesta añade la arista de salida hacia el registro.</span></div>
+          </div>
+          <div class="strip">
+            <div class="field"><input id="c-new" name="comment-new" type="text" aria-label="Escribir un comentario anclado a la selección" placeholder="Escribe un comentario anclado a la selección"></div>
+            <button type="button" class="btn">Comentar</button>
+          </div>
+          <p class="note">Visual Review: una mejora sugerida por el agente vuelve al flujo de propuesta.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="tt">
+      <h2 id="tt">Time Travel: historial de la page</h2>
+      <p class="sec-copy">Cada page guarda su historial de escena. Recuperar un estado es reversible: deshacer y rehacer siguen disponibles.</p>
+      <div class="board">
+        <ul class="rows">
+          <li><span class="ver">v4</span><span class="what"><b>Propuesta aceptada · Architect · 4 cambios</b><span>ahora · 14:41 · escena actual</span></span><span class="chip is-accent">actual</span></li>
+          <li><span class="ver">v3</span><span class="what"><b>Auto layout aplicado</b><span>14:32 · 3 elementos movidos</span></span><button type="button" class="btn">Restaurar</button></li>
+          <li><span class="ver">v2</span><span class="what"><b>Propuesta rechazada · Architect</b><span>14:18 · agent action en rejected</span></span><button type="button" class="btn">Restaurar</button></li>
+          <li><span class="ver">v1</span><span class="what"><b>Creación de la page</b><span>14:05 · escena vacía</span></span><button type="button" class="btn">Restaurar</button></li>
+        </ul>
+        <p class="note">En Fase 1 el historial es local; el version history compartido es Fase 3. Una acción aceptada del agente es un paso más del historial y se deshace como cualquier cambio.</p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="link">
+      <h2 id="link">Canvas Linking: enlazar sin fusionar</h2>
+      <p class="sec-copy">Enlazar una page con otro canvas o proyecto es una referencia semántica: un Edge entre contenedores de alto nivel. Cada page conserva su escena JSON.</p>
+      <div class="board">
+        <ul class="rows">
+          <li><span class="ver">page</span><span class="what"><b>Flujo de aprobación</b><span>space:arquitectura-multi-agente</span></span><button type="button" class="btn">Enlazar</button></li>
+          <li><span class="ver">page</span><span class="what"><b>Mapa de agentes</b><span>space:arquitectura-multi-agente</span></span><button type="button" class="btn">Enlazar</button></li>
+          <li><span class="ver">project</span><span class="what"><b>Plataforma</b><span>project:plataforma</span></span><button type="button" class="btn">Enlazar</button></li>
+        </ul>
+        <p class="note">El enlace no copia ni fusiona escenas; la page enlazada queda referenciable como contexto.</p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="exp">
+      <h2 id="exp">Exportar</h2>
+      <p class="sec-copy">PNG, SVG y PDF capturan la capa visual de la page o de la selección. La semántica viaja en la escena JSON, no en el export.</p>
+      <div class="board">
+        <ul class="rows">
+          <li><span class="ver">PNG</span><span class="what"><b>Ráster del viewport o de la selección</b><span>resolución configurable</span></span><button type="button" class="btn">Exportar PNG</button></li>
+          <li><span class="ver">SVG</span><span class="what"><b>Vector de la escena</b><span>formas, texto y conectores</span></span><button type="button" class="btn">Exportar SVG</button></li>
+          <li><span class="ver">PDF</span><span class="what"><b>Documento vectorial de la page</b><span>para imprimir o compartir</span></span><button type="button" class="btn">Exportar PDF</button></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="err">
+      <h2 id="err">Errores y degradación</h2>
+      <p class="sec-copy">Un error nunca aplica cambios parciales a la escena: las escrituras son atómicas sobre la escena JSON.</p>
+      <div class="grid-2">
+        <div class="board">
+          <h3>Error del agente</h3>
+          <div class="strip">
+            <button type="button" class="mic" aria-pressed="false" aria-label="Dictar por voz"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="6" y="2.5" width="4" height="8" rx="2"/><path d="M4 8.5a4 4 0 008 0M8 12.5v2"/></svg></button>
+            <span class="voice is-idle"><i aria-hidden="true"></i>voz · idle</span>
+            <div class="field"><span class="chan" aria-hidden="true">prompt</span><input id="e-agent" name="error-agent" type="text" aria-label="Intención que no se pudo procesar" value="diseña una arquitectura multi-agente con una capa de validación"></div>
+            <button type="button" class="btn">Reintentar</button>
+          </div>
+          <p class="err"><b>error</b>No se pudo generar la propuesta. La escena no cambió: puedes reintentar.</p>
+        </div>
+        <div class="board">
+          <h3>Page sin guardar</h3>
+          <div class="bar">
+            <span class="chip is-rejected">sin guardar</span>
+            <span class="hint">el trabajo en memoria se conserva</span>
+          </div>
+          <div class="bar">
+            <button type="button" class="btn">Reintentar guardado</button>
+            <span class="hint">page:arquitectura-objetivo · escritura atómica</span>
+          </div>
+          <p>Si falla el guardado, la page se marca como no guardada y se ofrece reintentar; la escena en memoria no se toca.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

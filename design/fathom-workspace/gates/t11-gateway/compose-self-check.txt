@@ -1,0 +1,15 @@
+{
+  "cases": 3,
+  "counts": {
+    "declared_cross_front": 0,
+    "undeclared_second_front_refused": 1,
+    "unresolved_axis_refused": 1,
+    "valid_single_front": 0
+  },
+  "errors": [
+    "valid_single_front: E_UNRESOLVED_AXIS: declared path does not exist: design/video/runs/2026-12-15-studio-proof/verdict.md (from design/video/runs/2026-12-15-studio-proof/verdict.md)",
+    "declared_cross_front: E_UNRESOLVED_AXIS: declared path does not exist: design/video/runs/2026-12-15-studio-proof/verdict.md (from design/video/runs/2026-12-15-studio-proof/verdict.md)"
+  ],
+  "failed": 2,
+  "passed": 1
+}

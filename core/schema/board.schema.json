@@ -1,0 +1,497 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fathom.localhost/schema/board.schema.json",
+  "title": "FATHOM board document v0.3",
+  "description": "The board document (board.json) of contract v0.3: the space-level and execution-level entities of the ontology (docs/ai/ontologia-fathom.md) — spaces, derivation links, branches/alternatives, versions, harness adapters, work sessions, agent contexts and results. Scenes stay one file per space; the board ties them together. v0.3 adds batch-anchored versions (ADR 0013: batch_id on versions) and the question/answer channel of work sessions (ADR 0014: state awaiting_input + question/answers). v0.8 T3 adds the agent org chart as ADDITIVE OPTIONAL fields (S3: stored boards stay valid): delegation_links[] (board topology drawn/removed through human-actor operations, never the proposal flow) and handoffs[] (handoffs of work traveling as proposals — pending until a human decision terminalizes them). v0.8 T4 adds the tiered event channel as an ADDITIVE OPTIONAL field (S3): events[] (harness adapters publish events with severity; high interrupts the inbox, low/medium batch into the pulse and expire after a bounded lifetime; an event that requires a change becomes a proposal — actioned with a proposal_id reference, never a silent write). v0.9 T2 adds the scheduler's priority classes as ADDITIVE OPTIONAL fields (S3): handoff.priority / event.priority (the declared speed class realtime|soft|deferred, default soft — the class orders the queue and budgets the deadline; severity still gates the interruption) and the proposal_priorities[] registry (the board-side scheduling class of pending proposals — the scene schema is frozen at 0.5.0, so the proposal record itself cannot carry the class). v0.9 T4 adds the routine ledger as an ADDITIVE OPTIONAL field (S3): routines[] (the MAGMA pattern absorbed — recurring proposal patterns become draft routines promoted after two successful applications; the observation path is the existing proposal flow and the lifecycle is recorded in the command log). Invariants JSON Schema can express (required fields, enums, id patterns, credential_ref as indirect reference) are enforced here; existence, acyclicity and cross-collection integrity are enforced in code (assertBoardIntegrity and the org chart mutators).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "board_id",
+    "schema_version",
+    "spaces",
+    "derivation_links",
+    "branches",
+    "versions",
+    "harness_adapters",
+    "work_sessions",
+    "agent_contexts",
+    "results"
+  ],
+  "properties": {
+    "board_id": { "$ref": "#/$defs/board_id" },
+    "schema_version": { "$ref": "#/$defs/schema_version" },
+    "spaces": { "type": "array", "items": { "$ref": "#/$defs/space" } },
+    "derivation_links": { "type": "array", "items": { "$ref": "#/$defs/derivation_link" } },
+    "branches": { "type": "array", "items": { "$ref": "#/$defs/branch" } },
+    "versions": { "type": "array", "items": { "$ref": "#/$defs/version" } },
+    "harness_adapters": { "type": "array", "items": { "$ref": "#/$defs/harness_adapter" } },
+    "work_sessions": { "type": "array", "items": { "$ref": "#/$defs/work_session" } },
+    "agent_contexts": { "type": "array", "items": { "$ref": "#/$defs/agent_context" } },
+    "results": { "type": "array", "items": { "$ref": "#/$defs/result" } },
+    "delegation_links": { "type": "array", "items": { "$ref": "#/$defs/delegation_link" } },
+    "handoffs": { "type": "array", "items": { "$ref": "#/$defs/handoff" } },
+    "events": { "type": "array", "items": { "$ref": "#/$defs/board_event" } },
+    "proposal_priorities": { "type": "array", "items": { "$ref": "#/$defs/proposal_priority_entry" } },
+    "routines": { "type": "array", "items": { "$ref": "#/$defs/routine" } }
+  },
+  "$defs": {
+    "board_id": {
+      "description": "The single board of a FATHOM workspace.",
+      "const": "board:main"
+    },
+    "schema_version": {
+      "description": "Frozen for v0.3.",
+      "const": "0.3.0"
+    },
+    "batch_id": {
+      "description": "Proposal batch id (ADR 0013): btc:<slug>, lowercase, 1..64 chars after the prefix.",
+      "type": "string",
+      "pattern": "^btc:[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "slug": {
+      "description": "Lowercase slug: letter or digit, then letters, digits, underscores or dashes.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "space_id": {
+      "description": "page:<slug> (primary canvas) or xspace:<slug> (exploration space, ADR 0009).",
+      "type": "string",
+      "pattern": "^(page|xspace):[a-z0-9][a-z0-9_-]*$"
+    },
+    "element_key": {
+      "description": "Short human-facing stable key (ADR 0010).",
+      "type": "string",
+      "pattern": "^[A-Z]{1,2}[0-9]{1,4}$"
+    },
+    "derivation_id": { "type": "string", "pattern": "^drv:[a-z0-9][a-z0-9_-]*$" },
+    "branch_id": { "type": "string", "pattern": "^brn:[a-z0-9][a-z0-9_-]*$" },
+    "version_id": { "type": "string", "pattern": "^ver:[a-z0-9][a-z0-9_-]*$" },
+    "adapter_id": { "type": "string", "pattern": "^adp:[a-z0-9][a-z0-9_-]*$" },
+    "session_id": { "type": "string", "pattern": "^ses:[a-z0-9][a-z0-9_-]*$" },
+    "delegation_link_id": { "type": "string", "pattern": "^dlg:[a-z0-9][a-z0-9_-]*$" },
+    "handoff_id": { "type": "string", "pattern": "^hnd:[a-z0-9][a-z0-9_-]*$" },
+    "event_id": { "type": "string", "pattern": "^evt:[a-z0-9][a-z0-9_-]*$" },
+    "event_kind": {
+      "description": "Event kind (v0.8 T4): evk:<slug>, the relation-type convention (rel:<slug>) — a governed type vocabulary for event kinds.",
+      "type": "string",
+      "pattern": "^evk:[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "priority_class": {
+      "description": "Priority class (v0.9 T2 scheduler): the declared speed class of a piece of work — realtime demands immediate attention, soft is the default working class, deferred may wait. Additive optional field (S3): records without it default to soft (PRIORITY_DEFAULT) and stored boards stay valid. The class is scheduling metadata, never a gate (S4): severity still gates the interruption (v0.8 T4) — the class orders the queue and budgets the deadline.",
+      "type": "string",
+      "enum": ["realtime", "soft", "deferred"]
+    },
+    "proposal_id": {
+      "description": "Proposal id (prp:<slug>) — the scene proposal record identity; the board-side priority registry references it.",
+      "type": "string",
+      "pattern": "^prp:[a-z0-9][a-z0-9_-]*$"
+    },
+    "proposal_priority_entry": {
+      "description": "Proposal priority registry entry (v0.9 T2 scheduler): the board-side scheduling class of a PENDING proposal. The scene schema is frozen at 0.6.0 with additionalProperties: false and the _scene_propose input shape is frozen (S3), so the proposal record itself cannot carry the class; the registry keeps the scene untouched and the class joinable at read time. Additive optional board field (S3): boards without the registry have no proposal classes (every pending proposal defaults to soft) and stored 0.3.0 documents stay valid. Re-setting replaces the entry (latest wins, keyed by proposal_id); the scheduler ignores entries that do not match a pending proposal (a decided proposal keeps its entry as history). Proposal existence and pending state are enforced in code (the _priority_set pre-check — the board store holds no scene data), not here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proposal_id", "priority", "set_at"],
+      "properties": {
+        "proposal_id": { "$ref": "#/$defs/proposal_id" },
+        "priority": { "$ref": "#/$defs/priority_class" },
+        "set_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "routine_id": {
+      "description": "Routine record id (v0.9 T4): rtn:<slug-body>, the same body grammar as the element id under its own prefix (the drv:/dlg:/hnd:/evt: convention).",
+      "type": "string",
+      "pattern": "^rtn:[a-z0-9][a-z0-9_-]*$"
+    },
+    "routine_pattern_key": {
+      "description": "Routine pattern key (v0.9 T4): pat:<segment>[:<segment>]* — colon-separated slug segments naming the recurring EDIT SHAPE a routine observes (routinePatternKeyForProposal derives it deterministically from the decided proposal: pat:relate:<rel_type body>, pat:create:<category>, pat:unrelate:any, pat:<change_kind>:any). Actor and space are deliberately not part of it (a routine that fires once per actor/space is noise, not a pattern — S4: cheap state).",
+      "type": "string",
+      "pattern": "^pat:[a-z0-9][a-z0-9_-]*(:[a-z0-9][a-z0-9_-]*)*$"
+    },
+    "routine": {
+      "description": "Routine record (v0.9 T4 routines + REM): the board-side ledger of recurring proposal patterns — the MAGMA pattern absorbed (recurring proposal patterns become draft routines promoted after two successful applications). Additive optional board field (S3): stored 0.3.0 boards without it stay valid. A routine is born draft on the first observed success and promotes to active at ROUTINE_PROMOTION_THRESHOLD (2); the lifecycle is recorded in the command log (cmd:routine-promoted / cmd:routine-demoted) by the MCP layer. The domain owns the lifecycle pairing (promoted_at is stamped with the promotion and cleared with a demotion); the schema keeps the record structural. Cheap state (S4): records and counts only, no model calls.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["routine_id", "pattern_key", "state", "success_count", "created_at"],
+      "properties": {
+        "routine_id": { "$ref": "#/$defs/routine_id" },
+        "pattern_key": { "$ref": "#/$defs/routine_pattern_key" },
+        "state": { "enum": ["draft", "active"] },
+        "success_count": { "type": "integer", "minimum": 0 },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "promoted_at": { "$ref": "#/$defs/date_time" },
+        "last_success_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "delegation_endpoint": {
+      "description": "Org chart endpoint (v0.8 T3): a harness adapter (adp:<slug>) or a work session (ses:<slug>).",
+      "type": "string",
+      "pattern": "^(adp|ses):[a-z0-9][a-z0-9_-]*$"
+    },
+    "context_id": { "type": "string", "pattern": "^ctx:[a-z0-9][a-z0-9_-]*$" },
+    "result_id": { "type": "string", "pattern": "^res:[a-z0-9][a-z0-9_-]*$" },
+    "non_empty_string": { "type": "string", "minLength": 1 },
+    "date_time": { "type": "string", "format": "date-time" },
+    "credential_ref": {
+      "description": "Indirect credential reference (INV-08): never the secret itself. Form <store>:<name> with store in env|keychain|vault|file.",
+      "type": "string",
+      "pattern": "^(env|keychain|vault|file):[A-Za-z0-9._/-]+$"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "origin"],
+      "properties": {
+        "kind": { "enum": ["human", "agent"] },
+        "origin": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "human_decision": {
+      "description": "Recorded human decision (INV-07/INV-12): only an actor drives terminal states; kept behind branch verdicts and result decisions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "timestamp"],
+      "properties": {
+        "actor": { "$ref": "#/$defs/non_empty_string" },
+        "timestamp": { "$ref": "#/$defs/date_time" },
+        "rationale": { "type": "string" }
+      }
+    },
+    "space": {
+      "description": "A design scope with its own scene (ontology §2.3): primary canvas or exploration child.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["space_id", "kind", "title", "status"],
+      "properties": {
+        "space_id": { "$ref": "#/$defs/space_id" },
+        "kind": { "enum": ["primary", "exploration"] },
+        "parent_space_id": { "$ref": "#/$defs/space_id" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "status": { "enum": ["open", "closed", "discarded", "incorporated"] },
+        "key_scope": { "$ref": "#/$defs/non_empty_string" }
+      },
+      "if": { "properties": { "kind": { "const": "exploration" } }, "required": ["kind"] },
+      "then": { "required": ["space_id", "kind", "parent_space_id", "title", "status"] }
+    },
+    "derivation_link": {
+      "description": "Origin link (ADR 0009, INV-10): ties an exploration space to the concrete parent elements it derives from. Direction: from_space_id (exploration child) -> to_space_id (parent).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["derivation_id", "from_space_id", "to_space_id", "to_element_keys", "label"],
+      "properties": {
+        "derivation_id": { "$ref": "#/$defs/derivation_id" },
+        "from_space_id": { "$ref": "#/$defs/space_id" },
+        "to_space_id": { "$ref": "#/$defs/space_id" },
+        "to_element_keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/element_key" }
+        },
+        "label": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "branch": {
+      "description": "Line of evolution of a space from a base version; alternatives carry alternative_of and an optional verdict (ontology §2.8-2.9).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branch_id", "space_id", "status", "label"],
+      "properties": {
+        "branch_id": { "$ref": "#/$defs/branch_id" },
+        "space_id": { "$ref": "#/$defs/space_id" },
+        "base_version_id": { "$ref": "#/$defs/version_id" },
+        "status": { "enum": ["active", "archived", "discarded"] },
+        "label": { "$ref": "#/$defs/non_empty_string" },
+        "alternative_of": { "type": "string", "minLength": 1 },
+        "verdict": { "enum": ["kept", "discarded", "promoted"] },
+        "decision": { "$ref": "#/$defs/human_decision" }
+      }
+    },
+    "version": {
+      "description": "Immutable snapshot of a space scene (ontology §2.7, INV-17): restoring creates a new version. v0.3 (ADR 0013): a version may be anchored to the proposal batch that produced it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version_id", "space_id", "branch_id", "author", "timestamp"],
+      "properties": {
+        "version_id": { "$ref": "#/$defs/version_id" },
+        "space_id": { "$ref": "#/$defs/space_id" },
+        "branch_id": { "$ref": "#/$defs/branch_id" },
+        "parent_version_id": { "$ref": "#/$defs/version_id" },
+        "author": { "$ref": "#/$defs/non_empty_string" },
+        "timestamp": { "$ref": "#/$defs/date_time" },
+        "label": { "type": "string" },
+        "batch_id": { "$ref": "#/$defs/batch_id" }
+      }
+    },
+    "harness_adapter": {
+      "description": "Pluggable agent harness adapter (ADR 0011, ontology §2.11): a frontier inside the Agent Engine, never a new engine. credential_ref is an indirect reference, never the secret (INV-08).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter_id", "kind", "endpoint", "capabilities", "owner", "permissions"],
+      "properties": {
+        "adapter_id": { "$ref": "#/$defs/adapter_id" },
+        "kind": { "enum": ["mcp", "acp", "a2a", "http", "cli", "sdk"] },
+        "endpoint": { "$ref": "#/$defs/non_empty_string" },
+        "capabilities": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "owner": { "$ref": "#/$defs/non_empty_string" },
+        "permissions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "credential_ref": { "$ref": "#/$defs/credential_ref" }
+      }
+    },
+    "session_question": {
+      "description": "The open question of the notify/question/review channel (ADR 0014): what the session asks while awaiting_input.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt", "asked_at"],
+      "properties": {
+        "prompt": { "$ref": "#/$defs/non_empty_string" },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "asked_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "session_answer": {
+      "description": "One answered question of the notify/question/review channel (ADR 0014): append-only history.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt", "answer", "answered_at"],
+      "properties": {
+        "prompt": { "$ref": "#/$defs/non_empty_string" },
+        "answer": { "$ref": "#/$defs/non_empty_string" },
+        "answered_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "steer_entry": {
+      "description": "One queued mid-run steering instruction (v0.6 T2, odd/tasks/fathom-core-v0.6.md): what the operator tells a running session while it runs. Additive board field (S3): optional on work_session, so stored 0.3.0 documents stay valid.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instruction", "queued_at"],
+      "properties": {
+        "instruction": { "$ref": "#/$defs/non_empty_string" },
+        "queued_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "variant_request": {
+      "description": "Candidate-variant set request (v0.6 T3 crazy 8s, odd/tasks/fathom-core-v0.6.md): the semantic scope and count a running session was asked to spin into candidate variations. A record, never a design write (S4, ADR 0005/0014): candidate content reaches a scene only through a proposal and a human decision. Additive board field (S3): optional on work_session, so stored 0.3.0 documents stay valid; a re-request replaces it (latest wins).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope_keys", "count", "requested_at"],
+      "properties": {
+        "scope_keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/element_key" }
+        },
+        "count": { "type": "integer", "minimum": 2, "maximum": 8 },
+        "requested_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "work_session": {
+      "description": "A concrete execution launched over a scope of elements through a harness adapter (ontology §2.10): keeps the adapter snapshot (INV-09), never mutates the design (INV-06). v0.3 (ADR 0014): state awaiting_input carries the open question; answers are append-only history. v0.6 (T2): the additive optional steer_queue[] carries mid-run steering instructions queued while the session runs. v0.6 (T3): the additive optional variant_request records the crazy-8s candidate-variant set request (scope + count) the session was asked to spin into variations.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "harness_adapter_id",
+        "adapter_snapshot",
+        "originating_space_id",
+        "scope_keys",
+        "goal",
+        "state",
+        "context_id",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "session_id": { "$ref": "#/$defs/session_id" },
+        "harness_adapter_id": { "$ref": "#/$defs/adapter_id" },
+        "adapter_snapshot": { "$ref": "#/$defs/harness_adapter" },
+        "originating_space_id": { "$ref": "#/$defs/space_id" },
+        "scope_keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/element_key" }
+        },
+        "goal": { "$ref": "#/$defs/non_empty_string" },
+        "state": { "enum": ["requested", "running", "awaiting_input", "completed", "failed", "cancelled"] },
+        "context_id": { "$ref": "#/$defs/context_id" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" },
+        "question": { "$ref": "#/$defs/session_question" },
+        "answers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/session_answer" }
+        },
+        "steer_queue": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/steer_entry" }
+        },
+        "variant_request": { "$ref": "#/$defs/variant_request" }
+      }
+    },
+    "context_relation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_element_id"],
+      "properties": {
+        "target_element_id": { "$ref": "#/$defs/element_id" },
+        "target_key": { "$ref": "#/$defs/element_key" },
+        "relation": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "context_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["element_id"],
+      "properties": {
+        "element_id": { "$ref": "#/$defs/element_id" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "title": { "type": "string" }
+      }
+    },
+    "context_comment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["element_id"],
+      "properties": {
+        "element_id": { "$ref": "#/$defs/element_id" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "body": { "type": "string" }
+      }
+    },
+    "element_id": {
+      "description": "Opaque internal storage identity of a semantic element.",
+      "type": "string",
+      "pattern": "^el:[a-z0-9][a-z0-9_-]*$"
+    },
+    "context_included_element": {
+      "description": "Semantic identity of one context element (ontology §2.13): what travels. Never geometry, coordinates, styles, pixels or viewport (INV-14); never secrets (INV-08).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["element_id", "category", "semantic_type", "title"],
+      "properties": {
+        "element_id": { "$ref": "#/$defs/element_id" },
+        "key": { "$ref": "#/$defs/element_key" },
+        "category": { "enum": ["nodes", "edges", "containers", "documents", "media", "agent_actions", "comments"] },
+        "semantic_type": { "$ref": "#/$defs/non_empty_string" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "relations": { "type": "array", "items": { "$ref": "#/$defs/context_relation" } },
+        "containers": { "type": "array", "items": { "$ref": "#/$defs/context_ref" } },
+        "references": { "type": "array", "items": { "$ref": "#/$defs/context_ref" } },
+        "comments": { "type": "array", "items": { "$ref": "#/$defs/context_comment" } },
+        "derivation_origin": { "type": "boolean" }
+      }
+    },
+    "agent_context": {
+      "description": "Resolved, bounded semantic context handed to an agent or harness (ontology §2.13): selected elements, relations, containers, referenced Documents/Media, anchored comments, derivation lineage. Semantic only, secret-free.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["context_id", "space_id", "scope_keys", "included", "excluded", "redaction_policy", "provenance"],
+      "properties": {
+        "context_id": { "$ref": "#/$defs/context_id" },
+        "space_id": { "$ref": "#/$defs/space_id" },
+        "scope_keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/element_key" }
+        },
+        "included": { "type": "array", "items": { "$ref": "#/$defs/context_included_element" } },
+        "excluded": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "redaction_policy": { "$ref": "#/$defs/non_empty_string" },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      }
+    },
+    "result": {
+      "description": "What a work session returns (ontology §2.12): never mutates the design by itself (INV-06); acceptance is a human decision and design integration still goes through an accepted proposal.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result_id", "session_id", "kind", "summary", "artifact_refs", "state"],
+      "properties": {
+        "result_id": { "$ref": "#/$defs/result_id" },
+        "session_id": { "$ref": "#/$defs/session_id" },
+        "kind": { "enum": ["code", "files", "document", "decision", "report"] },
+        "summary": { "$ref": "#/$defs/non_empty_string" },
+        "artifact_refs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/non_empty_string" }
+        },
+        "state": { "enum": ["returned", "accepted", "changes_requested", "discarded"] },
+        "recorded_at": { "$ref": "#/$defs/date_time" },
+        "decision": { "$ref": "#/$defs/human_decision" }
+      }
+    },
+    "delegation_link": {
+      "description": "Delegation link (v0.8 T3 agent org chart): board TOPOLOGY, not scene content — a drawn edge between two org chart members (adapter or session) saying who works with whom. Drawn/removed through a human-actor operation (the _adapter_add/_adapter_remove convention), NEVER through the proposal flow: ADR 0005 gates scene content and board design writes, while the adapter registry is direct human-actor board state. Additive optional board field (S3): stored 0.3.0 boards without it stay valid. Endpoint existence is enforced in code (the org chart mutators), not here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["link_id", "from", "to", "created_at"],
+      "properties": {
+        "link_id": { "$ref": "#/$defs/delegation_link_id" },
+        "from": { "$ref": "#/$defs/delegation_endpoint" },
+        "to": { "$ref": "#/$defs/delegation_endpoint" },
+        "kind": { "$ref": "#/$defs/non_empty_string" },
+        "created_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
+    "handoff": {
+      "description": "Handoff of work (v0.8 T3 agent org chart): a proposal that one org chart member hands work (scope + goal) to another. Travels through the proposal→decision discipline (the board-level twin of the results discipline): pending is the draft side, only a human decision terminalizes it (accepted/rejected, with the recorded decision, INV-07). The lifecycle is recorded in the command log (cmd:handoff-proposed / -accepted / -rejected). Additive optional board field (S3): stored 0.3.0 boards without it stay valid. Decided handoffs are historical records whose endpoints may outlive them; pending handoffs and all delegation links always resolve (the removeAdapter cascade keeps the invariant). v0.9 T2: the additive optional priority field carries the declared speed class (realtime|soft|deferred, default soft — PRIORITY_DEFAULT); only pending handoffs are scheduled and only pending handoffs can be re-classed (the _priority_set tool / the domain setPriority; the lifecycle is recorded in the command log as cmd:priority-set).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handoff_id", "from", "to", "scope", "goal", "state", "proposed_at"],
+      "properties": {
+        "handoff_id": { "$ref": "#/$defs/handoff_id" },
+        "from": { "$ref": "#/$defs/delegation_endpoint" },
+        "to": { "$ref": "#/$defs/delegation_endpoint" },
+        "scope": { "$ref": "#/$defs/non_empty_string" },
+        "goal": { "$ref": "#/$defs/non_empty_string" },
+        "state": { "enum": ["pending", "accepted", "rejected"] },
+        "proposed_at": { "$ref": "#/$defs/date_time" },
+        "decided_at": { "$ref": "#/$defs/date_time" },
+        "decision": { "$ref": "#/$defs/human_decision" },
+        "priority": { "$ref": "#/$defs/priority_class" }
+      }
+    },
+    "board_event": {
+      "description": "Board event (v0.8 T4 tiered event channel): what a harness adapter publishes with severity; the board routes it by tier — high events are born open (they interrupt the _inbox_list decision queue until actioned), low/medium events are born batched (they batch into the _board_pulse events dimension and expire after a bounded lifetime, a state transition — cheap, no model calls). An event that requires a change becomes a proposal through the existing _scene_propose discipline: state actioned carries the proposal_id reference (never a silent write, ADR 0005). The lifecycle is recorded in the command log (cmd:event-published / cmd:event-actioned / cmd:event-expired). Additive optional board field (S3): stored 0.3.0 boards without it stay valid. Events are historical records: like decided handoffs, their adapter reference may outlive the adapter (no cascade on adapter removal). Adapter existence is enforced in code (the publish mutator), not here. v0.9 T2: the additive optional priority field carries the declared speed class (realtime|soft|deferred, default soft — PRIORITY_DEFAULT); the class never changes the routing tier (severity gates the interruption — a high event stays open whatever its class); only open/batched events are scheduled and only they can be re-classed (the _priority_set tool / the domain setPriority; the lifecycle is recorded in the command log as cmd:priority-set).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "adapter_id", "severity", "kind", "summary", "published_at", "state"],
+      "properties": {
+        "event_id": { "$ref": "#/$defs/event_id" },
+        "adapter_id": { "$ref": "#/$defs/adapter_id" },
+        "severity": { "enum": ["low", "medium", "high"] },
+        "kind": { "$ref": "#/$defs/event_kind" },
+        "summary": {
+          "description": "Bounded human-facing summary: non-empty after trim; the 500-code-point bound (EVENT_SUMMARY_MAX) is enforced in the domain (code points, not UTF-16 units — the handoff scope/goal precedent).",
+          "type": "string",
+          "minLength": 1
+        },
+        "space_id": { "$ref": "#/$defs/space_id" },
+        "published_at": { "$ref": "#/$defs/date_time" },
+        "state": { "enum": ["open", "batched", "expired", "actioned"] },
+        "proposal_id": {
+          "description": "The proposal the event became (present only when state is actioned — the event→proposal reference). v0.10 T3 (C3): the if/then is tightened with an else-clause — proposal_id is FORBIDDEN on non-actioned events (a contract fix within 0.3.0, no version bump; no valid producer writes the forbidden combination: publishEvent never sets proposal_id and actionEvent sets state + proposal_id atomically).",
+          "type": "string",
+          "minLength": 1
+        },
+        "priority": { "$ref": "#/$defs/priority_class" }
+      },
+      "if": { "properties": { "state": { "const": "actioned" } }, "required": ["state"] },
+      "then": { "required": ["event_id", "adapter_id", "severity", "kind", "summary", "published_at", "state", "proposal_id"] },
+      "else": { "not": { "required": ["proposal_id"] } }
+    }
+  }
+}

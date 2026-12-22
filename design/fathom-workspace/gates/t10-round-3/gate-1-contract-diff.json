@@ -1,0 +1,70 @@
+{
+  "tokens": {
+    "colors": {
+      "added": [
+        "i-key",
+        "i-key-bg",
+        "i-explore",
+        "i-explore-soft",
+        "i-explore-ink",
+        "i-run",
+        "i-run-soft",
+        "i-run-ink"
+      ],
+      "removed": [],
+      "modified": []
+    },
+    "typography": {
+      "added": [],
+      "removed": [],
+      "modified": []
+    },
+    "rounded": {
+      "added": [],
+      "removed": [],
+      "modified": []
+    },
+    "spacing": {
+      "added": [],
+      "removed": [],
+      "modified": []
+    },
+    "components": {
+      "added": [
+        "i-key-chip",
+        "i-key-pending",
+        "i-level-mark",
+        "i-exploration-rail",
+        "i-exploration-chip",
+        "i-exploration-space",
+        "i-branch",
+        "i-consolidation",
+        "i-session-rail",
+        "i-harness-chip",
+        "i-session-card",
+        "i-session-state",
+        "i-context-preview",
+        "i-result-card"
+      ],
+      "removed": [],
+      "modified": []
+    }
+  },
+  "findings": {
+    "before": {
+      "errors": 0,
+      "warnings": 0,
+      "infos": 1
+    },
+    "after": {
+      "errors": 0,
+      "warnings": 0,
+      "infos": 1
+    },
+    "delta": {
+      "errors": 0,
+      "warnings": 0
+    }
+  },
+  "regression": false
+}

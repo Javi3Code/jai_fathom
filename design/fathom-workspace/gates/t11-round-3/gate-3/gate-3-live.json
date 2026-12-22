@@ -1,0 +1,80 @@
+{
+ "gate": "gate 3 (live, headless)",
+ "tool": "chrome-devtools-mcp@1.15.0 (npx cache bin)",
+ "driver": "scratch stdio JSON-RPC client in session TMPDIR; local node static server on 127.0.0.1",
+ "noiseControls": {
+  "device": "desktop",
+  "viewport": "1280x720",
+  "includePreservedMessages": false,
+  "lighthouseMode": "snapshot"
+ },
+ "serverStaticPort": 52143,
+ "pages": {
+  "index.html": {
+   "url": "http://127.0.0.1:52143/index.html",
+   "new_page": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:52143/index.html) [selected]\n## Console errors during this call\nmsgid=1 [error] Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)",
+   "list_pages": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:52143/index.html) [selected]",
+   "pageId": 2,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:52143/index.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 26\nFailed: 0\nTotal timing: 1185ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpKuFdFG/gaFoDViy/chrome-devtools-mcp-LGpLHZ/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpKuFdFG/gaFoDViy/chrome-devtools-mcp-P9PInv/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n{\"lang\":\"es\",\"title\":\"FATHOM · Direcciones visuales del espacio de pensamiento\",\"viewport\":\"width=device-width, initial-scale=1\",\"reducedMotionBlock\":true,\"inputCount\":0,\"orphanedInputs\":0,\"contrast\":{\"measured\":15,\"fails\":0,\"minRatio\":6.96,\"minPair\":\"RECOMENDADA · DIRECCIÓN INSTRUMENTO HIPER ÁGIL,  :: rgb(90, 200, 176) on rgb(18, 48, 43)\"},\"targets\":14,\"under48\":[],\"docOverflow\":0,\"containerOverflows\":0,\"infiniteAnimations\":0,\"h1Opacity\":\"1\",\"typeSizes\":[13,15,20,32],\"smallText\":0,\"dialogs\":0,\"headings\":32}\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n{\"lang\":\"es\",\"title\":\"FATHOM · Direcciones visuales del espacio de pensamiento\",\"viewport\":\"width=device-width, initial-scale=1\",\"reducedMotionBlock\":true,\"inputCount\":0,\"orphanedInputs\":0,\"contrast\":{\"measured\":15,\"fails\":0,\"minRatio\":6.96,\"minPair\":\"RECOMENDADA · DIRECCIÓN INSTRUMENTO HIPER ÁGIL,  :: rgb(90, 200, 176) on rgb(18, 48, 43)\"},\"targets\":14,\"under48\":[],\"docOverflow\":0,\"containerOverflows\":0,\"infiniteAnimations\":0,\"h1Opacity\":\"1\",\"typeSizes\":[13,15,20,32],\"smallText\":0,\"dialogs\":0,\"headings\":32}\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=1_0 RootWebArea \"FATHOM · Direcciones visuales del espacio de pensamiento\" url=\"http://127.0.0.1:52143/index.html\"\n  uid=1_1 banner\n    uid=1_2 \"FATHOM · Instrumento · direcciones visuales\"\n    uid=1_3 heading \"Instrumento Hiper Ágil: el teclado como puerta principal del lienzo\" level=\"1\"\n  uid=1_4 \"El instrumento de siempre, ahora con paleta Cmd+K, dos teclas sobre la ",
+   "screenshot": "/Users/javitxy/workspaces/ai_suite/jai_org_tools/jai_fathom/design/fathom-workspace/gates/t11-round-3/gate-3/index.png",
+   "tab_landed": "focused url=\"http://127.0.0.1:52143/13-instrumento-agil.html\""
+  },
+  "13-instrumento-agil.html": {
+   "url": "http://127.0.0.1:52143/13-instrumento-agil.html",
+   "new_page": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:52143/index.html)\n3: FATHOM · Instrumento Hiper Ágil · paleta, dos t... (http://127.0.0.1:52143/13-instrumento-agil.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:52143/index.html)\n3: FATHOM · Instrumento Hiper Ágil · paleta, dos t... (http://127.0.0.1:52143/13-instrumento-agil.html) [selected]",
+   "pageId": 3,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:52143/13-instrumento-agil.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 31\nFailed: 0\nTotal timing: 1205.6799999999998ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpKuFdFG/gaFoDViy/chrome-devtools-mcp-Tk9emK/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpKuFdFG/gaFoDViy/chrome-devtools-mcp-6T5HAz/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n{\"lang\":\"es\",\"title\":\"FATHOM · Instrumento Hiper Ágil · paleta, dos teclas y proceso visible\",\"viewport\":\"width=device-width, initial-scale=1\",\"reducedMotionBlock\":true,\"inputCount\":2,\"orphanedInputs\":0,\"contrast\":{\"measured\":55,\"fails\":0,\"minRatio\":5.84,\"minPair\":\"Abrir sesión completa :: rgb(18, 11, 46) on rgb(143, 124, 255)\"},\"targets\":37,\"under48\":[],\"docOverflow\":0,\"containerOverflows\":0,\"infiniteAnimations\":0,\"h1Opacity\":\"1\",\"typeSizes\":[13,15,20,32],\"smallText\":0,\"dialogs\":1,\"headings\":8}\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n{\"lang\":\"es\",\"title\":\"FATHOM · Instrumento Hiper Ágil · paleta, dos teclas y proceso visible\",\"viewport\":\"width=device-width, initial-scale=1\",\"reducedMotionBlock\":true,\"inputCount\":2,\"orphanedInputs\":0,\"contrast\":{\"measured\":55,\"fails\":0,\"minRatio\":5.84,\"minPair\":\"Abrir sesión completa :: rgb(18, 11, 46) on rgb(143, 124, 255)\"},\"targets\":37,\"under48\":[],\"docOverflow\":0,\"containerOverflows\":0,\"infiniteAnimations\":0,\"h1Opacity\":\"1\",\"typeSizes\":[13,15,20,32],\"smallText\":0,\"dialogs\":1,\"headings\":8}\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=3_0 RootWebArea \"FATHOM · Instrumento Hiper Ágil · paleta, dos teclas y proceso visible\" url=\"http://127.0.0.1:52143/13-instrumento-agil.html\"\n  uid=3_1 banner\n    uid=3_2 link \"FATHOM · direcciones\" url=\"http://127.0.0.1:52143/index.html\"\n    uid=3_4 heading \"Instrumento Hiper Ágil: el teclado como puerta principal\" level=\"1\"\n    uid=3_5 \"Paleta Cmd+K, dos teclas sobre",
+   "screenshot": "/Users/javitxy/workspaces/ai_suite/jai_org_tools/jai_fathom/design/fathom-workspace/gates/t11-round-3/gate-3/13-instrumento-agil.png",
+   "tab_landed": "focused url=\"http://127.0.0.1:52143/index.html\""
+  },
+  "14-estados.html": {
+   "url": "http://127.0.0.1:52143/14-estados.html",
+   "new_page": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:52143/index.html)\n3: FATHOM · Instrumento Hiper Ágil · paleta, dos t... (http://127.0.0.1:52143/13-instrumento-agil.html)\n4: FATHOM · Instrumento Hiper Ágil · Galería de es... (http://127.0.0.1:52143/14-estados.html) [selected]",
+   "list_pages": "## Pages\n1: about:blank\n2: FATHOM · Direcciones visuales del espacio de pe... (http://127.0.0.1:52143/index.html)\n3: FATHOM · Instrumento Hiper Ágil · paleta, dos t... (http://127.0.0.1:52143/13-instrumento-agil.html)\n4: FATHOM · Instrumento Hiper Ágil · Galería de es... (http://127.0.0.1:52143/14-estados.html) [selected]",
+   "pageId": 4,
+   "lighthouse_raw": "## Lighthouse audit results\nMode: snapshot\nDevice: desktop\nURL: http://127.0.0.1:52143/14-estados.html\n### Category scores\n- Accessibility: 100 (accessibility)\n- Best Practices: 100 (best-practices)\n- SEO: 100 (seo)\n- Agentic Browsing: 100 (agentic-browsing)\n### Audit summary\nPassed: 30\nFailed: 0\nTotal timing: 1196.54ms\n### Reports\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpKuFdFG/gaFoDViy/chrome-devtools-mcp-LLg5H9/report.json\n- /var/folders/4g/9022lncs76v3v36wn__n5pyh0000gn/T/gpKuFdFG/gaFoDViy/chrome-devtools-mcp-VokQ5L/report.html",
+   "console_issues": "## Console messages\n<no console messages found>",
+   "probe": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Script ran on page and returned:\n```json\n{\"lang\":\"es\",\"title\":\"FATHOM · Instrumento Hiper Ágil · Galería de estados\",\"viewport\":\"width=device-width, initial-scale=1\",\"reducedMotionBlock\":true,\"inputCount\":0,\"orphanedInputs\":0,\"contrast\":{\"measured\":60,\"fails\":0,\"minRatio\":5.22,\"minPair\":\"failed :: rgb(139, 150, 165) on rgb(28, 36, 46)\"},\"targets\":19,\"under48\":[],\"docOverflow\":0,\"containerOverflows\":0,\"infiniteAnimations\":0,\"h1Opacity\":\"1\",\"typeSizes\":[13,15,20,32],\"smallText\":0,\"dialogs\":0,\"headings\":9}\n```"
+     }
+    ],
+    "structuredContent": {
+     "message": "Script ran on page and returned:\n```json\n{\"lang\":\"es\",\"title\":\"FATHOM · Instrumento Hiper Ágil · Galería de estados\",\"viewport\":\"width=device-width, initial-scale=1\",\"reducedMotionBlock\":true,\"inputCount\":0,\"orphanedInputs\":0,\"contrast\":{\"measured\":60,\"fails\":0,\"minRatio\":5.22,\"minPair\":\"failed :: rgb(139, 150, 165) on rgb(28, 36, 46)\"},\"targets\":19,\"under48\":[],\"docOverflow\":0,\"containerOverflows\":0,\"infiniteAnimations\":0,\"h1Opacity\":\"1\",\"typeSizes\":[13,15,20,32],\"smallText\":0,\"dialogs\":0,\"headings\":9}\n```"
+    }
+   },
+   "snapshot_head": "## Latest page snapshot\nuid=5_0 RootWebArea \"FATHOM · Instrumento Hiper Ágil · Galería de estados\" url=\"http://127.0.0.1:52143/14-estados.html\"\n  uid=5_1 banner\n    uid=5_2 link \"FATHOM · direcciones\" url=\"http://127.0.0.1:52143/index.html\"\n    uid=5_4 heading \"Instrumento Hiper Ágil: galería de estados\" level=\"1\"\n    uid=5_5 \"Ocho estados del capa hiper ágil sobre el mismo ADN del instrumento.\"\n ",
+   "screenshot": "/Users/javitxy/workspaces/ai_suite/jai_org_tools/jai_fathom/design/fathom-workspace/gates/t11-round-3/gate-3/14-estados.png",
+   "tab_landed": "focused url=\"http://127.0.0.1:52143/index.html\""
+  }
+ }
+}

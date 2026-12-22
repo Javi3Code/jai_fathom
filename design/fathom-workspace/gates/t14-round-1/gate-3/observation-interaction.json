@@ -1,0 +1,53 @@
+{
+ "tool": "chrome-devtools-mcp@1.15.0",
+ "note": "scripted clicks + state reads; observation of the inline script, not a gate rule",
+ "pages": {
+  "17-navy-hud-glass.html": {
+   "initialTick": "true",
+   "afterLensOff": {
+    "pressed": "false",
+    "railOpacity": "1"
+   },
+   "afterLensOn": {
+    "pressed": "true",
+    "railOpacity": "1"
+   },
+   "afterSolid": {
+    "topbarBackdrop": "none",
+    "topbarBg": "rgb(27, 38, 55)"
+   },
+   "afterAccept": {
+    "proposalClass": "proposal is-accepted"
+   },
+   "afterSlider100": {
+    "state": "draft 0% · crystal 100%"
+   },
+   "afterReplay": {
+    "slider": "100",
+    "state": "draft 0% · crystal 100%"
+   },
+   "afterRoutine": {
+    "chipClass": "bank-chip is-crystal",
+    "outText": "cristalizada"
+   },
+   "afterConfirm": {
+    "label": "Confirmado",
+    "disabled": true,
+    "out": "cristalizada"
+   },
+   "afterIsolate": {
+    "focused": 1,
+    "dimmedOpacity": "0.22"
+   },
+   "afterBudget40": {
+    "out": "40 min · mirando el diseño no cambia",
+    "read": "presupuesto realtime 40 min"
+   },
+   "afterPalFilter": {
+    "visible": 1,
+    "status": "1 comando visible"
+   }
+  }
+ },
+ "consoleIssues": "## Console messages\n<no console messages found>"
+}

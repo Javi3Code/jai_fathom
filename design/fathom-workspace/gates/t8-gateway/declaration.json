@@ -1,0 +1,43 @@
+{
+  "brief": "Iterate FATHOM's visual design to a much simpler, modern, futuristic, agile direction for the agent and the human who wants to see and iterate fast, with spectacular features (T8, S12); deliverable under design/fathom-workspace/ of jai_fathom.",
+  "declared_deliverables": 1,
+  "deliverables": [
+    {
+      "front": "ui-web",
+      "description": "Instrumento direction artboards, restated state gallery and gate records",
+      "path": "design/fathom-workspace/verdict-t8.md"
+    }
+  ],
+  "fronts": {
+    "ui-web": {
+      "refs": [],
+      "roles": [
+        "design/ui_design_agents/agents/design-agents.md"
+      ],
+      "skills": [
+        "design/ui_design_agents/.agents/skills/design-agents/SKILL.md"
+      ],
+      "gates": [
+        {
+          "gate": 1,
+          "class": "script",
+          "command": "npx -y @google/design.md@0.4.0 lint DESIGN.md"
+        },
+        {
+          "gate": 2,
+          "class": "script",
+          "command": "npx -y modern-web-guidance@latest legacy-scan <source paths> --json"
+        },
+        {
+          "gate": 3,
+          "class": "headless",
+          "command": "chrome-devtools-mcp"
+        }
+      ]
+    }
+  },
+  "agent_artifact": {
+    "name": "design-ui-web",
+    "path": "design/.agents/skills/design-full/agents/design-ui-web.md"
+  }
+}

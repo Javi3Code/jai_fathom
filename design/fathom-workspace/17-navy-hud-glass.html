@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Navy HUD Glass · dirección T14</title>
+<meta name="description" content="Dirección visual T14 de FATHOM: el lienzo semántico es un node-graph cyan con núcleo ámbar activado y el chrome es vidrio navy con telemetría HUD. Tres marcos de 1440x900.">
+<style>
+:root{
+  --n-base:#0A1628; --n-surface:#0D1B2E; --n-well:#16213E;
+  --n-ink:#E8F1F8; --n-muted:#9FB3C8; --n-key:#C6D7E6;
+  --n-cyan:#22D3EE; --n-cyan-dim:#67E8F9; --n-glow-cyan:#0E3A46;
+  --n-amber:#F59E0B; --n-amber-ink:#FCD34D; --n-amber-soft:#2B1D07;
+  --n-glass-regular:#1B2637; --n-glass-side:#202B3D; --n-glass-clear:#081120; --n-glass-amber:#2B2924;
+  --n-hairline:#1E4456;
+  --fs-body:15px; --fs-small:13px; --fs-label:13px; --fs-h:22px; --fs-h1:30px; --fs-lede:16px; --fs-gauge:26px; --fs-icon:18px;
+  --r-card:18px; --r-chip:12px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--n-base);color:var(--n-ink);font:var(--fs-body)/1.5 var(--sans);}
+.page{max-width:1480px;margin:0 auto;padding:32px 20px 64px;}
+h1{font-size:var(--fs-h1);letter-spacing:-.03em;margin:0 0 6px;}
+.lede{color:var(--n-muted);max-width:70ch;margin:0 0 28px;font-size:var(--fs-lede);}
+h2{font-size:var(--fs-h);margin:40px 0 12px;letter-spacing:-.02em;}
+.note{color:var(--n-muted);font-size:var(--fs-small);max-width:80ch;}
+.frame{position:relative;width:100%;max-width:1440px;height:900px;margin:0 auto 8px;border-radius:22px;overflow:hidden;
+  background:radial-gradient(1200px 600px at 70% -10%, #12233C 0%, var(--n-base) 55%);
+  box-shadow:0 24px 64px rgb(2 6 16/.6), inset 0 0 0 1px rgb(103 232 249/.10);}
+.stage{position:absolute;inset:0;}
+/* ---------- glass recipe (navy edition) ---------- */
+.glass{background:linear-gradient(160deg,rgb(255 255 255/.08),rgb(255 255 255/.04)),var(--n-glass-regular);
+  backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);
+  border:1px solid rgb(103 232 249/.22);border-radius:var(--r-card);
+  box-shadow:0 8px 32px rgb(2 8 20/.5), inset 0 1px 0 rgb(255 255 255/.10);}
+.glass--clear{background:rgb(4 10 20/.35);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);border-color:rgb(103 232 249/.18);}
+.glass--amber{background:linear-gradient(160deg,rgb(245 158 11/.10),rgb(245 158 11/.04)),var(--n-glass-amber);border-color:rgb(245 158 11/.38);}
+@supports not (backdrop-filter:blur(1px)){
+  .glass{background:var(--n-glass-regular)} .glass--clear{background:var(--n-glass-clear)} .glass--amber{background:var(--n-glass-amber)}
+}
+@media (prefers-reduced-transparency:reduce){
+  .glass{background:var(--n-glass-side);backdrop-filter:none;-webkit-backdrop-filter:none}
+  .glass--clear{background:var(--n-glass-clear)} .glass--amber{background:var(--n-glass-amber)}
+}
+@media (prefers-contrast:more){
+  .glass{border-color:rgb(103 232 249/.5)} .glass--clear{background:var(--n-surface)}
+}
+/* ---------- chrome ---------- */
+.topbar{position:absolute;left:24px;right:24px;top:20px;height:56px;display:flex;align-items:center;gap:14px;padding:0 16px;z-index:30;}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:var(--fs-label);color:var(--n-ink);}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--n-cyan);box-shadow:0 0 10px var(--n-cyan);}
+.crumb{color:var(--n-muted);font-family:var(--mono);font-size:var(--fs-label);}
+.spacer{flex:1}
+.seg{display:flex;gap:6px;background:var(--n-well);border-radius:999px;padding:4px;box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);}
+.seg button{min-height:48px;min-width:48px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--n-muted);font:var(--fs-label) var(--sans);cursor:pointer;}
+.seg button[aria-pressed="true"]{background:var(--n-cyan);color:#06222B;font-weight:600;}
+.chip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);}
+.chip .pd{width:8px;height:8px;border-radius:50%;background:var(--n-cyan);}
+.chip--amber{box-shadow:inset 0 0 0 1px rgb(245 158 11/.4);color:var(--n-amber-ink);}
+.chip--amber .pd{background:var(--n-amber);}
+.sidebar{position:absolute;left:24px;top:92px;bottom:150px;width:240px;padding:16px;z-index:20;display:flex;flex-direction:column;gap:8px;}
+.side-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.08em;margin:0 0 4px;}
+.side-item{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:0 12px;border-radius:var(--r-chip);background:var(--n-well);color:var(--n-key);font-size:var(--fs-small);box-shadow:inset 0 0 0 1px rgb(103 232 249/.10);}
+.side-item[aria-current="true"]{box-shadow:inset 0 0 0 1px rgb(34 211 238/.55);color:var(--n-cyan-dim);}
+.side-item .tag{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);}
+.canvas{position:absolute;left:288px;right:388px;top:92px;bottom:150px;z-index:10;}
+.nodegraph{position:absolute;inset:0 0 116px 0;width:100%;height:calc(100% - 116px);}
+.hud-tag{font-family:var(--mono);font-size:var(--fs-label);}
+.orgrail{position:absolute;left:0;right:0;top:0;height:64px;display:flex;align-items:center;gap:10px;padding:0 14px;z-index:12;}
+.rail-chip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);white-space:nowrap;}
+.rail-chip .pd{width:8px;height:8px;border-radius:50%;}
+.rail-meta{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);}
+.lensstrip{position:absolute;left:0;right:0;bottom:0;height:116px;display:flex;align-items:center;gap:10px;padding:0 14px;z-index:12;flex-wrap:wrap;}
+.lens-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.08em;}
+.lens-btn{min-height:48px;padding:0 14px;border-radius:999px;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);cursor:pointer;display:inline-flex;align-items:center;gap:8px;}
+.lens-btn .pd{width:8px;height:8px;border-radius:50%;background:var(--n-muted);}
+.lens-btn[aria-pressed="true"]{box-shadow:inset 0 0 0 1px rgb(34 211 238/.55);color:var(--n-cyan-dim);}
+.lens-btn[aria-pressed="true"] .pd{background:var(--n-cyan);box-shadow:0 0 8px var(--n-cyan);}
+.agentpanel{position:absolute;right:24px;top:92px;bottom:150px;width:340px;padding:16px;z-index:20;display:flex;flex-direction:column;gap:12px;overflow:auto;}
+.panel-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.08em;margin:0;}
+.agent-row{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:var(--r-chip);background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.10);}
+.agent-row .nm{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-key);}
+.agent-row .st{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);padding:2px 10px;border-radius:999px;}
+.st-run{color:var(--n-cyan-dim);box-shadow:inset 0 0 0 1px rgb(34 211 238,.5);}
+.st-wait{color:var(--n-muted);box-shadow:inset 0 0 0 1px rgb(159 179 200,.35);}
+.st-act{color:var(--n-amber-ink);box-shadow:inset 0 0 0 1px rgb(245 158 11,.5);}
+.drawer{margin-top:auto;background:var(--n-surface);border-radius:var(--r-chip);padding:12px;box-shadow:inset 0 0 0 1px rgb(103 232 249/.12);}
+.drawer-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);margin:0 0 8px;}
+.proposal{position:relative;background:rgb(4 10 20/.45);border-radius:var(--r-chip);padding:12px 12px 12px 18px;margin-bottom:10px;box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);}
+.proposal::before{content:"";position:absolute;left:6px;top:10px;bottom:10px;width:3px;border-radius:2px;
+  background:repeating-linear-gradient(180deg,var(--n-cyan) 0 6px,transparent 6px 11px);}
+.proposal.is-accepted::before{background:var(--n-amber);box-shadow:0 0 8px rgb(245 158 11/.7);}
+.proposal p{margin:0 0 10px;font-size:var(--fs-small);color:var(--n-key);}
+.proposal .row{display:flex;gap:8px;}
+.btn{min-height:48px;min-width:48px;padding:0 16px;border-radius:999px;border:0;cursor:pointer;font:var(--fs-small) var(--sans);}
+.btn--accept{background:var(--n-cyan);color:#06222B;font-weight:600;}
+.btn--reject{background:var(--n-well);color:var(--n-key);box-shadow:inset 0 0 0 1px rgb(159 179 200,.35);}
+.btn--confirm{background:var(--n-amber);color:#241303;font-weight:700;box-shadow:0 0 18px rgb(245 158 11/.55);}
+.btn--confirm[disabled]{opacity:.55;box-shadow:none;cursor:default;}
+.spine{position:absolute;left:288px;right:388px;bottom:92px;height:52px;display:flex;align-items:center;gap:8px;padding:0 12px;z-index:14;overflow:hidden;}
+.spine .lbl{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);white-space:nowrap;}
+.tick{min-height:48px;padding:0 10px;border-radius:8px;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);color:var(--n-key);font:var(--fs-label) var(--mono);cursor:pointer;white-space:nowrap;}
+.tick[aria-pressed="true"]{box-shadow:inset 0 0 0 1px rgb(34 211 238,.6);color:var(--n-cyan-dim);}
+.composer{position:absolute;left:288px;right:388px;bottom:24px;height:60px;display:flex;align-items:center;gap:10px;padding:0 10px;z-index:14;}
+.composer input{flex:1;min-height:48px;border:0;border-radius:999px;background:var(--n-well);color:var(--n-ink);padding:0 16px;font:var(--fs-small) var(--sans);box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);}
+.composer input::placeholder{color:var(--n-muted);}
+.iconbtn{width:48px;height:48px;border-radius:50%;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-cyan-dim);cursor:pointer;font-size:var(--fs-icon);}
+/* agent presence */
+.agent-ring{position:absolute;border-radius:16px;box-shadow:0 0 0 1.5px var(--n-cyan),0 0 18px rgb(34 211 238/.35);pointer-events:none;z-index:11;}
+.agent-ring.is-act{box-shadow:0 0 0 1.5px var(--n-amber),0 0 18px rgb(245 158 11/.4);}
+.agent-ring.is-dim{opacity:.22;}
+.agent-cursor{position:absolute;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249,.4);color:var(--n-key);font:var(--fs-label) var(--mono);z-index:13;pointer-events:none;}
+.agent-cursor::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--n-cyan);transform:rotate(45deg);}
+.agent-cursor.is-act::before{background:var(--n-amber);}
+.edit-glow{position:absolute;border-radius:14px;box-shadow:0 0 0 1px rgb(34 211 238/.5),0 0 22px rgb(34 211 238/.25);pointer-events:none;z-index:9;}
+.illum{position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;background:radial-gradient(120px 120px at var(--ix,50%) var(--iy,50%),rgb(255 255 255/.16),transparent 70%);}
+[data-illum].is-lit .illum{opacity:1;transition:opacity .24s ease;}
+.illum{transition:opacity .24s ease;}
+/* planes (frame 2) */
+.plane{position:absolute;border-radius:20px;padding:16px;z-index:12;}
+.plane--back{box-shadow:0 10px 30px rgb(2 8 20/.45), inset 0 1px 0 rgb(255 255 255/.08);}
+.plane--mid{box-shadow:0 18px 44px rgb(2 8 20/.55), inset 0 1px 0 rgb(255 255 255/.10);}
+.plane--front{box-shadow:0 26px 60px rgb(2 8 20/.65), inset 0 1px 0 rgb(255 255 255/.12);}
+.sig-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 10px;border-radius:var(--r-chip);background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.10);margin-bottom:8px;}
+.sig{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font:var(--fs-label) var(--mono);color:var(--n-cyan-dim);box-shadow:inset 0 0 0 1px rgb(34 211 238,.5);}
+.sig-row .tx{font-size:var(--fs-small);color:var(--n-key);}
+.demo-state{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-cyan-dim);}
+input[type=range]{width:100%;min-height:48px;accent-color:var(--n-cyan);background:transparent;}
+.door-text{font-size:var(--fs-small);color:var(--n-key);margin:0 0 12px;}
+.door-row{display:flex;gap:10px;align-items:center;}
+.door-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);}
+.bank{position:absolute;left:24px;right:24px;bottom:24px;min-height:76px;display:flex;align-items:center;gap:10px;padding:0 16px;z-index:14;flex-wrap:wrap;}
+.bank-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);}
+.bank-chip.is-crystal{box-shadow:inset 0 0 0 1px rgb(245 158 11,.55);color:var(--n-amber-ink);}
+/* HUD (frame 3) */
+.hudbox{position:absolute;border-radius:16px;background:var(--n-surface);box-shadow:inset 0 0 0 1px rgb(34 211 238,.35);padding:14px;z-index:11;}
+.hud-label{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-cyan);letter-spacing:.06em;margin:0 0 8px;}
+.gauge-card{position:absolute;left:430px;top:96px;width:400px;padding:18px;z-index:12;display:flex;flex-direction:column;gap:10px;align-items:center;}
+.gauge-wrap{position:relative;width:220px;height:220px;}
+.gauge-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;}
+.gauge-center .big{font-family:var(--mono);font-size:var(--fs-gauge);color:var(--n-cyan);letter-spacing:.04em;}
+.gauge-center .bars{display:flex;gap:4px;align-items:flex-end;height:18px;}
+.gauge-center .bars i{width:5px;background:var(--n-cyan);border-radius:2px;}
+.readout{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-key);}
+.module-row{display:flex;gap:10px;margin-bottom:10px;}
+.mod{flex:1;min-height:64px;border-radius:12px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(34 211 238,.3);display:flex;align-items:center;justify-content:center;color:var(--n-cyan-dim);}
+.mod svg{width:26px;height:26px;}
+.bars-mini{display:flex;gap:6px;align-items:flex-end;height:44px;}
+.bars-mini i{width:10px;background:var(--n-cyan);border-radius:2px;opacity:.85;}
+.palette{position:absolute;right:24px;top:470px;width:340px;padding:14px;z-index:20;}
+.pal-input{width:100%;min-height:48px;border:0;border-radius:12px;background:var(--n-well);color:var(--n-ink);padding:0 14px;font:var(--fs-small) var(--sans);box-shadow:inset 0 0 0 1px rgb(103 232 249,.16);}
+.pal-input::placeholder{color:var(--n-muted);}
+.pal-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;}
+.pal-item{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:0 10px;border-radius:10px;color:var(--n-key);font-size:var(--fs-small);}
+.pal-item:hover{background:var(--n-well);}
+.pal-item .k{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);}
+.pal-status{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);margin:8px 0 0;}
+.presence{position:absolute;left:24px;right:24px;bottom:24px;min-height:88px;display:flex;gap:12px;padding:12px;z-index:14;}
+.pres-item{flex:1;min-height:64px;border-radius:14px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249,.12);padding:10px 12px;display:flex;align-items:center;gap:10px;}
+.pres-item .ring{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 2px var(--n-cyan);}
+.pres-item.is-act .ring{box-shadow:inset 0 0 0 2px var(--n-amber);}
+.pres-item.is-wait .ring{box-shadow:inset 0 0 0 2px var(--n-muted);}
+.pres-item .t{font-size:var(--fs-small);color:var(--n-key);}
+.pres-item .s{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);}
+.ripple{position:absolute;width:120px;height:120px;border-radius:50%;box-shadow:0 0 0 2px rgb(34 211 238/.5);opacity:0;pointer-events:none;z-index:9;}
+.ripple.is-on{animation:rip .24s ease-out 1;}
+@keyframes rip{0%{opacity:.7;transform:scale(.4)}100%{opacity:0;transform:scale(1.15)}}
+@media (max-width:1360px){ .spine{left:24px;right:24px} .rail-meta{display:none} .pres-item .s{display:none} }
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;}
+  .glass{backdrop-filter:blur(26px) saturate(120%);-webkit-backdrop-filter:blur(26px) saturate(120%);}
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+<h1>Navy HUD Glass</h1>
+</header>
+<p class="lede">Dirección T14: el lienzo es un node-graph cyan con núcleo ámbar activado; el chrome es vidrio navy; la telemetría es un HUD con gauges y módulos. Puerta de decisión en ámbar.</p>
+
+<h2>Marco 1 · Workspace: node-graph cyan sobre vidrio navy</h2>
+<div class="frame"><div class="stage" id="f1">
+  <header class="topbar glass" data-illum><span class="illum"></span>
+    <span class="brand"><span class="dot"></span>FATHOM</span>
+    <span class="crumb">checkout-architecture · xspace</span>
+    <span class="spacer"></span>
+    <div class="seg" role="group" aria-label="Material">
+      <button type="button" data-material="liquid" aria-pressed="true">Líquido</button>
+      <button type="button" data-material="solid" aria-pressed="false">Sólido</button>
+    </div>
+    <span class="chip"><span class="pd"></span>2 harnesses conectados</span>
+    <span class="chip chip--amber"><span class="pd"></span>1 núcleo activado</span>
+  </header>
+
+  <aside class="sidebar glass" data-illum aria-label="Espacios"><span class="illum"></span>
+    <p class="side-title">ESPACIOS</p>
+    <span class="side-item" aria-current="true">Checkout architecture <span class="tag">xspace</span></span>
+    <span class="side-item">Motor de reglas <span class="tag">xspace</span></span>
+    <span class="side-item">Conciliación <span class="tag">xspace</span></span>
+    <span class="side-item">Auditoría <span class="tag">space</span></span>
+    <span class="side-item">Onboarding <span class="tag">space</span></span>
+  </aside>
+
+  <main class="canvas" aria-label="Lienzo semántico">
+    <svg class="nodegraph" viewBox="0 0 900 560" role="img" aria-label="Node-graph de elementos y relaciones tipadas">
+      <defs>
+        <filter id="glowC" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="glowA" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <radialGradient id="coreA"><stop offset="0" stop-color="#FCD34D"/><stop offset=".5" stop-color="#F59E0B"/><stop offset="1" stop-color="#F59E0B" stop-opacity="0"/></radialGradient>
+      </defs>
+      <g stroke="#22D3EE" stroke-width="1.6" fill="none" opacity=".8" filter="url(#glowC)" stroke-dasharray="7 5">
+        <path d="M150 110 C200 90 260 85 300 90"/>
+        <path d="M360 95 C420 100 490 115 530 130"/>
+        <path d="M320 120 C300 180 270 240 255 272"/>
+        <path d="M515 320 C570 300 640 280 675 268"/>
+        <path d="M695 288 C680 340 650 390 630 412"/>
+        <path d="M265 325 C350 400 500 430 590 440"/>
+        <path d="M585 165 C630 190 670 220 690 235"/>
+      </g>
+      <g stroke="#F59E0B" stroke-width="2.2" fill="none" filter="url(#glowA)">
+        <path d="M545 170 C520 220 500 270 490 295"/>
+        <path d="M280 310 C340 320 410 325 445 328"/>
+      </g>
+      <g fill="#FCD34D"><circle cx="516" cy="234" r="3.5"/><circle cx="360" cy="322" r="3.5"/></g>
+      <g filter="url(#glowC)">
+        <polygon points="120,86 149,103 149,137 120,154 91,137 91,103" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/>
+        <path d="M104 112 h32 M104 128 h32" stroke="#22D3EE" stroke-width="1" opacity=".55"/>
+        <circle cx="330" cy="90" r="30" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/>
+        <path d="M314 84 h32 M314 96 h32" stroke="#22D3EE" stroke-width="1" opacity=".55"/>
+        <polygon points="560,106 589,123 589,157 560,174 531,157 531,123" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/>
+        <path d="M544 132 h32 M544 148 h32" stroke="#22D3EE" stroke-width="1" opacity=".55"/>
+        <circle cx="250" cy="300" r="30" fill="#0D1B2E" stroke="#67E8F9" stroke-width="1.8"/>
+        <path d="M234 294 h32 M234 306 h32" stroke="#67E8F9" stroke-width="1" opacity=".55"/>
+        <circle cx="700" cy="260" r="28" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/>
+        <path d="M686 254 h28 M686 266 h28" stroke="#22D3EE" stroke-width="1" opacity=".55"/>
+        <polygon points="620,408 648,424 648,456 620,472 592,456 592,424" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/>
+        <path d="M606 434 h28 M606 446 h28" stroke="#22D3EE" stroke-width="1" opacity=".55"/>
+      </g>
+      <g filter="url(#glowA)"><circle cx="480" cy="330" r="40" fill="url(#coreA)"/><circle cx="480" cy="330" r="18" fill="#0D1B2E" stroke="#F59E0B" stroke-width="2"/></g>
+      <g class="hud-tag">
+        <g><rect x="176" y="58" width="104" height="24" rx="8" fill="#0D1B2E" stroke="#22D3EE" stroke-opacity=".5"/><text x="188" y="75" fill="#67E8F9">rel:depende</text></g>
+        <g><rect x="238" y="182" width="104" height="24" rx="8" fill="#0D1B2E" stroke="#22D3EE" stroke-opacity=".5"/><text x="250" y="199" fill="#67E8F9">rel:observa</text></g>
+        <g><rect x="612" y="182" width="118" height="24" rx="8" fill="#0D1B2E" stroke="#22D3EE" stroke-opacity=".5"/><text x="624" y="199" fill="#67E8F9">rel:transicion</text></g>
+        <g><rect x="404" y="392" width="128" height="24" rx="8" fill="#241303" stroke="#F59E0B" stroke-opacity=".7"/><text x="416" y="409" fill="#FCD34D">núcleo activado</text></g>
+        <path d="M480 368 L468 392" stroke="#F59E0B" stroke-width="1.2"/>
+      </g>
+    </svg>
+    <div class="orgrail glass" data-illum><span class="illum"></span>
+      <span class="rail-chip"><span class="pd" style="background:#22D3EE"></span>claude-code</span>
+      <span class="rail-chip"><span class="pd" style="background:#F59E0B"></span>sesión #07</span>
+      <span class="rail-chip"><span class="pd" style="background:#67E8F9"></span>adaptador · pi</span>
+      <span class="rail-meta">3 miembros · 1 handoff pendiente</span>
+    </div>
+    <div class="lensstrip glass" data-illum><span class="illum"></span>
+      <span class="lens-title">LENTES</span>
+      <button type="button" class="lens-btn" data-lens-btn="relaciones" aria-pressed="true"><span class="pd"></span>relaciones</button>
+      <button type="button" class="lens-btn" data-lens-btn="cristalizacion" aria-pressed="true"><span class="pd"></span>cristalización</button>
+      <button type="button" class="lens-btn" data-lens-btn="procedencia" aria-pressed="false"><span class="pd"></span>procedencia</button>
+      <button type="button" class="lens-btn" data-lens-btn="organigrama" aria-pressed="true"><span class="pd"></span>organigrama</button>
+    </div>
+    <span class="agent-ring" style="left:5%;top:452px;width:120px;height:70px"></span>
+    <span class="agent-cursor" style="left:calc(5% + 40px);top:424px">claude-code</span>
+    <span class="agent-ring is-act" style="left:35%;top:452px;width:120px;height:70px"></span>
+    <span class="agent-cursor is-act" style="left:calc(35% + 40px);top:424px">sesión #07</span>
+    <span class="agent-ring" style="left:65%;top:452px;width:120px;height:70px"></span>
+    <span class="agent-cursor" style="left:calc(65% + 40px);top:424px">adaptador · pi</span>
+  </main>
+
+  <aside class="agentpanel glass" data-illum aria-label="Agentes"><span class="illum"></span>
+    <p class="panel-title">AGENTES</p>
+    <span class="agent-row"><span class="nm">claude-code</span><span class="st st-run">pensando</span></span>
+    <span class="agent-row"><span class="nm">sesión #07</span><span class="st st-act">activado</span></span>
+    <span class="agent-row"><span class="nm">adaptador · pi</span><span class="st st-wait">en espera</span></span>
+    <div class="drawer">
+      <p class="drawer-title">staging · 2 propuestas</p>
+      <div class="proposal" data-proposal>
+        <p>A2 recibe «rel:observa → A5» con evidencia del registro.</p>
+        <div class="row"><button type="button" class="btn btn--accept" data-accept>Aceptar</button><button type="button" class="btn btn--reject">Rechazar</button></div>
+      </div>
+      <div class="proposal" data-proposal>
+        <p>A4 gana presupuesto realtime tras el evento alto.</p>
+        <div class="row"><button type="button" class="btn btn--accept" data-accept>Aceptar</button><button type="button" class="btn btn--reject">Rechazar</button></div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="spine glass" data-illum><span class="illum"></span>
+    <span class="lbl">espina del registro</span>
+    <button type="button" class="tick" data-cmd="relation-added" aria-pressed="false">relation-added</button>
+    <button type="button" class="tick" data-cmd="relation-crystallized" aria-pressed="true">relation-crystallized</button>
+    <button type="button" class="tick" data-cmd="proposal-batch" aria-pressed="false">proposal-batch</button>
+    <button type="button" class="tick" data-cmd="handoff-proposed" aria-pressed="false">handoff-proposed</button>
+  </div>
+  <div class="composer glass" data-illum><span class="illum"></span>
+    <button type="button" class="iconbtn" aria-label="Dictar">◍</button>
+    <input type="text" name="comando" placeholder="Pide, dicta o escribe… (⌘K)" aria-label="Comando">
+    <button type="button" class="iconbtn" aria-label="Enviar">➤</button>
+  </div>
+</div></div>
+<p class="note">El lienzo es el node-graph de la referencia 3: nodos cyan, líneas que fluyen, núcleo ámbar activado. El chrome es vidrio navy de la referencia 1. Nunca vidrio sobre el lienzo.</p>
+
+<h2>Marco 2 · Cristalización y profundidad: planos apilados, puerta ámbar</h2>
+<div class="frame"><div class="stage" id="f2">
+  <div class="plane plane--back glass glass--clear" data-illum style="left:40px;top:60px;width:320px"><span class="illum"></span>
+    <p class="panel-title">CADENA DE EVIDENCIA</p>
+    <div class="sig-row"><span class="sig">S</span><span class="tx">sesión #07 · observó el cobro fallido</span></div>
+    <div class="sig-row"><span class="sig">C</span><span class="tx">cmd:relation-crystallized · 2026-12-18</span></div>
+    <div class="sig-row"><span class="sig">P</span><span class="tx">propuesta batch · aceptada por el humano</span></div>
+  </div>
+  <div class="plane plane--mid glass" data-illum style="left:360px;top:190px;width:380px"><span class="illum"></span>
+    <p class="panel-title">UNA RELACIÓN, DOS ESTADOS</p>
+    <svg viewBox="0 0 430 120" style="width:100%;height:120px" role="img" aria-label="Demo de cristalización">
+      <defs><filter id="turb" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="6"/></filter></defs>
+      <circle cx="60" cy="60" r="26" fill="#0D1B2E" stroke="#67E8F9" stroke-width="1.6"/>
+      <circle cx="370" cy="60" r="26" fill="#0D1B2E" stroke="#F59E0B" stroke-width="1.8"/>
+      <path id="demo-edge" d="M86 60 C160 40 270 40 344 60" stroke="#22D3EE" stroke-width="2" fill="none" stroke-dasharray="8 6" filter="url(#turb)"/>
+      <g id="demo-ticks" fill="#FCD34D" opacity="0"><circle cx="170" cy="47" r="3"/><circle cx="215" cy="44" r="3"/><circle cx="260" cy="47" r="3"/></g>
+    </svg>
+    <p class="demo-state" data-demo-state>draft 0% · crystal 0%</p>
+    <input type="range" name="cristalizacion" min="0" max="100" value="0" data-demo-slider aria-label="Cristalizar">
+    <div class="row" style="display:flex;gap:8px"><button type="button" class="btn btn--accept" data-demo-replay>Replay 220 ms</button></div>
+  </div>
+  <div class="plane plane--front glass glass--amber" data-illum style="left:700px;top:110px;width:420px"><span class="illum"></span>
+    <p class="panel-title" style="color:#FCD34D">PUERTA DE DECISIÓN</p>
+    <p class="door-text">La relación A2→A5 espera tu decisión. El vidrio se tiñe de ámbar: el momento de confirmar es el momento de decidir.</p>
+    <div class="door-row">
+      <button type="button" class="btn btn--confirm" data-confirm>Confirmar</button>
+      <button type="button" class="btn btn--reject">Rechazar</button>
+      <span class="door-out" data-door-out>pendiente</span>
+    </div>
+  </div>
+  <div class="bank glass" data-illum><span class="illum"></span>
+    <span class="lens-title">RUTINAS BANKED</span>
+    <span class="bank-chip" data-routine-chip>auditoría semanal</span>
+    <span class="bank-chip" data-routine-chip>conciliación nocturna</span>
+    <button type="button" class="btn btn--accept" data-routine>Cristalizar rutina</button>
+    <span class="door-out" data-routine-out-text></span>
+  </div>
+</div></div>
+<p class="note">Planos de vidrio apilados (referencia 2): la evidencia atrás, la demo al medio, la puerta ámbar al frente. draft→aplicado condensa cyan→ámbar; el botón Confirmar brilla en ámbar.</p>
+
+<h2>Marco 3 · Telemetría HUD: gauges, gráficos y módulos</h2>
+<div class="frame"><div class="stage" id="f3">
+  <div class="hudbox" style="left:40px;top:96px;width:340px">
+    <p class="hud-label">RENDIMIENTO DEL SISTEMA · ÓPTIMO</p>
+    <svg viewBox="0 0 300 110" style="width:100%;height:110px" role="img" aria-label="Gráfico de flujo">
+      <g stroke="#1E4456" stroke-width="1"><path d="M0 28 h300 M0 56 h300 M0 84 h300"/></g>
+      <path d="M0 90 L40 70 L80 78 L120 50 L160 58 L200 34 L240 42 L300 20 L300 110 L0 110 Z" fill="#22D3EE" opacity=".16"/>
+      <path d="M0 90 L40 70 L80 78 L120 50 L160 58 L200 34 L240 42 L300 20" stroke="#22D3EE" stroke-width="2" fill="none"/>
+    </svg>
+    <p class="hud-label" style="margin:8px 0 0">FLUJO 12/H · LATENCIA 20 MS</p>
+  </div>
+  <div class="gauge-card glass" data-illum><span class="illum"></span>
+    <div class="gauge-wrap">
+      <svg viewBox="0 0 220 220" style="width:100%;height:100%" role="img" aria-label="Gauge de pulso">
+        <circle cx="110" cy="110" r="86" fill="none" stroke="#0E3A46" stroke-width="12"/>
+        <circle cx="110" cy="110" r="86" fill="none" stroke="#22D3EE" stroke-width="12" stroke-linecap="round" stroke-dasharray="405 540" transform="rotate(-90 110 110)"/>
+        <circle cx="110" cy="110" r="66" fill="none" stroke="#F59E0B" stroke-width="6" stroke-linecap="round" stroke-dasharray="120 415" transform="rotate(-90 110 110)" opacity=".9"/>
+      </svg>
+      <div class="gauge-center"><span class="big">PULSO</span><span class="bars"><i style="height:8px"></i><i style="height:14px"></i><i style="height:18px"></i></span></div>
+    </div>
+    <p class="readout" data-budget-read>presupuesto realtime 15 min</p>
+    <input type="range" name="presupuesto" min="0" max="60" value="15" data-budget-slider aria-label="Scrubber de presupuesto">
+    <p class="note" data-budget-out style="margin:0">15 min · mirando el diseño no cambia</p>
+  </div>
+  <div class="hudbox" style="right:40px;top:96px;width:340px">
+    <p class="hud-label">MÓDULOS DEL AGENTE</p>
+    <div class="module-row">
+      <span class="mod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 16a4 4 0 0 1 .6-7.9A5.5 5.5 0 0 1 17 8.5 3.8 3.8 0 0 1 18 16z"/></svg></span>
+      <span class="mod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span>
+      <span class="mod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg></span>
+    </div>
+    <p class="hud-label">ANÁLISIS DE DATOS</p>
+    <div class="bars-mini"><i style="height:18px"></i><i style="height:30px"></i><i style="height:24px"></i><i style="height:40px"></i><i style="height:32px"></i></div>
+  </div>
+  <div class="hudbox" style="left:40px;bottom:140px;width:340px">
+    <p class="hud-label">RED ACTIVA · 3 AGENTES</p>
+    <div class="module-row" style="margin:0">
+      <span class="mod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></span>
+      <span class="mod"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></span>
+    </div>
+  </div>
+  <aside class="palette glass" data-illum aria-label="Paleta"><span class="illum"></span>
+    <input class="pal-input" type="text" name="filtro-comandos" placeholder="Cmd+K · filtra los comandos" data-pal-input aria-label="Filtrar comandos">
+    <ul class="pal-list">
+      <li class="pal-item" data-pal-item>Encender lente «relaciones» <span class="k">⌘1</span></li>
+      <li class="pal-item" data-pal-item>Cristalizar A2 a H1 <span class="k">⌘2</span></li>
+      <li class="pal-item" data-pal-item>Ver procedencia de A5 <span class="k">⌘3</span></li>
+      <li class="pal-item" data-pal-item>Aislar foco en A4 <span class="k">⌘4</span></li>
+      <li class="pal-item" data-pal-item>Decidir handoff sesión #07 <span class="k">⌘5</span></li>
+    </ul>
+    <p class="pal-status" data-pal-status>5 comandos visibles</p>
+  </aside>
+  <button type="button" class="btn btn--reject" data-isolate style="position:absolute;left:40px;top:36px;z-index:13">Aislar foco</button>
+  <span class="agent-ring" style="left:60px;top:520px;width:120px;height:70px"></span>
+  <span class="agent-cursor" style="left:186px;top:516px">claude-code</span>
+  <span class="agent-ring is-act" style="left:600px;top:520px;width:120px;height:70px"></span>
+  <span class="agent-cursor is-act" style="left:726px;top:516px">sesión #07</span>
+  <span class="ripple" data-ripple style="left:90px;top:545px"></span>
+  <div class="presence glass" data-illum><span class="illum"></span>
+    <span class="pres-item"><span class="ring"></span><span class="t">claude-code · pensando</span><span class="s">enlaces sal 1</span></span>
+    <span class="pres-item is-act"><span class="ring"></span><span class="t">sesión #07 · activado</span><span class="s">núcleo A5</span></span>
+    <span class="pres-item is-wait"><span class="ring"></span><span class="t">adaptador · pi</span><span class="s">en espera</span></span>
+    <span class="pres-item is-wait"><span class="ring"></span><span class="t">estado futuro</span><span class="s">confianza ganada</span></span>
+  </div>
+</div></div>
+<p class="note">Telemetría de la referencia 4: gauge circular cyan, gráfico de línea, módulos bordeados y etiquetas monoespaciadas. La presencia de agente vive en anillos y cursores con nombre.</p>
+
+<footer><p class="note">Dirección T14 refinada de las cuatro referencias humanas. Los artboards 15 y 16 se conservan como evidencia. La puerta ámbar supersede la convención violeta de INV-07 y requiere confirmación humana.</p></footer>
+</div>
+<script>
+(function(){
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function spring(el, prop, to, stiff, damp){
+    if(reduce){ el.style[prop]=to; return; }
+    var pos=parseFloat(getComputedStyle(el)[prop])||0, vel=0, last=performance.now();
+    function step(t){ var dt=Math.min((t-last)/1000,.032); last=t;
+      var f=(to-pos)*stiff - vel*damp; vel+=f*dt; pos+=vel*dt; el.style[prop]=pos;
+      if(Math.abs(to-pos)>.5||Math.abs(vel)>.5) requestAnimationFrame(step); else el.style[prop]=to; }
+    requestAnimationFrame(step);
+  }
+  document.querySelectorAll('[data-illum]').forEach(function(el){
+    el.addEventListener('pointerdown',function(e){
+      var r=el.getBoundingClientRect();
+      el.style.setProperty('--ix',((e.clientX-r.left)/r.width*100)+'%');
+      el.style.setProperty('--iy',((e.clientY-r.top)/r.height*100)+'%');
+      el.classList.add('is-lit'); setTimeout(function(){el.classList.remove('is-lit');},240);
+    });
+  });
+  document.querySelectorAll('[data-material]').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('[data-material]').forEach(function(x){x.setAttribute('aria-pressed', x===b?'true':'false');});
+      var solid=b.getAttribute('data-material')==='solid';
+      document.querySelectorAll('.glass').forEach(function(g){ g.style.backdropFilter=solid?'none':''; g.style.webkitBackdropFilter=solid?'none':''; });
+    });
+  });
+  document.querySelectorAll('[data-lens-btn]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var on=b.getAttribute('aria-pressed')==='true'; b.setAttribute('aria-pressed', on?'false':'true');
+      var rail=document.querySelector('.orgrail'); if(rail) rail.style.opacity=b.getAttribute('aria-pressed')==='true'?'1':'';
+    });
+  });
+  document.querySelectorAll('[data-cmd]').forEach(function(t){
+    t.addEventListener('click',function(){ t.setAttribute('aria-pressed','true'); });
+  });
+  document.querySelectorAll('[data-accept]').forEach(function(b){
+    b.addEventListener('click',function(){ var p=b.closest('[data-proposal]'); if(p) p.classList.add('is-accepted'); });
+  });
+  var slider=document.querySelector('[data-demo-slider]'), edge=document.getElementById('demo-edge'),
+      ticks=document.getElementById('demo-ticks'), state=document.querySelector('[data-demo-state]');
+  function setCrystal(v){
+    var c=v/100;
+    edge.setAttribute('stroke', c>.5?'#F59E0B':'#22D3EE');
+    edge.setAttribute('stroke-dasharray', c>.5?'none':'8 6');
+    edge.setAttribute('filter', c>.5?'':'url(#turb)');
+    ticks.setAttribute('opacity', c);
+    if(state) state.textContent='draft '+(100-v)+'% · crystal '+v+'%';
+  }
+  if(slider) slider.addEventListener('input',function(){ setCrystal(+slider.value); });
+  var replay=document.querySelector('[data-demo-replay]');
+  if(replay) replay.addEventListener('click',function(){
+    if(!slider) return; var t0=performance.now();
+    function step(t){ var k=Math.min((t-t0)/220,1); slider.value=Math.round(k*100); setCrystal(+slider.value);
+      if(k<1) requestAnimationFrame(step); }
+    requestAnimationFrame(step);
+  });
+  var confirmBtn=document.querySelector('[data-confirm]'), doorOut=document.querySelector('[data-door-out]');
+  if(confirmBtn) confirmBtn.addEventListener('click',function(){
+    confirmBtn.setAttribute('disabled',''); confirmBtn.textContent='Confirmado';
+    if(doorOut) doorOut.textContent='cristalizada';
+    var rip=document.querySelector('[data-ripple]'); if(rip){ rip.classList.add('is-on'); setTimeout(function(){rip.classList.remove('is-on');},240); }
+  });
+  var routine=document.querySelector('[data-routine]'), routineOut=document.querySelector('[data-routine-out-text]');
+  if(routine) routine.addEventListener('click',function(){
+    var chip=document.querySelector('[data-routine-chip]'); if(chip) chip.classList.add('is-crystal');
+    if(routineOut) routineOut.textContent='cristalizada';
+  });
+  var iso=document.querySelector('[data-isolate]');
+  if(iso) iso.addEventListener('click',function(){
+    var scope=iso.closest('.stage')||document; scope.querySelectorAll('.agent-ring').forEach(function(r,i){ r.classList.toggle('is-dim', i!==1); });
+  });
+  var bSlider=document.querySelector('[data-budget-slider]'), bOut=document.querySelector('[data-budget-out]'), bRead=document.querySelector('[data-budget-read]');
+  function setBudget(v){ if(bOut) bOut.textContent=v+' min · mirando el diseño no cambia'; if(bRead) bRead.textContent='presupuesto realtime '+v+' min'; }
+  if(bSlider) bSlider.addEventListener('input',function(){ setBudget(+bSlider.value); });
+  var palIn=document.querySelector('[data-pal-input]'), palStatus=document.querySelector('[data-pal-status]');
+  if(palIn) palIn.addEventListener('input',function(){
+    var q=palIn.value.toLowerCase(), n=0;
+    document.querySelectorAll('[data-pal-item]').forEach(function(li){
+      var hit=li.textContent.toLowerCase().indexOf(q)>-1; li.style.display=hit?'':'none'; if(hit)n++;
+    });
+    if(palStatus) palStatus.textContent=(n===1?'1 comando visible':n+' comandos visibles');
+  });
+})();
+</script>
+</body>
+</html>

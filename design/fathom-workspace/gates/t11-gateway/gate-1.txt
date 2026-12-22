@@ -1,0 +1,1 @@
+error: capability index is stale: design/.agents/skills/design-master/assets/capability-index.md differs from generated output
