@@ -1,0 +1,1040 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FATHOM · Renderer Swap · dirección T18</title>
+<meta name="description" content="Dirección visual T18 de FATHOM: el lienzo es intercambiable tras el contrato JSON. Una escena, dos renderizadores: el organismo bioluminiscente de T16 y un blueprint de línea fina, consumiendo el mismo grafo.">
+<style>
+:root{
+  --n-base:#0A1628; --n-surface:#0D1B2E; --n-well:#16213E;
+  --n-ink:#E8F1F8; --n-muted:#9FB3C8; --n-key:#C6D7E6;
+  --n-cyan:#22D3EE; --n-cyan-dim:#67E8F9; --n-glow-cyan:#0E3A46;
+  --n-amber:#F59E0B; --n-amber-ink:#FCD34D; --n-amber-soft:#2B1D07;
+  --n-vignette:#050B16; --n-grid:#13253D;
+  --n-glass-regular:#1B2637; --n-glass-side:#202B3D; --n-glass-clear:#081120; --n-glass-amber:#2B2924;
+  --n-hairline:#1E4456;
+  --fs-h1:30px; --fs-lede:16px; --fs-body:15px; --fs-small:13px; --fs-label:13px; --fs-gauge:22px; --fs-big:18px; --fs-json:12px;
+  --r-card:18px; --r-chip:12px;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--n-vignette);color:var(--n-ink);font:var(--fs-body)/1.5 var(--sans);}
+.page{max-width:1480px;margin:0 auto;padding:28px 20px 56px;}
+.kicker{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--n-cyan);letter-spacing:.14em;margin:0 0 6px;}
+h1{font-size:var(--fs-h1);letter-spacing:-.03em;line-height:1.08;margin:0 0 8px;}
+.lede{color:var(--n-muted);max-width:62ch;margin:0 0 22px;font-size:var(--fs-lede);}
+.note{color:var(--n-muted);font-size:var(--fs-small);max-width:64ch;}
+:focus-visible{outline:2px solid var(--n-cyan);outline-offset:2px;border-radius:4px;}
+/* ---------- frame ---------- */
+.frame{position:relative;width:100%;max-width:1440px;height:900px;margin:0 auto;border-radius:22px;overflow:hidden;
+  background:radial-gradient(1300px 700px at 62% -10%, #12233C 0%, var(--n-base) 52%, var(--n-vignette) 100%);
+  box-shadow:0 30px 80px rgb(2 6 16/.7), inset 0 0 0 1px rgb(103 232 249/.12);}
+.stage{position:absolute;inset:0;}
+/* ---------- glass recipe (navy edition, lab-slide: clean planes, no traveling sheen) ---------- */
+.hglass{background:linear-gradient(160deg,rgb(255 255 255/.09),rgb(255 255 255/.028) 40%,rgb(255 255 255/.045)),var(--n-glass-regular);
+  backdrop-filter:blur(20px) saturate(150%);-webkit-backdrop-filter:blur(20px) saturate(150%);
+  border-radius:var(--r-card);
+  box-shadow:0 10px 34px rgb(2 8 20/.55), inset 0 0 0 1px rgb(103 232 249/.20), inset 0 1px 0 rgb(255 255 255/.15), inset 0 -1px 0 rgb(2 8 20/.38);}
+.hglass--side{background:linear-gradient(165deg,rgb(255 255 255/.06),rgb(255 255 255/.02)),var(--n-glass-side);
+  box-shadow:0 14px 40px rgb(2 8 20/.5), inset 0 0 0 1px rgb(103 232 249/.15), inset 0 1px 0 rgb(255 255 255/.11), inset 0 -1px 0 rgb(2 8 20/.34);}
+.hglass--clear{background:rgb(4 10 20/.42);backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%);
+  box-shadow:0 18px 48px rgb(2 8 20/.6), inset 0 0 0 1px rgb(103 232 249/.20), inset 0 1px 0 rgb(255 255 255/.13), inset 0 -1px 0 rgb(2 8 20/.40);}
+.hglass--amber{background:linear-gradient(160deg,rgb(245 158 11/.12),rgb(245 158 11/.04) 45%,rgb(255 255 255/.03)),var(--n-glass-amber);
+  box-shadow:0 22px 56px rgb(2 8 20/.65), inset 0 0 0 1px rgb(245 158 11/.42), inset 0 1px 0 rgb(252 211 77/.24), inset 0 -1px 0 rgb(20 12 2/.45), 0 0 34px rgb(245 158 11/.10);}
+@supports not (backdrop-filter:blur(1px)){
+  .hglass{background:var(--n-glass-regular)} .hglass--side{background:var(--n-glass-side)}
+  .hglass--clear{background:var(--n-glass-clear)} .hglass--amber{background:var(--n-glass-amber)}
+}
+@media (prefers-reduced-transparency:reduce){
+  .hglass,.hglass--side,.hglass--clear,.hglass--amber{backdrop-filter:none;-webkit-backdrop-filter:none}
+  .hglass{background:var(--n-glass-side)} .hglass--clear{background:var(--n-glass-clear)} .hglass--amber{background:var(--n-glass-amber)}
+}
+@media (prefers-contrast:more){
+  .hglass,.hglass--side,.hglass--clear{box-shadow:0 10px 34px rgb(2 8 20/.55), inset 0 0 0 1px rgb(103 232 249/.55), inset 0 1px 0 rgb(255 255 255/.14)}
+  .hglass--clear{background:var(--n-surface)}
+}
+/* ---------- chrome ---------- */
+.topbar{position:absolute;left:20px;right:20px;top:16px;height:58px;display:flex;align-items:center;gap:8px;padding:0 14px;z-index:30;overflow:hidden;}
+.brand{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--n-ink);letter-spacing:.22em;}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--n-cyan);box-shadow:0 0 12px var(--n-cyan),0 0 26px rgb(34 211 238/.5);}
+.crumb{color:var(--n-muted);font-family:var(--mono);font-size:var(--fs-label);max-width:250px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.spacer{flex:1}
+.seg{display:flex;gap:6px;background:var(--n-well);border-radius:999px;padding:4px;box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);}
+.seg button{min-height:48px;min-width:48px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--n-muted);font:var(--fs-label) var(--sans);cursor:pointer;transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.seg button:hover{transform:translateY(-1px);opacity:1;color:var(--n-key);}
+.seg button[aria-pressed="true"]{background:rgb(34 211 238/.16);color:var(--n-cyan-dim);font-weight:600;box-shadow:inset 0 0 0 1px rgb(34 211 238/.55),0 0 14px rgb(34 211 238/.12);}
+.chip{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 10px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);white-space:nowrap;}
+.chip .pd{width:8px;height:8px;border-radius:50%;background:var(--n-cyan);}
+.chip--amber{box-shadow:inset 0 0 0 1px rgb(245 158 11/.45);color:var(--n-amber-ink);}
+.chip--amber .pd{background:var(--n-amber);box-shadow:0 0 8px rgb(245 158 11/.8);}
+/* ---------- left panel: the one scene JSON ---------- */
+.jsonpanel{position:absolute;left:20px;top:90px;bottom:160px;width:300px;padding:12px;z-index:20;display:flex;flex-direction:column;gap:8px;overflow:hidden;}
+.side-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.1em;margin:0;}
+.json{flex:1;min-height:0;overflow:auto;font-family:var(--mono);font-size:var(--fs-json);line-height:1.5;white-space:pre;color:var(--n-key);padding-right:2px;}
+.json .jk{color:var(--n-cyan-dim);}
+.json .js{color:var(--n-muted);}
+.json .jl{color:var(--n-key);}
+.json .st-crystal{color:var(--n-amber-ink);}
+.json .st-pending{color:var(--n-amber-ink);}
+.json .st-draft{color:var(--n-muted);}
+.json .st-active{color:var(--n-amber-ink);}
+.json-consumed{flex:none;border-radius:12px;background:rgb(8 17 32/.55);box-shadow:inset 0 0 0 1px rgb(34 211 238/.26);padding:9px 11px;display:flex;flex-direction:column;gap:4px;}
+.json-consumed-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-cyan-dim);margin:0;}
+/* ---------- canvas: two renderers over one scene ---------- */
+.canvas{position:absolute;left:336px;right:360px;top:90px;bottom:160px;z-index:10;}
+.canvas::after{content:"";position:absolute;inset:5px;border-radius:14px;pointer-events:none;
+  box-shadow:inset 0 0 0 1px rgb(103 232 249/.10), inset 0 0 60px rgb(5 11 22/.35);}
+.renderer-layer{position:absolute;inset:0;opacity:0;transform:scale(.988);pointer-events:none;
+  transition:opacity .24s var(--ease),transform .24s var(--ease);}
+.renderer-layer.is-active{opacity:1;transform:none;}
+.tissue{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;}
+.graph-host{position:absolute;inset:0 0 64px 0;z-index:2;}
+.graph-host svg{width:100%;height:100%;display:block;}
+.graph text{font-family:var(--mono);}
+.hud-tag{font-family:var(--mono);font-size:var(--fs-label);}
+.node-glow{opacity:.5;}
+/* renderer badge + swap control on the canvas */
+.rbadge{position:absolute;left:14px;top:12px;z-index:15;display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:12px;
+  background:rgb(8 17 32/.94);backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%);
+  box-shadow:inset 0 0 0 1px rgb(34 211 238,.5),0 6px 18px rgb(2 8 20/.5);}
+@supports not (backdrop-filter:blur(1px)){ .rbadge{background:rgb(8 17 32/.97)} }
+@media (prefers-reduced-transparency:reduce){ .rbadge{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgb(8 17 32/.97)} }
+.rbadge-led{width:9px;height:9px;border-radius:50%;background:var(--n-cyan);box-shadow:0 0 10px rgb(34 211 238/.8);flex:none;}
+.rbadge--bp .rbadge-led{border-radius:2px;box-shadow:none;background:var(--n-cyan-dim);}
+.rbadge-col{display:flex;flex-direction:column;gap:1px;min-width:0;}
+.rbadge-name{font-family:var(--mono);font-size:var(--fs-label);font-weight:600;color:var(--n-key);letter-spacing:.08em;white-space:nowrap;}
+.rbadge-sub{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);white-space:nowrap;}
+.rswap{min-height:40px;min-width:48px;padding:0 12px;border:0;border-radius:999px;background:var(--n-well);cursor:pointer;
+  box-shadow:inset 0 0 0 1px rgb(34 211 238,.4);color:var(--n-cyan-dim);font:var(--fs-label) var(--mono);
+  transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.rswap:hover{transform:translateY(-1px);}
+.composer{position:absolute;left:24px;right:24px;bottom:10px;max-width:620px;margin:0 auto;height:54px;display:flex;align-items:center;gap:10px;padding:0 8px 0 14px;z-index:14;overflow:hidden;}
+.composer input{flex:1;min-width:0;min-height:48px;border:0;border-radius:999px;background:var(--n-well);color:var(--n-ink);padding:0 16px;font:var(--fs-small) var(--sans);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);}
+.composer input::placeholder{color:var(--n-muted);}
+.iconbtn{width:48px;height:48px;flex:none;border-radius:50%;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(34 211 238/.18);color:var(--n-cyan-dim);cursor:pointer;font-size:var(--fs-body);transition:transform .18s var(--ease);}
+.iconbtn:hover{transform:translateY(-1px);}
+/* ---------- agent panel ---------- */
+.agentpanel{position:absolute;right:20px;top:90px;bottom:160px;width:340px;padding:14px;z-index:20;display:flex;flex-direction:column;gap:8px;overflow:hidden;}
+.panel-scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:2px;}
+.panel-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.1em;margin:0;}
+.panel-title--amber{color:var(--n-amber-ink);}
+.agent-row{display:flex;align-items:center;gap:10px;min-height:36px;padding:0 12px;border-radius:var(--r-chip);background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.10);}
+.agent-row .aring{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 2px var(--n-cyan),0 0 10px rgb(34 211 238/.4);}
+.agent-row .nm{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-key);}
+.agent-row .st{margin-left:auto;font-family:var(--mono);font-size:var(--fs-label);padding:2px 10px;border-radius:999px;}
+.st-run{color:var(--n-cyan-dim);box-shadow:inset 0 0 0 1px rgb(34 211 238,.5);}
+.st-act{color:var(--n-amber-ink);box-shadow:inset 0 0 0 1px rgb(245 158 11,.55);}
+.st-wait{color:var(--n-muted);box-shadow:inset 0 0 0 1px rgb(159 179 200,.35);}
+.agent-row--soft{opacity:.8;}
+.agent-row--deferred{opacity:.55;}
+.agent-row--deferred .aring{box-shadow:inset 0 0 0 2px var(--n-muted);}
+.agent-row--act .aring{box-shadow:inset 0 0 0 2px var(--n-amber),0 0 12px rgb(245 158 11/.5);}
+.proposal{position:relative;background:rgb(4 10 20/.66);border-radius:14px;padding:10px 12px 10px 18px;box-shadow:0 12px 30px rgb(2 8 20/.45), inset 0 0 0 1px rgb(103 232 249/.16), inset 0 1px 0 rgb(255 255 255/.08);}
+.proposal::before{content:"";position:absolute;left:6px;top:10px;bottom:10px;width:3px;border-radius:2px;
+  background:repeating-linear-gradient(180deg,var(--n-cyan) 0 6px,transparent 6px 11px);}
+.proposal.is-accepted::before{background:var(--n-amber);box-shadow:0 0 10px rgb(245 158 11/.8);}
+.proposal.is-rejected{opacity:.5;}
+.proposal p{margin:0 0 6px;font-size:var(--fs-small);color:var(--n-key);}
+.proposal .p-ev{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);margin:0 0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.proposal .row{display:flex;gap:8px;}
+.p-state{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);margin:8px 0 0;opacity:0;transition:opacity .2s var(--ease);}
+.proposal.is-accepted .p-state,.proposal.is-rejected .p-state{opacity:1;}
+.proposal.is-rejected .p-state{color:var(--n-muted);}
+.relchip{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;background:var(--n-glow-cyan);color:var(--n-cyan-dim);font-family:var(--mono);font-size:var(--fs-label);box-shadow:inset 0 0 0 1px rgb(34 211 238,.35);margin-right:6px;}
+.btn{min-height:48px;min-width:48px;padding:0 16px;border-radius:999px;border:0;cursor:pointer;font:var(--fs-small) var(--sans);transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.btn:hover{transform:translateY(-1px);}
+.btn--accept{background:var(--n-cyan);color:#06222B;font-weight:600;}
+.btn--reject{background:var(--n-well);color:var(--n-key);box-shadow:inset 0 0 0 1px rgb(159 179 200,.35);}
+/* ---------- the door: a focal aperture, not a button row ---------- */
+.door{padding:12px 14px;display:flex;align-items:center;gap:14px;position:relative;flex:none;overflow:hidden;background:var(--n-glass-amber);
+  box-shadow:0 -10px 30px rgb(2 8 20/.5), inset 0 0 0 1px rgb(245 158 11/.42), inset 0 1px 0 rgb(252 211 77/.22), 0 0 34px rgb(245 158 11/.10);border-radius:14px;}
+.aperture{position:relative;width:96px;height:96px;flex:none;}
+.aperture svg{position:absolute;inset:0;width:100%;height:100%;}
+.aperture .core{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px;min-height:56px;padding:0;border-radius:50%;
+  background:var(--n-amber);color:#241303;font-weight:700;font:var(--fs-small) var(--sans);cursor:pointer;
+  box-shadow:0 0 24px rgb(245 158 11/.6), inset 0 1px 0 rgb(252 211 77/.5);transition:transform .18s var(--ease),opacity .18s var(--ease);}
+.aperture .core:hover{transform:translate(-50%,-50%) scale(1.05);}
+.aperture .core[disabled]{opacity:.65;box-shadow:none;cursor:default;transform:translate(-50%,-50%);}
+.aperture.is-open{animation:ap-open .24s var(--ease) 1;}
+.door-body{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.door-text{font-size:var(--fs-small);color:var(--n-key);margin:0;}
+.door-row{display:flex;gap:10px;align-items:center;}
+.door-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);}
+.ripple{position:absolute;left:50%;top:50%;width:140px;height:140px;margin:-70px 0 0 -70px;border-radius:50%;box-shadow:0 0 0 2px rgb(245 158 11/.6);opacity:0;pointer-events:none;}
+.ripple.is-on{animation:rip .24s ease-out 1;}
+@keyframes rip{0%{opacity:.8;transform:scale(.4)}100%{opacity:0;transform:scale(1.2)}}
+@keyframes ap-open{0%{transform:scale(1)}45%{transform:scale(1.13)}100%{transform:scale(1)}}
+/* ---------- substrate: the flat shore band, never glass ---------- */
+.substrate{position:absolute;left:20px;right:20px;bottom:16px;height:128px;display:flex;align-items:stretch;gap:14px;padding:12px 16px;z-index:22;overflow:hidden;
+  background:rgb(5 11 22/.55);border-radius:16px;box-shadow:inset 0 0 0 1px rgb(34 211 238/.14), inset 0 1px 0 rgb(255 255 255/.04);}
+.bb-group{display:flex;flex-direction:column;gap:8px;min-width:0;}
+.bb-group--spine{flex:1.5;}
+.bb-group--events{flex:1.3;}
+.bb-group--routines{flex:1.4;}
+.bb-title{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);letter-spacing:.1em;margin:0;}
+.ticks{display:flex;gap:8px;flex-wrap:nowrap;overflow:hidden;}
+.tick{min-height:48px;padding:0 12px;border-radius:10px;border:0;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.14);color:var(--n-key);font:var(--fs-label) var(--mono);cursor:pointer;white-space:nowrap;transition:transform .18s var(--ease);}
+.tick:hover{transform:translateY(-1px);}
+.tick[aria-pressed="true"]{box-shadow:inset 0 0 0 1px rgb(34 211 238,.6);color:var(--n-cyan-dim);}
+.event{display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--fs-small);color:var(--n-key);}
+.event .ed{width:8px;height:8px;border-radius:50%;flex:none;}
+.ed--alta{background:var(--n-amber);box-shadow:0 0 8px rgb(245 158 11/.8);}
+.ed--media{background:var(--n-cyan);}
+.ed--baja{background:var(--n-muted);}
+.event .et{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-muted);margin-left:auto;white-space:nowrap;}
+.routines{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:0;}
+.routine-chip{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border-radius:999px;background:var(--n-well);box-shadow:inset 0 0 0 1px rgb(103 232 249/.16);color:var(--n-key);font:var(--fs-label) var(--mono);transition:transform .18s var(--ease);}
+.routine-chip.is-crystal{box-shadow:inset 0 0 0 1px rgb(245 158 11,.6),0 0 16px rgb(245 158 11/.15);color:var(--n-amber-ink);}
+.routine-out{font-family:var(--mono);font-size:var(--fs-label);color:var(--n-amber-ink);}
+/* responsive fallbacks */
+@media (max-width:1360px){
+  .jsonpanel{width:272px}
+  .canvas{left:308px}
+  .agentpanel{width:320px}
+  .canvas{right:340px}
+}
+@media (max-width:1180px){
+  .jsonpanel{display:none}
+  .canvas{left:20px;right:340px}
+  .crumb{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;}
+  .hglass,.hglass--side,.hglass--clear{backdrop-filter:blur(26px) saturate(120%);-webkit-backdrop-filter:blur(26px) saturate(120%);}
+  .aperture.is-open{animation:none}
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+<p class="kicker">FATHOM · T18 · RENDERER SWAP</p>
+<h1>Dos motores, un dato</h1>
+<p class="lede">Un solo JSON, dos motores: el mismo grafo se re-renderiza como organismo o como blueprint de línea fina.</p>
+</header>
+
+<div class="frame"><div class="stage">
+
+  <header class="topbar hglass">
+    <span class="brand"><span class="dot"></span>FATHOM</span>
+    <span class="crumb">checkout-architecture · xspace</span>
+    <span class="spacer"></span>
+    <div class="seg" role="group" aria-label="Renderizador">
+      <button type="button" data-renderer="A" aria-pressed="true">Organismo</button>
+      <button type="button" data-renderer="B" aria-pressed="false">Blueprint</button>
+    </div>
+    <span class="chip" data-topchip><span class="pd"></span>prop-07 pendiente</span>
+    <span class="chip chip--amber"><span class="pd"></span>1 núcleo activado</span>
+    <div class="seg" role="group" aria-label="Material">
+      <button type="button" data-material="liquid" aria-pressed="true">Líquido</button>
+      <button type="button" data-material="solid" aria-pressed="false">Sólido</button>
+    </div>
+  </header>
+
+  <aside class="jsonpanel hglass--side hglass" aria-label="Escena JSON, fuente única de los dos renderizadores">
+    <p class="side-title">ESCENA · JSON ÚNICO</p>
+    <div class="json" id="jsonReadout"></div>
+    <div class="json-consumed">
+      <p class="side-title">CONSUMIDO POR</p>
+      <p class="json-consumed-out" id="consumedOut" aria-live="polite">renderizador A · organismo</p>
+    </div>
+  </aside>
+
+  <main class="canvas" aria-label="Lienzo semántico, dos renderizadores sobre la misma escena">
+    <div class="renderer-layer is-active" data-renderer-layer="A">
+      <canvas class="tissue" id="tissue" aria-hidden="true"></canvas>
+      <div class="graph-host" id="graphA"></div>
+    </div>
+    <div class="renderer-layer" data-renderer-layer="B">
+      <div class="graph-host" id="graphB"></div>
+    </div>
+
+    <div class="rbadge" data-rbadge>
+      <span class="rbadge-led" aria-hidden="true"></span>
+      <span class="rbadge-col">
+        <span class="rbadge-name" data-rname>RENDERIZADOR A · ORGANISMO</span>
+        <span class="rbadge-sub" data-rsub>tinta viva · tejido generativo</span>
+      </span>
+      <button type="button" class="rswap" data-swap aria-label="Cambiar de renderizador">⇄ swap</button>
+    </div>
+
+    <div class="composer hglass--clear hglass">
+      <button type="button" class="iconbtn" aria-label="Dictar">◍</button>
+      <input type="text" name="comando" placeholder="Pide, dicta o escribe… (⌘K)" aria-label="Comando">
+      <button type="button" class="iconbtn" aria-label="Enviar">➤</button>
+    </div>
+  </main>
+
+  <aside class="agentpanel hglass" aria-label="Agentes, propuesta y puerta de decisión">
+    <div class="panel-scroll">
+    <p class="panel-title">AGENTES · 3</p>
+    <div class="agent-row"><span class="aring" data-aring="1"></span><span class="nm">claude-code</span><span class="st st-run">pensando</span></div>
+    <div class="agent-row agent-row--act"><span class="aring" data-aring="2"></span><span class="nm">sesión #07</span><span class="st st-act">activado</span></div>
+    <div class="agent-row agent-row--deferred"><span class="aring"></span><span class="nm">auditor fantasma</span><span class="st st-wait">en cola</span></div>
+
+    <p class="panel-title">STAGING · 1 PROPUESTA</p>
+    <div class="proposal" data-proposal>
+      <p><span class="relchip">rel:observa</span>prop-07 propone «A5 → A7» con evidencia del registro.</p>
+      <p class="p-ev">cmd:relation-added · sesión #07 · hace 4 min</p>
+      <div class="row"><button type="button" class="btn btn--accept" data-accept>Aceptar</button><button type="button" class="btn btn--reject" data-reject>Rechazar</button></div>
+      <p class="p-state" data-pstate>cristalizada · aplicada al lienzo</p>
+    </div>
+    </div>
+
+    <div class="door hglass--amber hglass">
+      <div class="aperture" data-aperture aria-hidden="true">
+        <svg viewBox="0 0 96 96">
+          <circle cx="48" cy="48" r="46" fill="none" stroke="#F59E0B" stroke-width="1" opacity=".25" data-ap-halo/>
+          <circle cx="48" cy="48" r="40" fill="none" stroke="#F59E0B" stroke-width="1.2" stroke-dasharray="6 8" opacity=".7" data-ap-ring/>
+          <g data-ap-iris stroke="#FCD34D" stroke-width="1.2" opacity=".5">
+            <path d="M79 48 L83 48"/><path d="M74.9 63.5 L78.3 65.5"/><path d="M63.5 74.9 L65.5 78.3"/>
+            <path d="M48 79 L48 83"/><path d="M32.5 74.9 L30.5 78.3"/><path d="M21.1 63.5 L17.7 65.5"/>
+            <path d="M17 48 L13 48"/><path d="M21.1 32.5 L17.7 30.5"/><path d="M32.5 21.1 L30.5 17.7"/>
+            <path d="M48 17 L48 13"/><path d="M63.5 21.1 L65.5 17.7"/><path d="M74.9 32.5 L78.3 30.5"/>
+          </g>
+        </svg>
+        <button type="button" class="core" data-confirm>Confirmar</button>
+      </div>
+      <div class="door-body">
+        <p class="panel-title panel-title--amber">APERTURA DE DECISIÓN</p>
+        <p class="door-text">La relación «Regla de reintento → Reembolsos» (prop-07) espera tu decisión. Al confirmar, cristaliza en el renderizador activo.</p>
+        <div class="door-row">
+          <button type="button" class="btn btn--reject" data-reject-door>Rechazar</button>
+          <span class="door-out" data-door-out aria-live="polite">pendiente</span>
+        </div>
+      </div>
+      <span class="ripple" data-ripple aria-hidden="true"></span>
+    </div>
+  </aside>
+
+  <div class="substrate">
+    <div class="bb-group bb-group--spine">
+      <p class="bb-title">ESPINA DEL REGISTRO</p>
+      <div class="ticks">
+        <button type="button" class="tick" data-cmd aria-pressed="true">relation-added</button>
+        <button type="button" class="tick" data-cmd aria-pressed="false">relation-crystallized</button>
+        <button type="button" class="tick" data-cmd aria-pressed="false">handoff-proposed</button>
+      </div>
+    </div>
+    <div class="bb-group bb-group--events">
+      <p class="bb-title">EVENTOS POR NIVEL</p>
+      <div class="event"><span class="ed ed--alta" data-event-dot></span>fallo de cobro &gt; umbral<span class="et">hace 2 min</span></div>
+      <div class="event"><span class="ed ed--media"></span>reintento #3 · pasarela<span class="et">hace 9 min</span></div>
+      <div class="event"><span class="ed ed--baja"></span>snapshot del espacio<span class="et">hace 1 h</span></div>
+    </div>
+    <div class="bb-group bb-group--routines">
+      <p class="bb-title">RUTINAS</p>
+      <div class="routines">
+        <span class="routine-chip" data-routine-chip>auditoría semanal</span>
+        <span class="routine-chip">conciliación nocturna</span>
+        <button type="button" class="btn btn--accept" data-routine>Cristalizar rutina</button>
+        <span class="routine-out" data-routine-out></span>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<p class="note">Una escena, dos motores: el panel izquierdo es el JSON único que consumen ambos renderizadores; el control Organismo/Blueprint (o el botón swap del lienzo) re-renderiza los mismos nodos y relaciones en el otro motor. La decisión humana cristaliza prop-07 en el renderizador activo y el estado vive en el dato, no en el motor: al cambiar, el otro renderizador lo muestra ya cristalizado.</p>
+
+<footer><p class="note">Dirección T18 sobre el lenguaje Especimen Vivo de T16/T17. El ámbar queda reservado a la puerta humana, al núcleo activado y a los estados cristalizados; el cyan porta datos y semántica; el navy #0A1628 es la base. El renderizador B es un motor genuinamente distinto (línea fina, rejilla, monoespaciada, sin glow) sobre el mismo contrato JSON.</p></footer>
+</div>
+
+<script>
+(function(){
+"use strict";
+var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var $ = function(s,c){ return (c||document).querySelector(s); };
+var $$ = function(s,c){ return Array.prototype.slice.call((c||document).querySelectorAll(s)); };
+var frameEl = $(".frame");
+
+/* ================================================================
+   THE ONE SCENE: single source of truth. Both renderers and the
+   JSON readout consume this object; nothing else is drawn from
+   hardcoded markup. Renderer swap re-renders this data.
+   ================================================================ */
+var SCENE = {
+  scene: "checkout-architecture",
+  nucleus: { key:"N1", label:"núcleo activado", state:"active", x:520, y:290 },
+  elements: [
+    { key:"A1", label:"Servicio de cobros",  shape:"hex",    state:"crystal", x:130, y:140 },
+    { key:"A2", label:"Pasarela Stripe",     shape:"circle", state:"crystal", x:310, y:80  },
+    { key:"A3", label:"Motor de reglas",     shape:"hex",    state:"draft",   x:430, y:190 },
+    { key:"A4", label:"Auditoría semanal",   shape:"circle", state:"draft",   x:640, y:100 },
+    { key:"A5", label:"Regla de reintento",  shape:"circle", state:"draft",   x:280, y:320 },
+    { key:"A6", label:"Métricas de fallo",   shape:"circle", state:"draft",   x:125, y:415 },
+    { key:"A7", label:"Reembolsos",          shape:"hex",    state:"draft",   x:600, y:420 },
+    { key:"A8", label:"Conciliación",        shape:"hex",    state:"crystal", x:345, y:490 },
+    { key:"A9", label:"Libro mayor",         shape:"circle", state:"draft",   x:470, y:530 }
+  ],
+  relations: [
+    { id:"r1", type:"depende",    from:"A1", to:"A2", state:"crystal", bend:-26 },
+    { id:"r2", type:"deriva",     from:"A1", to:"A5", state:"draft",   bend:22  },
+    { id:"r3", type:"observa",    from:"A3", to:"A4", state:"draft",   bend:-20 },
+    { id:"r4", type:"transicion", from:"A2", to:"A3", state:"draft",   bend:18  },
+    { id:"r5", type:"concilia",   from:"A8", to:"A9", state:"crystal", bend:-18 },
+    { id:"r6", type:"depende",    from:"A6", to:"A8", state:"draft",   bend:16  },
+    { id:"r7", type:"deriva",     from:"A7", to:"A9", state:"draft",   bend:-24 },
+    { id:"r8", type:"observa",    from:"A5", to:"A7", state:"pending", bend:26, proposal:"prop-07" }
+  ],
+  proposal: { id:"prop-07", rel:"observa", from:"A5", to:"A7", state:"pending", evidence:"cmd:relation-added" }
+};
+var elByKey = {};
+SCENE.elements.forEach(function(e){ elByKey[e.key] = e; });
+function relById(id){ for(var i=0;i<SCENE.relations.length;i++){ if(SCENE.relations[i].id===id) return SCENE.relations[i]; } return null; }
+
+/* ---------- geometry helpers (shared by both renderers) ---------- */
+function curveOf(rel){
+  var a = elByKey[rel.from], b = elByKey[rel.to];
+  var mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+  var dx=b.x-a.x, dy=b.y-a.y, len=Math.sqrt(dx*dx+dy*dy)||1;
+  var cx=mx-dy/len*rel.bend, cy=my+dx/len*rel.bend;
+  return { p0:a, p1:b, cx:cx, cy:cy,
+    d:"M"+a.x+" "+a.y+" Q"+cx.toFixed(1)+" "+cy.toFixed(1)+" "+b.x+" "+b.y };
+}
+function qPoint(c,t){
+  var u=1-t;
+  return { x:u*u*c.p0.x+2*u*t*c.cx+t*t*c.p1.x, y:u*u*c.p0.y+2*u*t*c.cy+t*t*c.p1.y };
+}
+function hexPoints(x,y,r){
+  var p=[];
+  for(var i=0;i<6;i++){ var a=(-90+i*60)*Math.PI/180; p.push((x+r*Math.cos(a)).toFixed(1)+","+(y+r*Math.sin(a)).toFixed(1)); }
+  return p.join(" ");
+}
+function pad(s,n){ s=String(s); while(s.length<n) s+=" "; return s; }
+
+/* ---------- relation grammar: stroke pattern per family (shared contract) ---------- */
+var GRAMMAR = {
+  depende:    { dash:"",        label:"rel:depende" },
+  deriva:     { dash:"5 6",     label:"rel:deriva" },
+  observa:    { dash:"9 3 2 3", label:"rel:observa" },
+  transicion: { dash:"1.6 4.4", label:"rel:transicion" },
+  concilia:   { dash:"",        label:"rel:concilia" }
+};
+
+/* ================================================================
+   RENDERER A · ORGANISMO: the T16 living-organism language.
+   Cyan tissue (canvas), orbital cells, glowing filaments, amber
+   nucleus, proposal droplet, relation glyphs. Built from SCENE.
+   ================================================================ */
+function glyphSvg(type,x,y){
+  if(type==="depende") return '<circle cx="'+x+'" cy="'+y+'" r="2" fill="#22D3EE"/><circle cx="'+(x+8)+'" cy="'+y+'" r="2" fill="#22D3EE"/><path d="M'+(x+2)+' '+y+' h4" stroke="#22D3EE" stroke-width="1.6"/>';
+  if(type==="deriva") return '<path d="M'+x+' '+(y+2)+' Q'+(x+5)+' '+(y-4)+' '+(x+10)+' '+(y+2)+'" stroke="#67E8F9" stroke-width="1.6" stroke-dasharray="0.1 3.6" stroke-linecap="round" fill="none"/>';
+  if(type==="observa") return '<path d="M'+x+' '+(y+2)+' Q'+(x+5)+' '+(y-4)+' '+(x+10)+' '+(y+2)+'" stroke="#67E8F9" stroke-width="1.6" fill="none"/><circle cx="'+(x+5)+'" cy="'+y+'" r="1.7" fill="#67E8F9"/>';
+  if(type==="transicion") return '<path d="M'+x+' '+y+' h9 M'+(x+6)+' '+(y-3)+' l3 3 -3 3" stroke="#67E8F9" stroke-width="1.2" fill="none"/>';
+  return '<rect x="'+(x+1)+'" y="'+(y-4)+'" width="7" height="7" transform="rotate(45 '+(x+4.5)+' '+y+')" fill="#F59E0B"/>';
+}
+function chipSvg(x,y,text,type,amber,w){
+  w = w || (text.length*6.6+34);
+  var fill = amber ? '#241303' : '#081120';
+  var stroke = amber ? '#F59E0B' : '#22D3EE';
+  var ink = amber ? '#FCD34D' : '#67E8F9';
+  var so = amber ? '.7' : '.75';
+  return '<g><rect x="'+x.toFixed(0)+'" y="'+y.toFixed(0)+'" width="'+w.toFixed(0)+'" height="24" rx="8" fill="'+fill+'" fill-opacity=".92" stroke="'+stroke+'" stroke-opacity="'+so+'"/>'+
+    glyphSvg(type,x+9,y+12)+
+    '<text x="'+(x+24)+'" y="'+(y+16.5)+'" fill="'+ink+'">'+text+'</text></g>';
+}
+function renderA(opts){
+  opts = opts || {};
+  var s = '<svg viewBox="0 0 744 586" role="img" aria-label="Renderizador A, organismo: nueve células orbitando un núcleo ámbar activado sobre tejido bioluminiscente, filamentos con pulso de circulación y una propuesta pendiente que cristaliza al confirmar." class="graph">';
+  s += '<defs>'+
+    '<filter id="glowC" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'+
+    '<filter id="glowBloom" x="-120%" y="-120%" width="340%" height="340%"><feGaussianBlur stdDeviation="9" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'+
+    '<filter id="glowA" x="-90%" y="-90%" width="280%" height="280%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>'+
+    '<radialGradient id="coreA"><stop offset="0" stop-color="#FCD34D"/><stop offset=".45" stop-color="#F59E0B"/><stop offset="1" stop-color="#F59E0B" stop-opacity="0"/></radialGradient>'+
+    '<radialGradient id="dropGlow"><stop offset="0" stop-color="#67E8F9" stop-opacity=".55"/><stop offset=".55" stop-color="#22D3EE" stop-opacity=".22"/><stop offset="1" stop-color="#22D3EE" stop-opacity="0"/></radialGradient>'+
+    '</defs>';
+
+  /* filaments: base + two-band circulation pulses (rAF dashoffset) */
+  var base='', pulses='', tails='';
+  SCENE.relations.forEach(function(rel){
+    if(rel.state==="crystal") return;
+    var c = curveOf(rel);
+    base += '<path d="'+c.d+'"/>';
+    pulses += '<path class="pulse" data-speed="'+(42+rel.id.charCodeAt(1)*6)+'" data-offset="'+(rel.id.charCodeAt(1)*23%90)+'" d="'+c.d+'"/>';
+    if(rel.id==="r2"||rel.id==="r5"||rel.id==="r7") tails += '<path class="pulse-tail" data-speed="24" data-offset="'+(rel.id.charCodeAt(1)*37%120)+'" data-dash="30" d="'+c.d+'"/>';
+  });
+  s += '<g stroke="#22D3EE" fill="none" stroke-width="1.5" opacity=".5">'+base+'</g>';
+  s += '<g stroke="#67E8F9" fill="none" stroke-width="2.4" stroke-linecap="round" filter="url(#glowC)">'+pulses+'</g>';
+  s += '<g stroke="#22D3EE" fill="none" stroke-width="5" stroke-linecap="round" opacity=".1" filter="url(#glowC)">'+tails+'</g>';
+
+  /* crystallized filaments with evidence ticks */
+  SCENE.relations.forEach(function(rel){
+    if(rel.state!=="crystal") return;
+    var c = curveOf(rel);
+    var m = qPoint(c,.5);
+    s += '<g><path d="'+c.d+'" stroke="#F59E0B" stroke-width="2.4" fill="none" filter="url(#glowA)"/>'+
+      '<g fill="#FCD34D" filter="url(#glowA)">'+
+      '<circle cx="'+qPoint(c,.38).x.toFixed(0)+'" cy="'+qPoint(c,.38).y.toFixed(0)+'" r="3.4"/>'+
+      '<circle cx="'+m.x.toFixed(0)+'" cy="'+m.y.toFixed(0)+'" r="3.4"/>'+
+      '<circle cx="'+qPoint(c,.66).x.toFixed(0)+'" cy="'+qPoint(c,.66).y.toFixed(0)+'" r="3.4"/></g></g>';
+  });
+
+  /* the pending proposal relation r8: draft hairline + droplet, or crystal after the decision */
+  var r8 = relById("r8"), c8 = curveOf(r8), m8 = qPoint(c8,.5);
+  if(r8.state==="pending" || opts.draftR8){
+    s += '<path id="r8-base" d="'+c8.d+'" stroke="#67E8F9" stroke-width="1.4" fill="none" stroke-dasharray="3 7" opacity=".45"/>';
+    s += '<path id="r8-front" d="'+c8.d+'" stroke="#FCD34D" stroke-width="3.2" fill="none" stroke-linecap="round" opacity="0" filter="url(#glowA)"/>';
+    s += '<g id="r8-ticks" fill="#FCD34D" opacity="0" filter="url(#glowA)">'+
+      '<g transform="translate('+qPoint(c8,.4).x.toFixed(0)+','+qPoint(c8,.4).y.toFixed(0)+')"><circle r="3.2" data-tick/></g>'+
+      '<g transform="translate('+qPoint(c8,.6).x.toFixed(0)+','+qPoint(c8,.6).y.toFixed(0)+')"><circle r="3.2" data-tick/></g>'+
+      '<g transform="translate('+qPoint(c8,.8).x.toFixed(0)+','+qPoint(c8,.8).y.toFixed(0)+')"><circle r="3.2" data-tick/></g></g>';
+    s += '<g id="drop" transform="translate('+m8.x.toFixed(1)+','+m8.y.toFixed(1)+')">'+
+      '<circle r="17" fill="url(#dropGlow)" data-drop-glow/>'+
+      '<circle r="24" fill="none" stroke="#FCD34D" stroke-width="1.3" opacity="0" data-cond-ring/>'+
+      '<circle r="5" fill="#67E8F9" data-drop-core/>'+
+      '<circle r="1.8" cx="-1.6" cy="-1.6" fill="#E8F1F8" opacity=".9"/></g>';
+    s += '<g id="r8-flash" transform="translate('+c8.p1.x+','+c8.p1.y+')"><circle r="12" fill="none" stroke="#FCD34D" stroke-width="2" opacity="0" data-flash-ring/></g>';
+    s += '<g id="r8-chip-g">'+chipSvg(m8.x-96,m8.y+24,"barrido de cristalización","observa",false,204)+'</g>';
+  } else {
+    s += '<path id="r8-base" d="'+c8.d+'" stroke="#F59E0B" stroke-width="2.4" fill="none" filter="url(#glowA)"/>';
+    s += '<g id="r8-ticks" fill="#FCD34D" filter="url(#glowA)">'+
+      '<g transform="translate('+qPoint(c8,.4).x.toFixed(0)+','+qPoint(c8,.4).y.toFixed(0)+')"><circle r="3.2" data-tick/></g>'+
+      '<g transform="translate('+qPoint(c8,.6).x.toFixed(0)+','+qPoint(c8,.6).y.toFixed(0)+')"><circle r="3.2" data-tick/></g>'+
+      '<g transform="translate('+qPoint(c8,.8).x.toFixed(0)+','+qPoint(c8,.8).y.toFixed(0)+')"><circle r="3.2" data-tick/></g></g>';
+    s += '<g id="r8-chip-g">'+chipSvg(m8.x-96,m8.y+24,"cristalizada · rel:observa","concilia",true,216)+'</g>';
+  }
+
+  /* cells: bloom layer + body layer */
+  var bloom='', bodies='';
+  SCENE.elements.forEach(function(e){
+    var shape = e.shape==="hex"
+      ? '<polygon points="'+hexPoints(0,0,e.key==="A1"?30:26)+'" fill="none" stroke="#22D3EE" stroke-width="2"/>'
+      : '<circle r="'+(e.key==="A2"?26:24)+'" fill="none" stroke="#22D3EE" stroke-width="2"/>';
+    bloom += '<g transform="translate('+e.x+','+e.y+')"><g class="node-glow" data-pulse filter="url(#glowBloom)">'+shape+'</g></g>';
+    var body = e.shape==="hex"
+      ? '<polygon points="'+hexPoints(0,0,e.key==="A1"?30:26)+'" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-12 -6 h24 M-12 7 h24" stroke="#22D3EE" stroke-width="1" opacity=".5"/>'
+      : '<circle r="'+(e.key==="A2"?26:24)+'" fill="#0D1B2E" stroke="#22D3EE" stroke-width="1.8"/><path d="M-11 -6 h22 M-11 6 h22" stroke="#22D3EE" stroke-width="1" opacity=".5"/>';
+    if(e.state==="crystal") body = body.replace('stroke="#22D3EE" stroke-width="1.8"','stroke="#FCD34D" stroke-width="1.8"');
+    bodies += '<g transform="translate('+e.x+','+e.y+')">'+body+'</g>';
+  });
+  s += '<g filter="url(#glowBloom)">'+bloom+'</g>';
+  s += '<g filter="url(#glowC)">'+bodies+'</g>';
+
+  /* the amber nucleus */
+  var N = SCENE.nucleus;
+  s += '<g transform="translate('+N.x+','+N.y+')">'+
+    '<circle r="56" fill="url(#coreA)" opacity=".75" data-core-bloom/>'+
+    '<g data-core-ring><circle r="34" fill="none" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="10 14" opacity=".85"/></g>'+
+    '<g data-core-ring2><circle r="44" fill="none" stroke="#FCD34D" stroke-width="1" stroke-dasharray="2 10" opacity=".45"/></g>'+
+    '<circle r="16" fill="#0D1B2E" stroke="#F59E0B" stroke-width="2.2" filter="url(#glowA)"/></g>';
+
+  /* relation chips: the glyph teaches the family */
+  var c5 = curveOf(relById("r5")), m5 = qPoint(c5,.5);
+  s += '<g class="hud-tag">';
+  s += chipSvg(160,86,"rel:depende","depende",false,122);
+  s += chipSvg(150,240,"rel:deriva","deriva",false,116);
+  s += chipSvg(452,106,"rel:observa","observa",false,122);
+  s += chipSvg(392,150,"rel:transicion","transicion",false,144);
+  s += chipSvg(m5.x-108,m5.y-40,"cristalizada · rel:concilia","concilia",true,216);
+  s += '</g>';
+
+  /* specimen labels: the element key travels with the label in every renderer */
+  s += '<g class="hud-tag" fill="#C6D7E6">';
+  SCENE.elements.forEach(function(e){
+    var text = e.key+" · "+e.label;
+    var w = text.length*6.6+22;
+    s += '<g><rect x="'+(e.x-w/2).toFixed(0)+'" y="'+(e.y+34)+'" width="'+w.toFixed(0)+'" height="22" rx="7" fill="#081120" fill-opacity=".92" stroke="#22D3EE" stroke-opacity=".5"/><text x="'+(e.x-w/2+11).toFixed(0)+'" y="'+(e.y+50)+'">'+text+'</text></g>';
+  });
+  s += '<g><rect x="596" y="246" width="140" height="24" rx="8" fill="#241303" fill-opacity=".95" stroke="#F59E0B" stroke-opacity=".7"/><circle cx="608" cy="258" r="3" fill="#F59E0B"/><text x="618" y="263" fill="#FCD34D">núcleo activado</text><path d="M596 258 L560 282" stroke="#F59E0B" stroke-width="1.2"/></g>';
+  s += '</g>';
+  s += '</svg>';
+  $("#graphA").innerHTML = s;
+}
+
+/* ================================================================
+   RENDERER B · BLUEPRINT: a genuinely different engine over the
+   SAME data. Thin lines, grid, monospace labels, no glow, title
+   block, registration marks. Amber only for crystal + pending.
+   ================================================================ */
+function renderB(opts){
+  opts = opts || {};
+  var s = '<svg viewBox="0 0 744 586" role="img" aria-label="Renderizador B, blueprint: el mismo grafo como plano de ingeniería, línea fina sobre rejilla, etiquetas monoespaciadas, sin glow; el ámbar marca solo lo cristalizado y la propuesta pendiente." class="graph">';
+  s += '<defs><pattern id="bpgrid" width="24" height="24" patternUnits="userSpaceOnUse">'+
+    '<path d="M24 0 H0 V24" fill="none" stroke="rgb(103 232 249/.055)" stroke-width="1"/></pattern>'+
+    '<pattern id="bpgridM" width="120" height="120" patternUnits="userSpaceOnUse">'+
+    '<rect width="120" height="120" fill="url(#bpgrid)"/>'+
+    '<path d="M120 0 H0 V120" fill="none" stroke="rgb(103 232 249/.10)" stroke-width="1"/></pattern></defs>';
+  s += '<rect x="0" y="0" width="744" height="586" fill="url(#bpgridM)"/>';
+
+  /* sheet frame + registration marks + edge ticks */
+  s += '<rect x="10" y="10" width="724" height="566" fill="none" stroke="rgb(103 232 249/.20)" stroke-width="1"/>';
+  [[10,10],[734,10],[10,576],[734,576]].forEach(function(p){
+    s += '<path d="M'+(p[0]-7)+' '+p[1]+' h14 M'+p[0]+' '+(p[1]-7)+' v14" stroke="rgb(103 232 249/.45)" stroke-width="1"/>';
+  });
+  for(var tx=74; tx<744; tx+=74){ s += '<path d="M'+tx+' 10 v5 M'+tx+' 576 v-5" stroke="rgb(103 232 249/.25)" stroke-width="1"/>'; }
+
+  /* relations: thin lines, grammar per family, arrowheads, no glow */
+  SCENE.relations.forEach(function(rel){
+    var c = curveOf(rel), g = GRAMMAR[rel.type];
+    var crystal = rel.state==="crystal", pending = rel.state==="pending";
+    var stroke = crystal ? "#F59E0B" : (pending ? "#FCD34D" : "rgb(103 232 249/.62)");
+    var width = crystal ? 1.6 : 1;
+    var dash = pending ? "6 5" : g.dash;
+    s += '<path class="bp-rel" data-rel="'+rel.id+'" data-crystal="'+(crystal?1:0)+'" d="'+c.d+'" fill="none" stroke="'+stroke+'" stroke-width="'+width+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+'/>';
+    /* arrowhead at the target end, from the curve tangent */
+    var dx=c.p1.x-c.cx, dy=c.p1.y-c.cy, L=Math.sqrt(dx*dx+dy*dy)||1; dx/=L; dy/=L;
+    var ax=c.p1.x-dx*14, ay=c.p1.y-dy*14;
+    var a1=Math.atan2(dy,dx)+Math.PI-.44, a2=Math.atan2(dy,dx)+Math.PI+.44;
+    s += '<path d="M'+ax.toFixed(1)+' '+ay.toFixed(1)+' l'+(8*Math.cos(a1)).toFixed(1)+' '+(8*Math.sin(a1)).toFixed(1)+' M'+ax.toFixed(1)+' '+ay.toFixed(1)+' l'+(8*Math.cos(a2)).toFixed(1)+' '+(8*Math.sin(a2)).toFixed(1)+'" stroke="'+stroke+'" stroke-width="1" fill="none"/>';
+    if(crystal){
+      var m=qPoint(c,.5);
+      s += '<g fill="#FCD34D"><rect x="'+(qPoint(c,.4).x-2.4).toFixed(1)+'" y="'+(qPoint(c,.4).y-2.4).toFixed(1)+'" width="4.8" height="4.8"/>'+
+        '<rect x="'+(m.x-2.4).toFixed(1)+'" y="'+(m.y-2.4).toFixed(1)+'" width="4.8" height="4.8"/>'+
+        '<rect x="'+(qPoint(c,.6).x-2.4).toFixed(1)+'" y="'+(qPoint(c,.6).y-2.4).toFixed(1)+'" width="4.8" height="4.8"/></g>';
+    }
+  });
+
+  /* nodes: wireframe shapes, crosshair centers, mono labels with leaders */
+  SCENE.elements.forEach(function(e){
+    var r = e.shape==="hex" ? 24 : 22;
+    var stroke = "rgb(103 232 249/.75)";
+    var shape = e.shape==="hex"
+      ? '<polygon points="'+hexPoints(e.x,e.y,r)+'" fill="rgb(8 17 32/.35)" stroke="'+stroke+'" stroke-width="1"/>'
+      : '<circle cx="'+e.x+'" cy="'+e.y+'" r="'+r+'" fill="rgb(8 17 32/.35)" stroke="'+stroke+'" stroke-width="1"/>';
+    if(e.state==="crystal") shape += e.shape==="hex"
+      ? '<polygon points="'+hexPoints(e.x,e.y,r+5)+'" fill="none" stroke="rgb(252 211 77/.4)" stroke-width="1"/>'
+      : '<circle cx="'+e.x+'" cy="'+e.y+'" r="'+(r+5)+'" fill="none" stroke="rgb(252 211 77/.4)" stroke-width="1"/>';
+    s += shape;
+    s += '<path d="M'+(e.x-6)+' '+e.y+' h12 M'+e.x+' '+(e.y-6)+' v12" stroke="rgb(103 232 249/.5)" stroke-width="1"/>';
+    if(e.shape==="hex"){
+      s += '<path d="M'+(e.x-r-4)+' '+(e.y-r+6)+' v-6 h6 M'+(e.x+r+4)+' '+(e.y+r-6)+' v6 h-6" stroke="rgb(103 232 249/.4)" stroke-width="1" fill="none"/>';
+    }
+    var label = e.key+" · "+e.label.toUpperCase();
+    s += '<path d="M'+e.x+' '+(e.y+r+2)+' v6" stroke="rgb(103 232 249/.4)" stroke-width="1"/>';
+    s += '<text class="hud-tag" x="'+e.x+'" y="'+(e.y+r+20)+'" text-anchor="middle" fill="#C6D7E6">'+label+'</text>';
+  });
+
+  /* the pending proposal target gets an amber dashed halo (action, reserved) */
+  var r8 = relById("r8");
+  if(r8.state==="pending"){
+    var t = elByKey[r8.to];
+    s += '<circle cx="'+t.x+'" cy="'+t.y+'" r="32" fill="none" stroke="#F59E0B" stroke-width="1.2" stroke-dasharray="5 6" opacity=".8"/>';
+    s += '<text class="hud-tag" x="'+t.x+'" y="'+(t.y-40)+'" text-anchor="middle" fill="#FCD34D">prop-07 · pendiente</text>';
+  } else {
+    var m8 = qPoint(curveOf(r8),.5);
+    s += '<g id="bp-r8-ticks" fill="#FCD34D">'+
+      '<g transform="translate('+qPoint(curveOf(r8),.4).x.toFixed(0)+','+qPoint(curveOf(r8),.4).y.toFixed(0)+')"><rect x="-2.4" y="-2.4" width="4.8" height="4.8" data-btick/></g>'+
+      '<g transform="translate('+m8.x.toFixed(0)+','+m8.y.toFixed(0)+')"><rect x="-2.4" y="-2.4" width="4.8" height="4.8" data-btick/></g>'+
+      '<g transform="translate('+qPoint(curveOf(r8),.6).x.toFixed(0)+','+qPoint(curveOf(r8),.6).y.toFixed(0)+')"><rect x="-2.4" y="-2.4" width="4.8" height="4.8" data-btick/></g></g>';
+    s += '<text class="hud-tag" x="'+m8.x.toFixed(0)+'" y="'+(m8.y-14).toFixed(0)+'" text-anchor="middle" fill="#FCD34D">cristalizada · evidencia 3/3</text>';
+  }
+
+  /* nucleus: engineering symbol, amber (activated core) */
+  var N = SCENE.nucleus;
+  s += '<g transform="translate('+N.x+','+N.y+')">'+
+    '<circle r="26" fill="none" stroke="#F59E0B" stroke-width="1.4"/>'+
+    '<circle r="32" fill="none" stroke="#F59E0B" stroke-width="1" stroke-dasharray="4 6" opacity=".6"/>'+
+    '<path d="M-10 0 h20 M0 -10 v20" stroke="#FCD34D" stroke-width="1.2"/>'+
+    '<circle r="3" fill="#F59E0B"/></g>';
+  s += '<text class="hud-tag" x="'+N.x+'" y="'+(N.y+48)+'" text-anchor="middle" fill="#FCD34D">N1 · NÚCLEO ACTIVADO</text>';
+
+  /* title block + scale bar: the drawing declares itself */
+  s += '<g><rect x="540" y="498" width="194" height="76" fill="rgb(8 17 32/.6)" stroke="rgb(103 232 249/.3)" stroke-width="1"/>'+
+    '<path d="M540 517 h194 M540 536 h194 M540 555 h194" stroke="rgb(103 232 249/.18)" stroke-width="1"/>'+
+    '<text class="hud-tag" x="548" y="511" fill="#67E8F9">FATHOM · RENDERIZADOR B</text>'+
+    '<text class="hud-tag" x="548" y="530" fill="#9FB3C8">BLUEPRINT · ESC 1:1</text>'+
+    '<text class="hud-tag" x="548" y="549" fill="#9FB3C8">'+SCENE.scene+'</text>'+
+    '<text class="hud-tag" x="548" y="568" fill="#9FB3C8">9 ELEM · 8 REL · 1 PROP</text></g>';
+  s += '<g><path d="M20 560 h30 M20 556 v8 M50 556 v8 M80 556 v8" stroke="rgb(103 232 249/.5)" stroke-width="1"/>'+
+    '<rect x="50" y="556" width="30" height="8" fill="rgb(103 232 249/.18)"/>'+
+    '<text class="hud-tag" x="90" y="564" fill="#9FB3C8">10 cmd</text></g>';
+
+  /* the plotter scanline: ambient, transform-only, rAF-driven */
+  s += '<path id="bp-scan" d="M12 0 H732" stroke="rgb(103 232 249/.14)" stroke-width="1" fill="none"/>';
+  s += '</svg>';
+  $("#graphB").innerHTML = s;
+}
+
+/* ================================================================
+   THE JSON READOUT: rendered from the same SCENE object.
+   ================================================================ */
+function renderJSON(){
+  var L = [];
+  L.push('<span class="jk">scene</span>   <span class="jl">"'+SCENE.scene+'"</span>');
+  L.push('<span class="jk">nucleo</span>  <span class="jk">'+SCENE.nucleus.key+'</span> <span class="st-active">active</span>');
+  L.push('');
+  L.push('<span class="js">elementos (9)</span>');
+  SCENE.elements.forEach(function(e){
+    L.push('<span class="jk">'+pad(e.key,3)+'</span> <span class="js">'+pad(e.shape,6)+'</span> <span class="st-'+e.state+'">'+pad(e.state,8)+'</span><span class="jl">'+e.label+'</span>');
+  });
+  L.push('');
+  L.push('<span class="js">relaciones (8)</span>');
+  SCENE.relations.forEach(function(rel){
+    L.push('<span class="jk">'+pad(rel.id,3)+'</span> <span class="js">'+pad(rel.type,11)+'</span> <span class="jl">'+rel.from+'→'+rel.to+'</span> <span class="st-'+rel.state+'">'+pad(rel.state,7)+'</span>'+(rel.proposal?' <span class="jk">'+rel.proposal+'</span>':''));
+  });
+  L.push('');
+  L.push('<span class="js">propuesta</span>');
+  var p = SCENE.proposal;
+  L.push('<span class="jk">'+p.id+'</span> state <span class="st-'+p.state+'">'+p.state+'</span>');
+  L.push('  adds rel:'+p.rel+' '+p.from+'→'+p.to);
+  L.push('  evidencia '+p.evidence);
+  $("#jsonReadout").innerHTML = L.join("\n");
+}
+
+/* ================================================================
+   RENDERER SWAP: one control, the same data re-rendered.
+   ================================================================ */
+var renderer = "A";
+var RNAME = { A:"RENDERIZADOR A · ORGANISMO", B:"RENDERIZADOR B · BLUEPRINT" };
+var RSUB = { A:"tinta viva · tejido generativo", B:"línea fina · rejilla · sin glow" };
+var RCONSUMED = { A:"renderizador A · organismo", B:"renderizador B · blueprint" };
+
+function renderAll(opts){
+  renderA(opts && opts.draftR8 ? {draftR8:true} : {});
+  renderB({});
+  renderJSON();
+  cacheAmbient();
+  cacheChrome();
+}
+function setRenderer(r, silent){
+  if(renderer===r) return;
+  renderer = r;
+  dropAnim = null; bpAnim = null;
+  $$("[data-renderer]").forEach(function(b){ b.setAttribute("aria-pressed", b.getAttribute("data-renderer")===r ? "true":"false"); });
+  $$("[data-renderer-layer]").forEach(function(l){ l.classList.toggle("is-active", l.getAttribute("data-renderer-layer")===r); });
+  var badge = $("[data-rbadge]");
+  if(badge) badge.classList.toggle("rbadge--bp", r==="B");
+  var rn=$("[data-rname]"), rs=$("[data-rsub]"), co=$("#consumedOut");
+  if(rn) rn.textContent = RNAME[r];
+  if(rs) rs.textContent = RSUB[r];
+  if(co) co.textContent = RCONSUMED[r];
+  /* rebuild both engines from the one scene so state never diverges */
+  renderAll();
+}
+$$("[data-renderer]").forEach(function(b){
+  b.addEventListener("click",function(){ setRenderer(b.getAttribute("data-renderer")); });
+});
+var swapBtn = $("[data-swap]");
+if(swapBtn) swapBtn.addEventListener("click",function(){ setRenderer(renderer==="A"?"B":"A"); });
+
+/* ================================================================
+   THE HUMAN DOOR: confirm crystallizes prop-07 in the data, then
+   the active renderer plays the crystallization. State lives in
+   SCENE, not in the engine: swapping afterwards shows it in both.
+   ================================================================ */
+var doorOut=$("[data-door-out]"), confirmBtn=$("[data-confirm]"), aperture=$("[data-aperture]");
+var topchip=$("[data-topchip]"), proposalCard=$("[data-proposal]");
+var dropAnim = null; /* {state,t0} while the A crystallization plays */
+
+function crystalize(){
+  if(SCENE.proposal.state!=="pending") return;
+  SCENE.proposal.state = "crystallized";
+  relById("r8").state = "crystal";
+  if(topchip){ topchip.innerHTML = '<span class="pd" style="background:var(--n-amber);box-shadow:0 0 8px rgb(245 158 11/.8)"></span>prop-07 cristalizada'; }
+  if(proposalCard){ proposalCard.classList.add("is-accepted"); }
+  var ps=$("[data-pstate]"); if(ps) ps.textContent = "cristalizada · aplicada al lienzo";
+  if(doorOut) doorOut.textContent = "cristalizando…";
+  renderAll({draftR8: renderer==="A" && !reduce});
+  if(reduce){
+    if(doorOut) doorOut.textContent = "cristalizada";
+    return;
+  }
+  if(renderer==="A"){
+    dropAnim = { state:"condense", t0:performance.now() };
+  } else {
+    playBpCrystallize();
+  }
+}
+if(confirmBtn) confirmBtn.addEventListener("click",function(){
+  confirmBtn.setAttribute("disabled","");
+  confirmBtn.textContent="Listo";
+  if(aperture){ aperture.classList.remove("is-open"); void aperture.offsetWidth; aperture.classList.add("is-open"); }
+  var rip=$("[data-ripple]");
+  if(rip){ rip.classList.remove("is-on"); void rip.offsetWidth; rip.classList.add("is-on"); }
+  crystalize();
+});
+$$("[data-accept]").forEach(function(b){
+  b.addEventListener("click",function(){ crystalize(); });
+});
+$$("[data-reject]").forEach(function(b){
+  b.addEventListener("click",function(){
+    if(proposalCard) proposalCard.classList.add("is-rejected");
+    if(doorOut) doorOut.textContent="rechazada · sigue pendiente";
+  });
+});
+var doorReject=$("[data-reject-door]");
+if(doorReject) doorReject.addEventListener("click",function(){
+  if(doorOut) doorOut.textContent="rechazada · sigue pendiente";
+});
+
+/* ---------- renderer B crystallization: ticks land staggered ---------- */
+var bpAnim = null;
+function playBpCrystallize(){
+  var ticks=$$("[data-btick]");
+  if(!ticks.length){ if(doorOut) doorOut.textContent="cristalizada"; return; }
+  bpAnim = { t0:performance.now() };
+  ticks.forEach(function(t){ t.parentNode.setAttribute("transform", t.parentNode.getAttribute("transform")+" scale(0.001)"); });
+}
+function easeOutBack(k){ var c1=1.70158,c3=c1+1; return 1+c3*Math.pow(k-1,3)+c1*Math.pow(k-1,2); }
+function tickBpAnim(now){
+  if(!bpAnim) return;
+  var ks=(now-bpAnim.t0)/900;
+  var ticks=$$("[data-btick]");
+  for(var i=0;i<ticks.length;i++){
+    var tk=(ks-(.08+.22*i))/.4;
+    tk=Math.max(0,Math.min(1,tk));
+    var base=ticks[i].parentNode.getAttribute("transform").replace(/ scale\([^)]*\)/,"");
+    ticks[i].parentNode.setAttribute("transform", base+" scale("+(tk<=0?0.001:(.2+.8*easeOutBack(tk))).toFixed(3)+")");
+  }
+  if(ks>=1){ bpAnim=null; if(doorOut) doorOut.textContent="cristalizada"; }
+}
+
+/* ---------- renderer A crystallization: the droplet phase change ---------- */
+function easeInOut(k){ return k<.5 ? 2*k*k : 1-Math.pow(-2*k+2,2)/2; }
+function easeOutCubic(k){ return 1-Math.pow(1-k,3); }
+function tickDropAnim(now){
+  if(!dropAnim) return;
+  var base=$("#r8-base"), front=$("#r8-front"), ticksG=$("#r8-ticks"), drop=$("#drop"),
+      condRing=$("[data-cond-ring]"), flash=$("[data-flash-ring]"), chipG=$("#r8-chip-g"),
+      core=$("[data-drop-core]"), glow=$("[data-drop-glow]");
+  var c8=curveOf(relById("r8"));
+  var sweepLen=220;
+  if(base && base.getTotalLength) sweepLen=base.getTotalLength();
+  var CONDENSE=480, TRAVEL=900, SETTLE=640;
+  if(dropAnim.state==="condense"){
+    var kc=Math.min((now-dropAnim.t0)/CONDENSE,1), ec=kc*kc;
+    if(condRing){ condRing.setAttribute("transform","scale("+(2.3-1.3*ec).toFixed(3)+")"); condRing.setAttribute("opacity",String((Math.sin(kc*Math.PI)*.85).toFixed(3))); }
+    if(drop) drop.setAttribute("transform","translate("+qPoint(c8,.5).x.toFixed(1)+" "+qPoint(c8,.5).y.toFixed(1)+") scale("+(1+.14*ec).toFixed(3)+")");
+    if(kc>=1){ dropAnim.state="travel"; dropAnim.t0=now; }
+    return;
+  }
+  if(dropAnim.state==="travel"){
+    var k=Math.min((now-dropAnim.t0)/TRAVEL,1), e=easeInOut(k);
+    var pos=qPoint(c8,.5+.5*e);
+    if(drop) drop.setAttribute("transform","translate("+pos.x.toFixed(1)+" "+pos.y.toFixed(1)+")");
+    if(front){
+      var dash=70;
+      front.setAttribute("stroke-dasharray",dash+" "+(sweepLen+dash));
+      front.setAttribute("stroke-dashoffset",String(sweepLen+dash-e*(sweepLen+dash*2)));
+      front.setAttribute("opacity",k<.08 ? k/.08 : (k>.92 ? (1-k)/.08 : 1));
+    }
+    if(base){
+      base.setAttribute("stroke", e>.55 ? "#F59E0B" : "#67E8F9");
+      base.setAttribute("stroke-width",String(1.4+e*1.0));
+      base.setAttribute("opacity",String(.45+e*.55));
+      base.setAttribute("stroke-dasharray", e>.8 ? "none" : (3+(1-e)*4)+" "+(7-e*5));
+    }
+    if(core && e>.55) core.setAttribute("fill","#FCD34D");
+    if(k>=1){
+      dropAnim.state="settle"; dropAnim.t0=now;
+      if(front) front.setAttribute("opacity","0");
+      if(ticksG) ticksG.setAttribute("opacity","1");
+    }
+    return;
+  }
+  if(dropAnim.state==="settle"){
+    var ks=Math.min((now-dropAnim.t0)/SETTLE,1);
+    if(flash){
+      flash.setAttribute("transform","translate("+c8.p1.x+","+c8.p1.y+") scale("+(0.4+2.1*easeOutCubic(ks)).toFixed(3)+")");
+      flash.setAttribute("opacity",String(((1-ks)*.9).toFixed(3)));
+    }
+    var tickEls=$$("[data-tick]");
+    for(var ti=0;ti<tickEls.length;ti++){
+      var tk=(ks-(.1+.24*ti))/.34;
+      tk=Math.max(0,Math.min(1,tk));
+      tickEls[ti].parentNode.setAttribute("transform", tickEls[ti].parentNode.getAttribute("transform").replace(/ scale\([^)]*\)/,"")+" scale("+(tk<=0?0.001:(.2+.8*easeOutBack(tk))).toFixed(3)+")");
+    }
+    if(drop) drop.setAttribute("transform","translate("+c8.p1.x+","+c8.p1.y+") scale("+(1+.2*Math.sin(ks*Math.PI)*(1-.5*ks)).toFixed(3)+")");
+    if(ks>=1){
+      dropAnim=null;
+      if(chipG) chipG.innerHTML = chipSvg(qPoint(c8,.5).x-96, qPoint(c8,.5).y-46, "cristalizada · rel:observa", "concilia", true, 216);
+      if(doorOut) doorOut.textContent="cristalizada";
+    }
+  }
+}
+
+/* ================================================================
+   AMBIENT ENGINE: one rAF loop. Renderer A lives (tissue, pulses,
+   nucleus, droplet drift); renderer B lives (dash march, scanline,
+   LED). Reduced motion: no loop, composed end states.
+   ================================================================ */
+var tissue=$("#tissue"), tctx=tissue?tissue.getContext("2d"):null;
+var TW=744, TH=650;
+var PARTS=[], NP=180;
+function seedTissue(){
+  PARTS.length=0;
+  for(var i=0;i<NP;i++){
+    var z=Math.random();
+    PARTS.push({ x:Math.random()*TW, y:Math.random()*TH, life:Math.random()*12,
+      max:8+Math.random()*12, sp:(9+Math.random()*13)*(.62+.62*z),
+      a:(.04+Math.random()*.075)*(.5+.75*z), w:(.6+Math.random()*.8)*(.55+.75*z),
+      ph:Math.random()*6.283, z:z, c:z>.72?"103,232,249":"34,211,238" });
+  }
+}
+function stepTissue(t,dt){
+  if(!tctx) return;
+  var N=SCENE.nucleus;
+  var bp=(t%11)/11;
+  var waveR=80+430*(1-Math.pow(1-bp,3));
+  var decay=.04+.012*(.5+.5*Math.sin(t*.28));
+  tctx.globalCompositeOperation="destination-out";
+  tctx.fillStyle="rgba(0,0,0,"+decay.toFixed(3)+")";
+  tctx.fillRect(0,0,TW,TH);
+  tctx.globalCompositeOperation="lighter";
+  tctx.lineCap="round";
+  for(var i=0;i<PARTS.length;i++){
+    var p=PARTS[i];
+    p.life+=dt;
+    if(p.life>p.max||p.x<-20||p.x>TW+20||p.y<-20||p.y>TH+20){
+      p.x=Math.random()*TW; p.y=Math.random()*TH; p.life=0; p.max=8+Math.random()*12;
+      continue;
+    }
+    var dx=p.x-N.x, dy=p.y-N.y;
+    var dist=Math.sqrt(dx*dx+dy*dy)+40;
+    var swirl=Math.atan2(dy,dx)+Math.PI/2+.4*Math.sin(dist*.012-t*.35);
+    var wgt=Math.min(1,160/dist)*(.86+.14*Math.sin(t*.3));
+    var drift=2.1*Math.sin(p.x*.004+t*.12)+1.7*Math.cos(p.y*.0046-t*.09)+1.1*Math.sin(p.x*.002+p.y*.0016+t*.05);
+    var a=drift*(1-wgt*.85)+swirl*(wgt*.85)+.35*Math.sin(p.ph+t*.6);
+    var vx=Math.cos(a)*p.sp, vy=Math.sin(a)*p.sp;
+    var d2=Math.sqrt(dx*dx+dy*dy)+.001;
+    var al=p.a;
+    if(d2<110) al*=1.22;
+    var band=Math.abs(d2-waveR);
+    if(band<70){ var push=26*(1-band/70); vx+=dx/d2*push; vy+=dy/d2*push; al*=1+.55*(1-band/70); }
+    var nx=p.x+vx*dt, ny=p.y+vy*dt;
+    tctx.strokeStyle="rgba("+p.c+","+Math.min(.3,al).toFixed(3)+")";
+    tctx.lineWidth=p.w;
+    tctx.beginPath(); tctx.moveTo(p.x,p.y); tctx.lineTo(nx,ny); tctx.stroke();
+    p.x=nx; p.y=ny;
+  }
+}
+
+var pulses=[], bpRels=[], scanEl=null, ledEl=null;
+function cacheAmbient(){
+  pulses=$$(".pulse,.pulse-tail").map(function(p){
+    var len=200;
+    if(p.getTotalLength) len=p.getTotalLength();
+    return { el:p, len:len, speed:+(p.getAttribute("data-speed")||50), off:+(p.getAttribute("data-offset")||0), dash:+(p.getAttribute("data-dash")||16) };
+  });
+  pulses.forEach(function(p){
+    p.el.setAttribute("stroke-dasharray",p.dash+" "+(p.len+p.dash));
+    p.el.setAttribute("stroke-dashoffset",String(p.len));
+  });
+  bpRels=$$(".bp-rel").map(function(p){
+    var len=200;
+    if(p.getTotalLength) len=p.getTotalLength();
+    return { el:p, len:len, speed: p.getAttribute("data-crystal")==="1" ? 0 : 10 };
+  });
+  bpRels.forEach(function(p){
+    if(p.speed>0){
+      var da=p.el.getAttribute("stroke-dasharray");
+      p.dashLen = da ? da.split(/[\s,]+/).reduce(function(a,b){ return a+parseFloat(b); },0) : 12;
+    }
+  });
+  scanEl=$("#bp-scan");
+  ledEl=$(".rbadge-led");
+}
+
+var coreRing=null, coreRing2=null, coreBloom=null, arings=[], eventDot=null,
+    apRing=null, apHalo=null, apIris=null, dropEl=null;
+function cacheChrome(){
+  coreRing=$("[data-core-ring]"); coreRing2=$("[data-core-ring2]"); coreBloom=$("[data-core-bloom]");
+  arings=$$("[data-aring]"); eventDot=$("[data-event-dot]");
+  apRing=$("[data-ap-ring]"); apHalo=$("[data-ap-halo]"); apIris=$("[data-ap-iris]");
+}
+
+function applyReducedEndStates(){
+  /* tissue: one settled still frame */
+  if(tctx){ var st=0; for(var si=0; si<240; si++){ st+=1/24; stepTissue(st,1/24); } }
+  pulses.forEach(function(p){ p.el.setAttribute("opacity",".7"); });
+  if(dropEl){ /* droplet rests at the relation midpoint */ }
+  arings.forEach(function(el){ el.style.opacity=".8"; });
+  if(eventDot) eventDot.style.opacity="1";
+  if(apHalo) apHalo.setAttribute("opacity",".5");
+  if(ledEl) ledEl.style.opacity="1";
+  if(scanEl) scanEl.setAttribute("opacity","0");
+}
+
+if(tissue){ tissue.width=TW; tissue.height=TH; }
+seedTissue();
+renderAll();
+
+if(reduce){
+  applyReducedEndStates();
+} else {
+  var last=performance.now(), paused=document.hidden;
+  document.addEventListener("visibilitychange",function(){ paused=document.hidden; last=performance.now(); });
+  function loop(now){
+    requestAnimationFrame(loop);
+    if(paused){ last=now; return; }
+    var dt=Math.min((now-last)/1000,.05); last=now;
+    var t=now/1000;
+    if(renderer==="A"){
+      stepTissue(t,dt);
+      for(var i=0;i<pulses.length;i++){
+        var p=pulses[i];
+        p.off=(p.off+p.speed*dt)%(p.len+32);
+        p.el.setAttribute("stroke-dashoffset",String(p.len+16-p.off));
+      }
+      if(coreRing) coreRing.setAttribute("transform","rotate("+((t*30)%360)+")");
+      if(coreRing2) coreRing2.setAttribute("transform","rotate("+((-t*20)%360)+")");
+      if(coreBloom){
+        var kick=dropAnim?Math.max(0,1-(now-dropAnim.t0)/900):0;
+        coreBloom.setAttribute("opacity",String(Math.min(1,.62+.16*Math.sin(t*1.4)+.3*kick)));
+      }
+      /* the droplet drifts gently while the proposal is pending */
+      dropEl=$("#drop");
+      if(dropEl && SCENE.proposal.state==="pending" && !dropAnim){
+        var c8=curveOf(relById("r8")), m=qPoint(c8,.5);
+        dropEl.setAttribute("transform","translate("+(m.x+Math.cos(t*.5)*7).toFixed(1)+" "+(m.y+Math.sin(t*.37)*5).toFixed(1)+")");
+      }
+      tickDropAnim(now);
+    } else {
+      for(var j=0;j<bpRels.length;j++){
+        var b=bpRels[j];
+        if(b.speed<=0) continue;
+        b.off=(b.off||0)+b.speed*dt;
+        b.el.setAttribute("stroke-dashoffset",String(-(b.off% (b.dashLen*2))));
+      }
+      if(scanEl){
+        var sy=(t*34)%586;
+        scanEl.setAttribute("transform","translate(0 "+sy.toFixed(1)+")");
+        scanEl.setAttribute("opacity",String(.6*Math.sin(sy/586*Math.PI)));
+      }
+      tickBpAnim(now);
+    }
+    for(var a=0;a<arings.length;a++){ arings[a].style.opacity=String(.65+.35*Math.sin(t*2.2+a*1.7)); }
+    var glows=$$("[data-pulse]");
+    for(var g=0;g<glows.length;g++){ glows[g].setAttribute("opacity",String(.38+.2*Math.sin(t*1.1+g*.9))); }
+    if(eventDot) eventDot.style.opacity=String(.6+.4*Math.sin(t*2.6));
+    if(apRing) apRing.setAttribute("transform","rotate("+((t*14)%360)+" 48 48)");
+    if(apIris) apIris.setAttribute("transform","rotate("+((-t*9)%360)+" 48 48)");
+    if(apHalo){
+      var seq=(dropAnim||bpAnim)?.22:0;
+      apHalo.setAttribute("opacity",String(Math.min(.9,.4+.22*Math.sin(t*1.15)+seq)));
+    }
+    if(ledEl && renderer==="B"){ ledEl.style.opacity=String(.55+.45*Math.sin(t*3.2)); }
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- material toggle ---------- */
+$$("[data-material]").forEach(function(b){
+  b.addEventListener("click",function(){
+    $$("[data-material]").forEach(function(x){ x.setAttribute("aria-pressed", x===b ? "true" : "false"); });
+    var solid = b.getAttribute("data-material")==="solid";
+    if(frameEl) frameEl.classList.toggle("is-solid", solid);
+    $$(".hglass,.hglass--side,.hglass--clear,.hglass--amber").forEach(function(g){
+      g.style.backdropFilter = solid ? "none" : "";
+      g.style.webkitBackdropFilter = solid ? "none" : "";
+    });
+  });
+});
+
+/* ---------- spine ticks + routines ---------- */
+$$("[data-cmd]").forEach(function(t){
+  t.addEventListener("click",function(){ t.setAttribute("aria-pressed","true"); });
+});
+var routineBtn=$("[data-routine]"), routineOut=$("[data-routine-out]");
+if(routineBtn) routineBtn.addEventListener("click",function(){
+  var chip=$("[data-routine-chip]"); if(chip) chip.classList.add("is-crystal");
+  if(routineOut) routineOut.textContent="cristalizada";
+});
+})();
+</script>
+</body>
+</html>

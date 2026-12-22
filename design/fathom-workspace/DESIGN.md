@@ -1955,3 +1955,198 @@ started). Verified: static gate 0/0/0 (20 files, 19 rules), inline script clean 
 reject-dissolve, door tie-in, reduced-motion snap) verified by executing the real inline script
 against a simulated DOM in Node: 30/30 PASS. Rendered motion evidence remains gate 3 in a real
 browser; the static scan's declared blind spot (ambient motion lives in rAF/canvas) is unchanged.
+
+## T17 · Ciclo de Vida (artboard 20)
+
+T17 is the lifecycle view of the same organism: one 1440x900 scene (`20-lifecycle.html`) that tells
+FATHOM's core narrative, «an idea starts messy, develops through conversation with agents, becomes
+diagrams, and ends as a designed system», as a horizontal progression of four specimen plates. It is
+additive to T16 and reuses its whole visual language: the same `n` token family, the same generative
+tissue, the same glass recipe, the same aperture door and substrate. T16 (artboard 19) stays the lead
+specimen view; T17 is the lifecycle view. The color discipline is unchanged: navy #0A1628 base, cyan
+carries data and semantics, amber stays reserved for the human door, the activated nucleus and the
+crystallized states.
+
+New components (additive to the T15/T15.1/T16 set):
+
+- `n-lifecycle-plates`: four specimen plates in a row, each a rounded slide (`rgb(8 17 32/.42)` fill,
+  cyan hairline, inner highlight) carrying one stage of the cycle: PLACA I · IDEA (scattered unstructured
+  marks, dots and two faint curves, a single brighter seed), PLACA II · CONVERSACIÓN (agent motes
+  flocking inside the plate with dashed tethers to a luminous droplet that forms and pulses between
+  them), PLACA III · DIAGRAMA (four cells with a filament chain, a traveling circulation pulse, one
+  draft relation leaving the plate and a `rel:depende` glyph chip), PLACA IV · SISTEMA (six ordered
+  cells around an amber activated nucleus with rotating rings, a crystallized amber filament with
+  three evidence ticks and a hexagonal cell ring). Stage labels above, one-line captions below.
+- `n-cycle-spine`: one thread (`M40 270 H782`) that runs through the four plate centers: cyan draft
+  dashes from idea to diagrama, the human-decision aperture at the diagrama/sistema boundary, and a
+  solid amber crystallized segment with three evidence ticks toward the sistema. A bright traveling
+  pulse plus a slow wide tail ride the whole spine (rAF dashoffset), so the cycle reads as one journey.
+- `n-decision-gate`: the human decision moment made visible in the progression: a small amber aperture
+  (dashed ring, counter-rotating inner ring, glowing core, `decisión humana` label) sitting exactly
+  where the thread turns from cyan draft to amber crystal. Confirmar re-runs the phase change on the
+  spine: condensation beat (480 ms, vapor converges into the aperture), travel (900 ms, the front
+  crosses the aperture), settle (640 ms, amber flash, staggered evidence ticks with easeOutBack
+  overshoot, the sistema nucleus answers with a bloom kick and the plate's glow ring lights). The
+  auto-cycle repeats it about every 8 s; the door reports the real state («cristalizando…» →
+  «cristalizada», `aria-live="polite"`); Rechazar keeps the thread pending.
+- `n-tissue-four-attractors`: the T16 generative tissue extended to four attractors, one per plate,
+  with a growing swirl weight (0.18 idea, 0.5 conversación, 0.75 diagrama, 1.0 sistema): the same ink
+  reads scattered at the idea plate and as a tight orbit at the sistema plate. The breath wave now
+  travels the cycle: every 11 s a light wave leaves the idea plate and pushes toward the sistema,
+  nudging and lighting the tissue as it passes; particles brighten 22% near the sistema nucleus.
+- `n-stage-focus`: the topbar Etapas segment (I/II/III/IV) focuses one plate and dims the others
+  (opacity .3, 180 ms), so the lifecycle can be read stage by stage without leaving the scene.
+
+Motion vocabulary: unchanged from T16. The two bands are kept: UI feedback stays inside 140-240 ms in
+CSS on `transform` and `opacity` only, easing `cubic-bezier(.2,.7,.2,1)`; ambient life (tissue
+advection with four attractors, the traveling cycle wave, spine pulses, mote flocking, droplet
+pulsing, nucleus rotation, aperture rings, gauge breathing, the spine phase change) runs on a single
+`requestAnimationFrame` engine plus the canvas 2D loop and is not a CSS duration.
+`prefers-reduced-motion: reduce` stops the whole ambient engine and the canvas loop and snaps every
+state to its composed end state: the tissue is one settled still frame, the spine sweep is hidden with
+its ticks at rest, the motes rest at their homes with their tethers, the droplet holds its composed
+pulse, the nucleus bloom holds .62, the gauge holds 87%, and no `requestAnimationFrame` loop is
+started.
+
+Layout discipline: the sidebar (232 px) carries the four cycle stages and the pulse telemetry (gauge,
+crystal meter, sparkline, budget); the canvas (812 px wide) carries the four plates, the spine and
+the composer pill; the agent panel (340 px) carries the agent rows, the staging proposals and the
+anchored aperture door; the substrate band (128 px) carries the spine, events and routines. The door
+and the agent panel stay anchored and legible; the plates keep the organism as the hero.
+
+Known blind spot, recorded not hidden: the static gate (`check-design.mjs`) reads CSS durations only,
+so the four-attractor tissue, the traveling cycle wave, the spine pulses, the mote flocking and the
+spine phase change are outside its measurement; they join the same declared blind spot as the
+T15/T15.1/T16 ambient band. The timeline was verified by executing the artboard's real inline script
+against a simulated DOM in Node: reduced-motion snap (no rAF loop started, composed end states), the
+door-driven phase change (condense, travel, settle, crystal, reset, door tie-in), the auto-cycle
+without the door, reject keeping the thread pending, stage focus dimming, proposal accept/reject and
+routine crystallization: 27/27 PASS. Headless Chrome without a display does not pump
+`requestAnimationFrame`, so rendered motion evidence comes from a real browser tab (gate 3, owned by
+the parent), not from headless captures.
+
+## T18 · Renderer Swap (artboard 21)
+
+T18 makes the project's core architectural principle visible: the canvas is decoupled from the
+semantic core and is swappable behind the JSON contract. One 1440x900 scene
+(`21-renderer-swap.html`) renders ONE scene — the same knowledge graph — through TWO distinct
+render engines, and a control swaps between them over the same data. It is additive to T16/T17:
+the same `n` token family, the same glass recipe, the same aperture door and substrate; T16
+(artboard 19) stays the lead specimen view and T17 (artboard 20) the lifecycle view. The color
+discipline is unchanged: navy #0A1628 base, cyan carries data and semantics, amber stays reserved
+for the human door, the activated nucleus and the crystallized states.
+
+The one scene (`SCENE`): a single object holds the scene key, the nine elements (key, label,
+shape, state, position), the eight relations (id, family type, endpoints, state, bend) and the
+proposal (id, relation, endpoints, state, evidence). Nothing is drawn from hardcoded markup: both
+engines and the JSON readout consume this object, and every swap or decision re-renders from it.
+
+New components (additive to the T15/T15.1/T16/T17 set):
+
+- `n-scene-json`: the left panel is the one scene JSON, rendered from the same object both engines
+  consume: scene key, nucleus, the nine elements with key/shape/state, the eight relations with
+  family and state, and the proposal with its state and evidence. A «consumido por» line
+  (`aria-live="polite"`) reports which engine is active, so the readout and the canvas never
+  disagree.
+- `n-renderer-organism`: renderer A is the T16 living-organism language over the same data: the
+  generative tissue canvas (flow field swirling around the nucleus, breath wave), orbital cells
+  with bloom, filaments with two-band circulation pulses, relation glyph chips, the amber
+  activated nucleus and the proposal droplet.
+- `n-renderer-blueprint`: renderer B is a genuinely different engine over the same data: a fine
+  engineering grid, 1 px wireframe shapes with crosshair centers and corner ticks, monospace
+  labels carrying the element key (`A1 · SERVICIO DE COBROS`), arrowheads computed from the curve
+  tangent, registration marks, edge ticks, a self-declaring title block and a scale bar. No glow,
+  no bloom: precision instead of bioluminescence. Amber stays reserved for the crystallized
+  relations and the pending proposal.
+- `n-renderer-swap`: the swap control (topbar segment Organismo/Blueprint plus the canvas badge
+  button) re-renders the same nodes and relations in the other engine with a 240 ms
+  opacity/transform crossfade; both engines are rebuilt from the one scene on every swap, so
+  state never diverges between engines.
+- `n-crystallize-in-place`: the human door crystallizes prop-07 in the DATA (proposal state and
+  relation state), then the active engine plays the phase change: renderer A runs the droplet
+  condense/travel/settle along the relation with staggered evidence ticks; renderer B lands the
+  ticks staggered with an easeOutBack overshoot. Swapping afterwards shows the crystallized
+  relation in the other engine, because the state lives in the scene, not in the renderer.
+
+Motion vocabulary: unchanged from T16/T17. The two bands are kept: UI feedback stays inside
+140-240 ms in CSS on `transform` and `opacity` only, easing `cubic-bezier(.2,.7,.2,1)`; ambient
+life (tissue advection, filament pulses, nucleus rotation, droplet drift, the blueprint dash
+march, the plotter scanline, the badge LED, aperture rings) runs on a single
+`requestAnimationFrame` engine plus the canvas 2D loop and is not a CSS duration.
+`prefers-reduced-motion: reduce` stops the whole ambient engine and the canvas loop and snaps
+every state to its composed end state: the tissue is one settled still frame, the pulses hold,
+the scanline and LED are static or hidden, Confirmar snaps straight to «cristalizada», and no
+`requestAnimationFrame` loop is started.
+
+Layout discipline: the JSON panel (300 px) carries the one scene and the consumed-by line; the
+canvas (744 px wide) carries the two renderer layers, the renderer badge with the swap button and
+the composer pill; the agent panel (340 px) carries the agent rows, the staging proposal and the
+anchored aperture door; the substrate band (128 px) carries the spine, events and routines. The
+door and the agent panel stay anchored and legible; the active renderer keeps the scene as the
+hero.
+
+Known blind spot, recorded not hidden: the static gate (`check-design.mjs`) reads CSS durations
+only, so the tissue, the pulses, the dash march, the scanline and the crystallization sweeps are
+outside its measurement; they join the same declared blind spot as the T15/T15.1/T16/T17 ambient
+band. The timeline was verified by executing the artboard's real inline script against a
+simulated DOM in Node: load (both engines built from the scene, JSON readout, consumed-by), swap
+A/B (badge, layers, rebuild from the scene), confirm on B (data crystallizes, ticks land, door
+reports), swap after confirm (the other engine shows the crystal from the data), confirm on A
+(draft rebuild, condense, travel, settle, chip flip), reject (state stays pending) and
+reduced-motion snap (no rAF loop, straight to cristalizada): 30/30 PASS. Headless Chrome without
+a display does not pump `requestAnimationFrame`, so rendered motion evidence comes from a real
+browser tab (gate 3, owned by the parent), not from headless captures.
+
+## T19 · Datasheet Die (artboard 22)
+
+T19 fuses the FATHOM knowledge canvas with the datasheet-cover aesthetic of the user's GitHub
+profile hero (`/tmp/hero-dark.svg`, the profile hero): the scene is read as a silicon package.
+It is additive over T16-T18: same semantic layer (elements A1-A9, typed relations, proposal
+prop-07), same color discipline (cyan carries data and semantics, amber stays reserved for the
+human door, the activated nucleus and crystallized states, navy is the base), and the profile's
+violet #8B5CF6 enters only as a secondary glow and the pending marker, never as the decision
+color.
+
+The scene as a package (`n-datasheet-package`). A chamfered QFP-9 outline sits over a deep-navy
+base #070B14 with a two-level blueprint grid (minor #14203A at 24 px, major #1B2C4E at 120 px),
+radial cyan and violet glows that breathe, registration crosses at the sheet corners and a slow
+scanline. The nucleus is the die: an amber-activated chamfered die marked FATHOM with the part
+number FTHM-0.1.0 and the tagline «Medido, no afirmado.», under a bloom that kicks when a
+proposal crystallizes. The nine elements are pin-blocks fanning out on bezier traces with via
+dots; four traces carry animated flow dashes (stroke-dasharray + dashoffset on rAF); the
+crystallized relation (rel:concilia) is an amber solid trace with three evidence vias; the
+pending proposal prop-07 is a dashed cyan trace with a violet LED marker. Provenance and
+crystallization read as LED/via markers, exactly as in the profile hero.
+
+Liquid glass with relief (`n-datasheet-glass`). The chrome planes (topbar, data block, agent
+panel, spec strip) are translucent glass with backdrop blur and a bevel built from layered inset
+shadows (hairline ring, top light, bottom dark, inner relief), chamfered corners via clip-path
+and a drop-shadow that follows the cut. The `@supports not (backdrop-filter)` solid fallback and
+the Líquido/Sólido material toggle stay intact.
+
+Datasheet chrome (`n-datasheet-chrome`). The left data block replicates the profile's tables
+(SCENE, PKG, PART, ELEMENTOS, RELACIONES rows with hairlines, plus an on-die peripherals LED
+list and a reading legend). The bottom spec strip is the profile's table as a live scene spec:
+ELEMENTOS 09, RELACIONES 08, PROPUESTAS 01, RUTINAS 03, CRISTAL 3/9, CMD 12 in mono wide-tracked
+type, plus a title block (FATHOM/FTHM-0.1.0, DATASHEET/T19 · REV 2026.12, SHEET 1 OF 1). The
+sheet header carries ALL DIMENSIONS IN PX / FTHM-0.1.0 · SCENE SPEC / SHEET 1 OF 1.
+
+The human door (`n-datasheet-door`). The amber aperture door stays anchored in the right panel,
+outside any scroll. Confirmar crystallizes prop-07 in place: the trace turns amber solid, the
+evidence ticks land staggered with easeOutBack overshoot, the violet LED and the chip flip to
+amber, the live stats update (PROPUESTAS 01→00, CRISTAL 3/9→4/9) and the die bloom kicks.
+Rechazar leaves the trace pending. The datasheet chrome never buries the graph: the package is
+the canvas and the graph is the hero.
+
+Motion vocabulary: unchanged from T16-T18. UI feedback stays inside 140-240 ms in CSS on
+`transform` and `opacity` only; ambient life (flow dashes, glow breathing, scanline, LED blink,
+die sweep, aperture rings, crystallization settle) runs on a single `requestAnimationFrame`
+engine. `prefers-reduced-motion: reduce` stops the ambient engine and snaps every state to its
+composed end state: the pending relation starts crystallized, the scanline is hidden, glows hold
+at .8, LEDs are static, Confirmar reports «cristalizada» and no rAF loop starts.
+
+Known blind spot, recorded not hidden: the static gate (`check-design.mjs`) reads CSS durations
+only, so the flow dashes, glows, scanline, LEDs, die sweep and crystallization settle are
+outside its measurement; they join the same declared blind spot as T15/T15.1/T16/T17/T18. The
+inline script passes `node --check`; rendered motion evidence belongs to gate 3 in a real
+browser, not to headless captures.

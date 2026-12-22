@@ -264,3 +264,196 @@ script inline real contra un DOM simulado en Node: ciclo automático (drift → 
 en arco → asentamiento → cristal → reposo → draft), tie-in de la puerta («cristalizando…» →
 «cristalizada»), disolución por Rechazar y snap de reduced-motion (sin bucle rAF): 30/30 PASS. El
 movimiento renderizado pertenece al gate 3 en navegador real (mismo punto ciego declarado).
+
+## T17 · Ciclo de Vida: el organismo cuenta su propio ciclo
+
+Tras la aprobación de T16 como dirección única, esta iteración no eleva el especimen: añade una vista
+nueva (`20-lifecycle.html`) que cuenta la narrativa central de FATHOM, «una idea empieza desordenada,
+se desarrolla conversando con agentes, se vuelve diagramas y termina como sistema diseñado», como una
+progresión horizontal de cuatro placas de especimen sobre el mismo tejido bioluminiscente. T16 (19)
+sigue siendo la vista lead del especimen; T17 es la vista de ciclo. Mismo lenguaje visual, misma
+disciplina de color (navy #0A1628 base, cyan dato y semántica, ámbar reservado a la puerta, al núcleo
+y a los estados cristalizados) y misma familia de tokens `n`.
+
+**Cuatro placas, un organismo (`n-lifecycle-plates`).** PLACA I · IDEA: marcas sueltas, puntos y dos
+curvas tenues, una semilla más brillante; la deriva del tejido aquí casi no remolina (peso 0.18).
+PLACA II · CONVERSACIÓN: motes de agente (architect, brainstorm, flow) que bandean con inercia dentro
+de la placa, anclados por filamentos punteados a una gota luminosa que nace y pulsa entre ellos.
+PLACA III · DIAGRAMA: cuatro células con cadena de filamentos, pulso de circulación viajero, una
+relación draft que sale de la placa y el chip glifo `rel:depende`. PLACA IV · SISTEMA: seis células
+ordenadas alrededor de un núcleo ámbar activado con anillos que rotan, filamento ámbar cristalizado
+con tres ticks de evidencia y el anillo hexagonal de células. Etiquetas de etapa arriba, una línea de
+subtítulo debajo de cada placa.
+
+**La espina del ciclo (`n-cycle-spine`).** Un solo hilo recorre los centros de las cuatro placas:
+guiones cyan draft de la idea al diagrama, la apertura de decisión humana en la frontera
+diagrama/sistema y un segmento ámbar sólido con tres ticks de evidencia hacia el sistema. Un pulso
+brillante y una cola ancha lenta viajan la espina entera (rAF dashoffset): el ciclo se lee como un
+viaje, no como cuatro marcos sueltos.
+
+**La decisión humana visible (`n-decision-gate`).** Entre las placas III y IV, donde el hilo pasa de
+cyan draft a ámbar cristal, vive una apertura ámbar pequeña (aro punteado, anillo interior
+contra-rotatorio, núcleo brillante, etiqueta «decisión humana»). Confirmar re-dispara el cambio de
+fase sobre la espina: condensación (480 ms, el vapor converge en la apertura), viaje (900 ms, el frente
+cruza la apertura), asentamiento (640 ms, destello ámbar, ticks escalonados con overshoot easeOutBack,
+patada de bloom en el núcleo del sistema y anillo de glow de la placa). El ciclo automático lo repite
+cada ~8 s; la puerta reporta el estado real («cristalizando…» → «cristalizada», `aria-live="polite"`);
+Rechazar deja la espina pendiente.
+
+**El tejido con cuatro atractores (`n-tissue-four-attractors`).** El tejido generativo de T16 se
+extiende a cuatro atractores, uno por placa, con peso de remolino creciente (0.18 idea, 0.5
+conversación, 0.75 diagrama, 1.0 sistema): la misma tinta se lee dispersa en la placa de la idea y en
+órbita tight en la del sistema. La onda de aliento ahora viaja el ciclo: cada 11 s una onda de luz sale
+de la placa de la idea y empuja hacia el sistema, iluminando el tejido al pasar; las partículas se
+iluminan 22% cerca del núcleo del sistema.
+
+**Foco de etapa (`n-stage-focus`).** El segmento Etapas de la topbar (I/II/III/IV) enfoca una placa y
+atierra las demás (opacity .3, 180 ms), para leer el ciclo etapa por etapa sin salir de la escena.
+
+**Contrato de movimiento.** Sin cambios frente a T16: feedback de interfaz 140-240 ms en CSS solo
+`transform`/`opacity`; vida ambiental (tejido de cuatro atractores, onda viajera, pulsos de la espina,
+bandeo de motes, pulso de la gota, rotación del núcleo, anillos de la apertura, barrido de la espina)
+en un motor rAF más el bucle canvas 2D. Con `prefers-reduced-motion: reduce` el ambiente y el bucle
+canvas se detienen y cada estado snappea a su forma final compuesta (tejido como frame quieto, espina
+en reposo con ticks quietos, motes en su hogar con sus filamentos, gota en su pulso compuesto, núcleo
+en .62, gauge en 87%, sin bucle rAF).
+
+**Tradeoffs declarados.** El tejido, la espina, los motes y el barrido son rAF/canvas, fuera del
+alcance del gate estático que solo mide duraciones CSS (mismo punto ciego declarado de T15/T16).
+Dependencia de `backdrop-filter` con fallback sólido obligatorio (`@supports` intacto). El panel de
+agente scrollea para caber en 900 px con la puerta anclada fuera del scroll.
+
+**Gate y verificación.** `check-design.mjs design/fathom-workspace --json` sigue en error 0 / warning
+0 / info 0 (21 archivos, 19 reglas) tras la adición del 20; el script inline pasa `node --check`. El
+timeline se verificó ejecutando el script inline real contra un DOM simulado en Node: snap de
+reduced-motion (sin bucle rAF), ciclo de la puerta (condensación, viaje, asentamiento, cristal,
+reposo, tie-in de la puerta), auto-ciclo sin puerta, rechazo con la espina pendiente, foco de etapa,
+propuestas y rutinas: 27/27 PASS. El movimiento renderizado pertenece al gate 3 en navegador real
+(mismo punto ciego declarado).
+
+## T18 · Renderer Swap: el lienzo es intercambiable tras el contrato
+
+Tras la aprobación de T16/T17, esta iteración añade una vista nueva (`21-renderer-swap.html`) que
+demuestra visualmente el principio arquitectónico central del proyecto: el lienzo está desacoplado
+del núcleo semántico y es intercambiable tras el contrato JSON. Una escena, dos motores: el mismo
+grafo (mismas claves, mismas relaciones, mismo estado de propuesta) se pinta con el lenguaje
+organismo de T16 y con un blueprint de ingeniería genuinamente distinto, y un control los
+intercambia sobre el mismo dato. Aditivo: misma familia de tokens `n`, mismo vidrio, misma puerta
+de apertura, mismo sustrato; el ámbar sigue reservado a la puerta, al núcleo y a lo cristalizado.
+
+**La escena única (`SCENE`).** Un solo objeto JS porta la escena: clave, núcleo, nueve elementos
+(clave, etiqueta, forma, estado, posición), ocho relaciones (id, familia, extremos, estado,
+curvatura) y la propuesta prop-07 (relación, extremos, estado, evidencia). Nada se dibuja desde
+markup fijo: ambos renderizadores y el readout JSON consumen este objeto, y cada swap o decisión
+re-renderiza desde él.
+
+**Panel JSON (`n-scene-json`).** El panel izquierdo muestra el JSON único que consumen ambos
+motores: scene, núcleo, elementos con clave/forma/estado, relaciones con familia y estado, y la
+propuesta con su estado y evidencia. La línea «consumido por» (`aria-live="polite"`) reporta el
+motor activo, para que el readout y el lienzo nunca discrepen.
+
+**Renderizador A · organismo.** El lenguaje de T16 sobre los mismos datos: tejido generativo en
+canvas (campo de flujo con remolino alrededor del núcleo y onda de aliento), células orbitales con
+bloom, filamentos con pulso de circulación en dos bandas, chips con glifo por familia, núcleo
+ámbar activado y gota de propuesta.
+
+**Renderizador B · blueprint.** Un motor genuinamente distinto sobre los mismos datos: rejilla
+fina de ingeniería, formas wireframe de 1 px con centro de cruz y ticks de esquina, etiquetas
+monoespaciadas con la clave del elemento (`A1 · SERVICIO DE COBROS`), flechas calculadas de la
+tangente de la curva, marcas de registro, ticks de borde, bloque de título que se declara a sí
+mismo y barra de escala. Sin glow ni bloom: precisión en lugar de bioluminiscencia. El ámbar
+sigue reservado a lo cristalizado y a la propuesta pendiente.
+
+**El swap (`n-renderer-swap`).** El control Organismo/Blueprint de la topbar (más el botón swap de
+la insignia del lienzo) re-renderiza los mismos nodos y relaciones en el otro motor con crossfade
+de 240 ms solo `transform`/`opacity`; ambos motores se reconstruyen desde la escena única en cada
+swap, así el estado nunca diverge entre motores.
+
+**Cristalizar en el dato (`n-crystallize-in-place`).** La puerta humana cristaliza prop-07 en el
+DATO (estado de propuesta y de relación) y luego el motor activo reproduce el cambio de fase: A
+ejecuta la gota con condensación, viaje en arco y asentamiento con ticks de evidencia
+escalonados; B aterrizan los ticks con overshoot `easeOutBack`. Al cambiar de motor después, el
+otro lo muestra ya cristalizado: el estado vive en la escena, no en el renderizador. Esta es la
+prueba visual del desacoplamiento.
+
+**Contrato de movimiento.** Sin cambios frente a T16/T17: feedback de interfaz 140-240 ms en CSS
+solo `transform`/`opacity`; vida ambiental (tejido, pulsos, marchado de guiones del blueprint,
+scanline de trazador, LED de la insignia, anillos de la apertura) en un motor rAF más el bucle
+canvas 2D. Con `prefers-reduced-motion: reduce` el ambiente y el bucle se detienen y cada estado
+snappea a su forma final compuesta (tejido como frame quieto, scanline y LED quietos, Confirmar va
+directo a «cristalizada», sin bucle rAF).
+
+**Tradeoffs declarados.** El tejido, los pulsos, el marchado de guiones, el scanline y los barridos
+son rAF/canvas, fuera del alcance del gate estático que solo mide duraciones CSS (mismo punto
+ciego declarado de T15/T16/T17). Dependencia de `backdrop-filter` con fallback sólido obligatorio
+(`@supports` intacto).
+
+**Gate y verificación.** `check-design.mjs design/fathom-workspace --json` sigue en error 0 /
+warning 0 / info 0 (22 archivos, 19 reglas) tras la adición del 21; el script inline pasa
+`node --check`. El timeline se verificó ejecutando el script inline real contra un DOM simulado en
+Node: carga (ambos motores construidos desde la escena, readout JSON, consumido por), swap A/B
+(insignia, capas, reconstrucción), confirmar en B (el dato cristaliza, ticks aterrizan, puerta
+reporta), swap posterior (el otro motor muestra el cristal desde el dato), confirmar en A
+(reconstrucción draft, condensación, viaje, asentamiento, chip a cristal), rechazo (estado
+pendiente) y snap de reduced-motion (sin bucle rAF, directo a cristalizada): 30/30 PASS. El
+movimiento renderizado pertenece al gate 3 en navegador real (mismo punto ciego declarado).
+
+## T19 · Datasheet Die: el lienzo como paquete de silicio
+
+Tras la aprobación de T16/T17/T18, esta iteración añade una vista nueva (`22-datasheet.html`)
+que fusiona el lienzo de conocimiento de FATHOM con la estética de portada de datasheet del
+hero de perfil de GitHub del usuario (referencia estudiada en `/tmp/hero-dark.svg`): la escena
+semántica se lee como un paquete QFP de silicio. Aditivo: misma capa semántica (elementos A1-A9,
+relaciones tipadas, propuesta prop-07), misma disciplina de color (cyan dato y semántica, ámbar
+reservado a la puerta, al núcleo y a lo cristalizado, navy base) y el violeta #8B5CF6 del perfil
+entra solo como glow secundario y marcador de lo pendiente; el ámbar sigue siendo el color de
+decisión.
+
+**La escena como paquete (`n-datasheet-package`).** Base navy #070B14 con rejilla blueprint de
+doble nivel (menor #14203A a 24 px, mayor #1B2C4E a 120 px), glows radiales cyan y violeta que
+respiran, cruces de registro en las esquinas y una scanline lenta. El núcleo es el die: un die
+ámbar activado cortado a bisel, marcado FATHOM con número de pieza FTHM-0.1.0 y el lema
+«Medido, no afirmado.», bajo un bloom que recibe una patada al cristalizar una propuesta. Los
+nueve elementos son bloques-pino que abren en abanico sobre trazas bezier con vias; cuatro
+trazas llevan flujo animado (stroke-dasharray + dashoffset en rAF); la relación cristalizada
+(rel:concilia) es traza ámbar sólida con tres vias de evidencia; la propuesta pendiente prop-07
+es traza cyan punteada con LED violeta. La procedencia y la cristalización se leen como
+marcadores LED/via, igual que en el hero del perfil.
+
+**Vidrio líquido con relieve (`n-datasheet-glass`).** Los planos de cromo (topbar, bloque de
+datos, panel de agente, tira de especificación) son vidrio translúcido con backdrop blur y un
+bisel construido con sombras apiladas (hairline, luz superior, oscuro inferior, relieve interno),
+esquinas cortadas por clip-path y drop-shadow que sigue el corte. El fallback sólido
+(`@supports not (backdrop-filter)`) y el toggle Líquido/Sólido siguen intactos.
+
+**Cromo de datasheet (`n-datasheet-chrome`).** El bloque de datos izquierdo replica las tablas
+del perfil (filas SCENE, PKG, PART, ELEMENTOS, RELACIONES con hairlines, más una lista de
+periféricos on-die con LEDs y una leyenda de lectura). La tira de especificación inferior es la
+tabla del perfil como spec vivo de la escena: ELEMENTOS 09, RELACIONES 08, PROPUESTAS 01,
+RUTINAS 03, CRISTAL 3/9, CMD 12 en mono de tracking ancho, más un bloque de título
+(FATHOM/FTHM-0.1.0, DATASHEET/T19 · REV 2026.12, SHEET 1 OF 1). La cabecera de la hoja lleva
+ALL DIMENSIONS IN PX / FTHM-0.1.0 · SCENE SPEC / SHEET 1 OF 1.
+
+**La puerta humana (`n-datasheet-door`).** La puerta de apertura ámbar queda anclada en el panel
+derecho, fuera de cualquier scroll. Confirmar cristaliza prop-07 en el sitio: la traza pasa a
+ámbar sólida, los ticks de evidencia aterrizan escalonados con overshoot easeOutBack, el LED
+violeta y el chip pasan a ámbar, las estadísticas vivas se actualizan (PROPUESTAS 01→00,
+CRISTAL 3/9→4/9) y el bloom del die recibe una patada. Rechazar deja la traza pendiente. El
+cromo de datasheet no entierra el grafo: el paquete es el lienzo y el grafo es el héroe.
+
+**Contrato de movimiento.** Sin cambios frente a T16-T18: feedback de interfaz 140-240 ms en CSS
+solo `transform`/`opacity`; vida ambiental (flujos, glows, scanline, LEDs, barrido del die,
+anillos de la apertura, asentamiento de la cristalización) en un motor rAF. Con
+`prefers-reduced-motion: reduce` el ambiente se detiene y cada estado snappea a su forma final
+compuesta (la relación pendiente arranca cristalizada, la scanline se oculta, los glows se
+fijan en .8, los LEDs quietos, Confirmar reporta «cristalizada», sin bucle rAF).
+
+**Tradeoffs declarados.** Los flujos, glows, scanline, LEDs, barrido del die y el asentamiento
+son rAF, fuera del alcance del gate estático que solo mide duraciones CSS (mismo punto ciego
+declarado de T15-T18). Dependencia de `backdrop-filter` con fallback sólido obligatorio
+(`@supports` intacto).
+
+**Gate y verificación.** `check-design.mjs design/fathom-workspace --json` sigue en error 0 /
+warning 0 / info 0 (23 archivos, 19 reglas) tras la adición del 22; el script inline pasa
+`node --check`. El movimiento renderizado pertenece al gate 3 en navegador real (mismo punto
+ciego declarado).
