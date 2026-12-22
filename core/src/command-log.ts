@@ -13,6 +13,16 @@
  * temp+rename under the shared mkdir-based lock (`documentLockPath`/
  * `lockHelpers` from store.ts), typed errors.
  *
+ * v0.21 (external review — the log-scene transaction window): compaction and
+ * scene writes are NOT one global transaction (scene writes hold the scene
+ * lock, compaction the log lock). `compactCommandLog` therefore re-validates
+ * its removal set at rewrite time: a second anchor scan runs immediately
+ * before the log rewrite, and an entry that gained a reference during the
+ * window is restored instead of removed (the orphaning window is closed for
+ * writers committing during the scan→rewrite interval; the residual interval
+ * between the re-scan and the atomic rename is inherent to the two-lock
+ * design and documented at `compactCommandLog`).
+ *
  * v0.9 T4 (odd/tasks/fathom-core-v0.9.md) adds the REM compaction
  * (`compactCommandLog`): the bounded retention the append-only log lacked
  * since v0.8 T1 — an EXPLICIT, anchor-preserving operation (keep the last
@@ -458,6 +468,25 @@ export function listCommandIds(scenesDir: string): Set<string> {
   return new Set(log.entries.map((entry) => entry.command_id));
 }
 
+/**
+ * Optional hooks of `compactCommandLog` (v0.21) — a TEST SEAM for the
+ * compaction window, not a production extension point: the MCP boundary and
+ * every other caller invoke the compaction with two arguments. The hook is
+ * synchronous and runs UNDER the log lock.
+ */
+export interface CompactCommandLogHooks {
+  /**
+   * Called after the anchor scan and BEFORE the rewrite-time re-validation
+   * scan (v0.21) — the exact window the external review flags: a concurrent
+   * scene write committing a NEW reference here is invisible to the first
+   * scan. The re-validation that follows re-checks the current scenes, so a
+   * reference committed at this seam is seen and its entry is restored
+   * instead of removed (the orphaning the review flags cannot happen for a
+   * writer committing at this point).
+   */
+  onAfterAnchorScan?: () => void;
+}
+
 /** Input of `compactCommandLog` (the REM compaction, v0.9 T4). */
 export interface CompactCommandLogInput {
   /**
@@ -596,10 +625,36 @@ function collectProvenanceAnchors(scenesDir: string): { ids: Set<string>; kinds:
  * and the log rewrite and the compaction would erase it) and aborts the
  * compaction on an unreadable scene (typed error) — never proceed while an
  * anchor source is unreadable (S4).
+ *
+ * v0.21 — REWRITE-TIME RE-VALIDATION (the log-scene transaction window):
+ * the anchor scan and the log rewrite are NOT one global transaction (scene
+ * writes take the scene lock, compaction the log lock), so a concurrent
+ * scene write could commit a NEW reference between the scan and the rewrite
+ * and the compaction would remove the newly referenced entry — orphaning the
+ * provenance. The compaction therefore re-validates its removal set at
+ * rewrite time: immediately before writing (under the log lock) it re-scans
+ * the CURRENT scenes, and an entry slated for removal that gained a
+ * reference during the window is RESTORED instead of removed. The re-scan
+ * follows the same discipline as the first (an unreadable scene aborts the
+ * compaction with its typed error; the log is never rewritten). The S4 rule
+ * is one-directional and unchanged: an entry that was an anchor at scan time
+ * is kept even if the re-scan no longer sees the reference (conservative —
+ * the next compaction re-evaluates it); only CURRENT references protect an
+ * entry from removal, and the bounded retention is otherwise identical.
+ *
+ * RESIDUAL LIMITATION (honest, inherent): the re-validation narrows the
+ * window to the interval between the re-scan and the atomic rename — a
+ * scene write committing a reference in THAT interval (or after the whole
+ * compaction) is not seen, and compaction + scene writes remain two separate
+ * locks, never one global transaction. Closing it completely would require
+ * scene writes to take the log lock (serializing every scene write behind
+ * every compaction scan); the re-validation is the minimal fix that keeps
+ * the guarantee for writers committing during the scan→rewrite window.
  */
 export function compactCommandLog(
   scenesDir: string,
   input: CompactCommandLogInput = {},
+  hooks: CompactCommandLogHooks = {},
 ): CompactCommandLogResult {
   // Keep-window validation runs BEFORE any filesystem access (the frozen
   // convention, like listCommands' limit): an invalid keep is a domain
@@ -643,8 +698,10 @@ export function compactCommandLog(
     // window for writers that commit while compaction holds the lock; the
     // residual window (a writer committing between the scan and the rewrite)
     // is inherent to the two-lock design (scene locks vs the log lock) and
-    // documented. An unreadable scene aborts the compaction (typed error) —
-    // never proceed while an anchor source is unreadable.
+    // narrowed further by the v0.21 rewrite-time re-validation below (a
+    // second scan re-checks the removal set immediately before the write).
+    // An unreadable scene aborts the compaction (typed error) — never
+    // proceed while an anchor source is unreadable.
     const anchors = collectProvenanceAnchors(scenesDir);
     const isAnchor = (entry: CommandLogEntry): boolean =>
       anchors.ids.has(entry.command_id) || anchors.kinds.has(entry.kind);
@@ -659,26 +716,54 @@ export function compactCommandLog(
     const kept = log.entries.filter(
       (entry) => recentIds.has(entry.command_id) || isAnchor(entry),
     );
-    // preserved_anchors: anchor entries OUTSIDE the recency window — the
-    // ones compaction would have removed without the S4 guarantee.
-    const preservedAnchors = kept.filter(
-      (entry) => !recentIds.has(entry.command_id) && isAnchor(entry),
-    ).length;
     const removed = totalBefore - kept.length;
+
+    // v0.21: REWRITE-TIME RE-VALIDATION of the removal set. The scan above
+    // and the rewrite below are not one global transaction (scene writes
+    // hold the scene lock, compaction the log lock), so a concurrent scene
+    // write could commit a NEW reference to a removal candidate in between
+    // and the compaction would orphan it. Immediately before writing (still
+    // under the log lock) re-scan the CURRENT scenes and restore any slated
+    // removal that gained a reference during the window. The re-scan aborts
+    // the compaction on an unreadable scene exactly like the first scan
+    // (typed error, no rewrite). The S4 rule stays one-directional: an
+    // anchor of the FIRST scan is kept even if the re-scan no longer sees it
+    // (conservative; the next compaction re-evaluates).
+    let recheck: { ids: Set<string>; kinds: Set<string> } | undefined;
+    if (removed > 0) {
+      // The test seam (v0.21): fires between the anchor scan and this
+      // re-validation — the window the external review flags.
+      hooks.onAfterAnchorScan?.();
+      recheck = collectProvenanceAnchors(scenesDir);
+    }
+    const isRecheckAnchor = (entry: CommandLogEntry): boolean =>
+      recheck !== undefined && (recheck.ids.has(entry.command_id) || recheck.kinds.has(entry.kind));
+    // The final kept set: recent window UNION first-scan anchors UNION
+    // re-scan anchors (the restored entries), in append order.
+    const finalKept = log.entries.filter(
+      (entry) => recentIds.has(entry.command_id) || isAnchor(entry) || isRecheckAnchor(entry),
+    );
+    // preserved_anchors: anchor entries OUTSIDE the recency window — the
+    // ones compaction would have removed without the S4 guarantee (a
+    // restored entry counts: it is an anchor preserved outside the window).
+    const preservedAnchors = finalKept.filter(
+      (entry) => !recentIds.has(entry.command_id) && (isAnchor(entry) || isRecheckAnchor(entry)),
+    ).length;
+    const removedFinal = totalBefore - finalKept.length;
     // A no-op (nothing removed) never rewrites the log: the stored file stays
     // byte-identical and no compaction is recorded (the MCP layer's
     // cmd:log-compacted follows the same rule). v0.10 T3 (C9): the rewrite
     // keeps the STORED schema_version (a foreign log is never relabeled by
     // the compaction — the same respect as the append path).
-    if (removed > 0) {
-      lockHelpers.writeAtomicChecked(lock, lease, logFile, { schema_version: log.schema_version, entries: kept });
+    if (removedFinal > 0) {
+      lockHelpers.writeAtomicChecked(lock, lease, logFile, { schema_version: log.schema_version, entries: finalKept });
     }
     return {
       keep,
-      removed,
+      removed: removedFinal,
       preserved_anchors: preservedAnchors,
       total_before: totalBefore,
-      total_after: kept.length,
+      total_after: finalKept.length,
     };
   } finally {
     stopHeartbeat?.();
