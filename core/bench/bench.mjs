@@ -1,0 +1,282 @@
+/**
+ * FATHOM core scale benchmark (external review P1: "measure scalability with
+ * large scenes" — a runnable measurement tool, NOT a test).
+ *
+ * Measures, at increasing scales (1k / 5k / 10k elements, 2x typed relations
+ * per element — the v012 convention), the wall-clock time and the record
+ * count of the five public paths the scale story rests on:
+ *
+ *   1. buildSceneBulk        — the O(N) bulk assembly (v0.14, the additive
+ *                              path around the pure builders' O(scene)-per-op
+ *                              frozen contract),
+ *   2. store round-trip      — saveScene + getScene (write + read-back with
+ *                              the schema/integrity gates on both sides),
+ *   3. updateScene mutate    — lock -> load -> mutate (100 titles) ->
+ *                              validate -> integrity -> atomic write,
+ *   4. buildSceneHistory     — the navigable version chain over the scene
+ *                              records with a command-log window (v0.9 T1),
+ *   5. compactCommandLog     — the REM compaction over a 600-entry log
+ *                              (v0.9 T4, anchor-preserving retention).
+ *
+ * It asserts NOTHING (a measurement tool, not a test) and exits 0; a thrown
+ * operation surfaces as a non-zero exit with the error, which is a failure of
+ * the measurement, not an assertion.
+ *
+ * Run (no build step — tsx resolves the TypeScript sources, the same pattern
+ * as renderer/export-scene.mjs):
+ *
+ *   core/node_modules/.bin/tsx core/bench/bench.mjs        (from the repo root)
+ *   node_modules/.bin/tsx bench/bench.mjs                  (from core/)
+ *
+ * Or against the built dist with plain node (after `pnpm --dir core build`):
+ *
+ *   node core/bench/bench.mjs
+ *
+ * The loader prefers core/src via tsx and falls back to core/dist, so both
+ * entry points work without touching package.json.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const HUMAN = { kind: "human", origin: "bench:human" };
+const AGENT = { kind: "agent", origin: "bench:agent" };
+
+/** The measured scales: elements; relations are 2x per element (v012 ratio). */
+const SCALES = [
+  { label: "1k", elements: 1000 },
+  { label: "5k", elements: 5000 },
+  { label: "10k", elements: 10000 },
+];
+const RELATION_RATIO = 2;
+/** Titles patched by the measured updateScene mutation. */
+const PATCH_COUNT = 100;
+/** Command-log entries recorded per scale (the history spine + compaction feed). */
+const COMMAND_COUNT = 600;
+/** buildSceneHistory page size (PROVENANCE_TRACE_LIMIT_MAX — the full cost). */
+const HISTORY_LIMIT = 500;
+/** compactCommandLog keep window. */
+const COMPACT_KEEP = 100;
+
+/** The public exports the benchmark measures — a stale dist misses some. */
+const REQUIRED_EXPORTS = [
+  "buildSceneBulk",
+  "saveScene",
+  "getScene",
+  "updateScene",
+  "recordCommand",
+  "listCommands",
+  "buildSceneHistory",
+  "compactCommandLog",
+];
+
+function missingExports(core) {
+  return REQUIRED_EXPORTS.filter((name) => typeof core[name] !== "function");
+}
+
+/**
+ * Load the core: prefer the TypeScript sources through tsx (no build step,
+ * the renderer/export-scene.mjs pattern — plain node cannot load core/src
+ * because the .js import specifiers only resolve under tsx); fall back to
+ * the built dist so plain `node core/bench/bench.mjs` works after a build.
+ * A dist that predates an export (e.g. a build older than v0.14, missing
+ * buildSceneBulk) is reported as stale instead of failing mid-measurement.
+ */
+async function loadCore() {
+  try {
+    const core = await import("../src/index.ts");
+    const missing = missingExports(core);
+    if (missing.length > 0) {
+      throw new Error(`core/src is missing exports: ${missing.join(", ")}`);
+    }
+    return { core, via: "core/src (tsx)" };
+  } catch (srcErr) {
+    try {
+      const core = await import("../dist/src/index.js");
+      const missing = missingExports(core);
+      if (missing.length > 0) {
+        throw new Error(`core/dist is stale (missing exports: ${missing.join(", ")})`);
+      }
+      return { core, via: "core/dist (built)" };
+    } catch (distErr) {
+      console.error(
+        "bench: could not load the core.\n" +
+          "  run with tsx (no build step):  core/node_modules/.bin/tsx core/bench/bench.mjs\n" +
+          "  or build first:                pnpm --dir core build  (then: node core/bench/bench.mjs)\n" +
+          `  core/src: ${srcErr?.message ?? srcErr}\n` +
+          `  core/dist: ${distErr?.message ?? distErr}`,
+      );
+      process.exit(1);
+    }
+  }
+}
+
+function timeIt(fn) {
+  const t0 = performance.now();
+  const out = fn();
+  return { ms: performance.now() - t0, out };
+}
+
+async function timeItAsync(fn) {
+  const t0 = performance.now();
+  const out = await fn();
+  return { ms: performance.now() - t0, out };
+}
+
+const nodeId = (i) => `el:bench-${i}`;
+
+/**
+ * Element keys: the key grammar caps a numeric suffix at 4 digits
+ * (^[A-Z]{1,2}[0-9]{1,4}$), so the 10k scale spills into the B prefix after
+ * A1..A9999 (keys stay unique and valid — INV-02).
+ */
+function keyFor(i) {
+  return i < 9999 ? `A${i + 1}` : `B${i - 9998}`;
+}
+
+/** Descriptor batch at the given scale: n nodes + 2n typed relations. */
+function makeDescriptors(n) {
+  const elements = [];
+  for (let i = 0; i < n; i += 1) {
+    elements.push({
+      id: nodeId(i),
+      category: "nodes",
+      semantic_type: "concept",
+      title: `node ${i}`,
+      provenance: i % 2 === 0 ? HUMAN : AGENT,
+      key: keyFor(i),
+    });
+  }
+  const relations = [];
+  for (let r = 0; r < n * RELATION_RATIO; r += 1) {
+    relations.push({
+      rel_type: "rel:evidence-for",
+      source: nodeId(r % n),
+      target: nodeId((r + 1) % n),
+      provenance: r % 2 === 0 ? HUMAN : AGENT,
+    });
+  }
+  return { elements, relations };
+}
+
+async function main() {
+  const { core, via } = await loadCore();
+
+  console.log("FATHOM core scale benchmark");
+  console.log(
+    `node ${process.version} — core loaded from ${via}; ` +
+      `scales: ${SCALES.map((s) => s.label).join("/")} elements, ` +
+      `${RELATION_RATIO}x typed relations; updateScene patches ${PATCH_COUNT} titles; ` +
+      `command log: ${COMMAND_COUNT} entries; measurement only — no assertions.`,
+  );
+  console.log("");
+
+  const rows = [];
+  for (const scale of SCALES) {
+    const n = scale.elements;
+    const r = n * RELATION_RATIO;
+    const space = `page:bench-${scale.label}`;
+    const dir = mkdtempSync(join(tmpdir(), "fathom-bench-"));
+    try {
+      const { elements, relations } = makeDescriptors(n);
+
+      // 1. buildSceneBulk — the O(N) bulk assembly (one finalize gate).
+      let t = timeIt(() =>
+        core.buildSceneBulk({ space_id: space, elements, relations }),
+      );
+      let scene = t.out;
+      rows.push({ scale: scale.label, op: "buildSceneBulk", ms: t.ms, ops: n + r });
+
+      // 2. Store round-trip — saveScene + getScene (gates on both sides).
+      t = timeIt(() => {
+        core.saveScene(dir, scene);
+        return core.getScene(dir, space);
+      });
+      rows.push({ scale: scale.label, op: "store round-trip (save+get)", ms: t.ms, ops: n + r });
+
+      // 3. updateScene mutate — lock -> load -> mutate -> validate -> write.
+      t = await timeItAsync(() =>
+        core.updateScene(dir, space, (s) => {
+          for (let i = 0; i < PATCH_COUNT; i += 1) {
+            s.semantic_layer.nodes[i].title = `patched-${i}`;
+          }
+          return s;
+        }),
+      );
+      scene = t.out;
+      rows.push({ scale: scale.label, op: `updateScene (patch ${PATCH_COUNT})`, ms: t.ms, ops: n + r });
+
+      // Command-log setup (NOT measured): 600 entries, some payload-
+      // referencing scene records so the history spine links are exercised.
+      for (let i = 0; i < COMMAND_COUNT; i += 1) {
+        core.recordCommand(dir, {
+          kind: "cmd:bench-op",
+          actor: "bench",
+          payload: i % 3 === 0 ? { i, source: nodeId(i % n) } : { i },
+          space_id: space,
+        });
+      }
+      const entries = core.listCommands(dir, { limit: HISTORY_LIMIT }).entries;
+
+      // 4. buildSceneHistory — collect + chronological sort over every
+      //    scene record, spine-linked against the command window.
+      t = timeIt(() =>
+        core.buildSceneHistory(scene, entries, { limit: HISTORY_LIMIT }),
+      );
+      rows.push({ scale: scale.label, op: "buildSceneHistory", ms: t.ms, ops: n + r });
+
+      // 5. compactCommandLog — anchor-preserving retention over the log.
+      t = timeIt(() => core.compactCommandLog(dir, { keep: COMPACT_KEEP }));
+      rows.push({
+        scale: scale.label,
+        op: `compactCommandLog (keep ${COMPACT_KEEP})`,
+        ms: t.ms,
+        ops: COMMAND_COUNT,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // The table: scale | operation | ms | ops | ops/s.
+  const scaleW = Math.max(...rows.map((row) => row.scale.length), 5);
+  const opW = Math.max(...rows.map((row) => row.op.length), 9);
+  const header =
+    "scale".padEnd(scaleW) +
+    "  " +
+    "operation".padEnd(opW) +
+    "  " +
+    "ms".padStart(10) +
+    "  " +
+    "ops".padStart(8) +
+    "  " +
+    "ops/s".padStart(10);
+  console.log(header);
+  console.log("-".repeat(header.length));
+  for (const row of rows) {
+    const opsPerSec = row.ms > 0 ? (row.ops / row.ms) * 1000 : 0;
+    console.log(
+      row.scale.padEnd(scaleW) +
+        "  " +
+        row.op.padEnd(opW) +
+        "  " +
+        row.ms.toFixed(1).padStart(10) +
+        "  " +
+        String(row.ops).padStart(8) +
+        "  " +
+        Math.round(opsPerSec).toLocaleString("en-US").padStart(10),
+    );
+  }
+  console.log("");
+  console.log(
+    "ops = scene records the operation processes (elements + relations; the\n" +
+      "command-log rows count log entries). Wall-clock varies by machine —\n" +
+      "compare scales and ratios, not absolute numbers.",
+  );
+}
+
+main().catch((err) => {
+  console.error("bench: operation failed (measurement failure, not an assertion):");
+  console.error(err);
+  process.exit(1);
+});
