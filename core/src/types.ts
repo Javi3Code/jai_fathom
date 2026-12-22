@@ -60,6 +60,15 @@ export interface VisualElement {
   y: number;
   w: number;
   h: number;
+  /**
+   * Opaque renderer-owned visual payload (v0.13 decoupling invariant): the
+   * core stores and transports it verbatim and NEVER interprets its shape.
+   * The scene schema keeps it a bare `object` with no required subfields and
+   * the TypeScript mirror stays `Record<string, unknown>` (both pinned by
+   * core/test/contract/v013-decoupling.test.ts). A canvas/renderer consumes
+   * the scene JSON and owns all visual state; the JSON scene contract is the
+   * only coupling point between the core and any renderer.
+   */
   style?: Record<string, unknown>;
   z?: number;
 }

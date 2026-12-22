@@ -1370,6 +1370,31 @@ origin? })` appends a `pending` `agent_action`:
   not resolve → `FathomIntegrityError` `dangling_reference`.
 - The decision is human as always: the proposal is `pending` and never mutates content.
 
+## Renderer decoupling
+
+The JSON scene contract (`core/schema/scene.schema.json`) is the **only coupling
+point** between the semantic core and any canvas/renderer:
+
+- A canvas/renderer **consumes the scene JSON** and owns **all visual state**,
+  including the opaque `style` payload: `visual_element.style` is a bare
+  `object` in the schema — no required subfields, no declared properties — so
+  the core never interprets renderer state (the TypeScript mirror is
+  `VisualElement.style: Record<string, unknown>`).
+- The core **never imports or interprets renderer APIs** — no DOM, canvas,
+  SVG or CSS identifiers or module imports anywhere under `core/src`.
+- A renderer is **swappable** by consuming the same contract: any canvas that
+  reads the scene JSON and writes `visual_layer` through `setVisual` can be
+  replaced by another without touching the core (the AGENTS.md non-negotiable:
+  "Canvas engine and agent engine stay decoupled — renderer swappable behind
+  the JSON contract").
+
+**Enforcement**: `core/test/contract/v013-decoupling.test.ts` parses every
+`.ts` file under `core/src` with the TypeScript AST and fails on any
+renderer/DOM identifier or import specifier (exact identifier and module
+matching — prose and near-miss names like `windowStart` or `documentFile`
+never trip it), and pins the schema's `style` field as an opaque object. This
+turns the decoupling convention into an enforced, documented invariant.
+
 ## Board document (board.json)
 
 `board.json` ties the per-space scene files together (one document per workspace):
