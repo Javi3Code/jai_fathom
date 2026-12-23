@@ -1,35 +1,110 @@
 # FATHOM reference renderer (T1 stack decision)
 
-Minimal, real reference renderer for the FATHOM thinking space. TypeScript +
-vanilla Canvas 2D was chosen as the reference stack; this directory is the
-proof, kept OUTSIDE `core/src` so the v0.13 decoupling boundary test (which
-scans `core/src` for DOM/canvas usage) keeps passing. No new dependencies, no
-build step.
+Minimal, real reference renderer for the FATHOM thinking space — now an
+interactive reference canvas (backlog B3). TypeScript-free, dependency-free
+vanilla JS; this directory is the proof, kept OUTSIDE `core/src` so the
+v0.13 decoupling boundary test (which scans `core/src` for DOM/canvas usage)
+keeps passing. No new dependencies, no build step, no external URLs: the demo
+works from `file://` (classic scripts; ES module imports are CORS-blocked
+there).
 
 ## Files
 
 - `render.js` — the renderer. Dual-loadable classic script (browser global
-  `FathomRender` + Node `require`): `demo.html` must render from `file://`,
-  where ES module imports are CORS-blocked.
+  `FathomRender` + Node `require`).
   - `layoutScene(scene) -> RenderModel` — PURE, deterministic (golden-angle
     spiral, djb2-hashed edge bows; no DOM, no `Math.random`, no scene
     mutation). Same scene → byte-identical model.
-  - `drawScene(ctx, model)` — the only DOM-facing half; paints the FATHOM
+  - `drawScene(ctx, model)` — the only Canvas-facing half; paints the FATHOM
     Navy HUD Glass language (`design/fathom-workspace/DESIGN.md`, `n` tokens):
     navy `#0A1628` base, cyan `#22D3EE` data, amber `#F59E0B` reserved for
     action / the human gate (pending proposals) / crystallized relations.
-- `test/render.test.mjs` — boundary contract tests (node:test, DOM-free):
-  determinism/purity of `layoutScene`, RenderModel renderer-agnosticism (two
-  renderers over the same model see the same node/edge sets), tone mapping
-  (crystal → amber edge, pending proposal → amber node), geometry sanity.
+  - `modelToSvg(model, {selected}) -> string` — PURE serialisation of a
+    RenderModel to a standalone SVG document. Deterministic: the same model
+    (and options) always produces byte-identical bytes; mirrors `drawScene`
+    (grid, tones, dashed drafts, pending-gate dash, mono key chips) and
+    XML-escapes hostile titles.
+- `interact.js` — the PURE interaction model (browser global
+  `FathomInteract` + Node `require`, dual-loadable like `render.js`). No DOM,
+  no events, no timers — every function is pure and immutable, so canvas
+  behaviour is testable in Node and `demo.html` stays a thin wiring shell:
+  - viewport pan/zoom: `screenToModel` / `modelToScreen` / `panViewport` /
+    `zoomToCursor` (zoom-to-cursor invariant) / `zoomBy` / `viewportToFit` /
+    `clampViewport`;
+  - hit testing: `hitTest(nodes, point)` — topmost node (draw order = array
+    order), containers stay BEHIND children in either array order, bounding
+    boxes (matching how `drawNode` paints every shape);
+  - selection: `selectNode` (click replaces, shift toggles add/remove),
+    `clearSelection`, `selectAt` (visibility-aware click);
+  - search/filter: `matchesQuery` (key / title / tags→semantic_type,
+    case-insensitive), `visibleNodes`, `visibleEdges`;
+  - semantic-layer toggle: `showSemantic` hides the connection layer (typed
+    relations + free-form edges); nodes stay laid out — structure is the
+    layout, not the toggle;
+  - history: `createHistory` / `commit` / `setEphemeral` / `undo` / `redo` /
+    `canUndo` / `canRedo` — view-state snapshots over NAVIGATION and
+    SELECTION only (capped at `MAX_HISTORY = 200`); filter and toggle changes
+    are ephemeral. Scene editing is deliberately absent (agent actions are
+    proposals with a human gate, never silent writes), so there is no
+    scene-edit history to fake.
+  - Immutability discipline: operations never mutate inputs and return the
+    INPUT STATE ITSELF when nothing would change (identity) — that is what
+    keeps the history free of empty entries.
+- `test/render.test.mjs` — boundary contract + interaction model tests
+  (node:test, DOM-free): determinism/purity of `layoutScene`, RenderModel
+  renderer-agnosticism, tone mapping, geometry sanity, plus pins for the
+  interaction model — pan/zoom math and clamping, the zoom-to-cursor
+  invariant, hit-testing topmost/containers, selection add/remove/clear,
+  filter, layer toggle, history undo/redo (including gesture commits and the
+  cap), purity under frozen inputs, and SVG export determinism.
 - `export-scene.mjs` — builds the sample scene through the core's PUBLIC API
   (`buildSceneBulk` + `crystallizeRelation` + `proposeAction`) and writes
   `sample-scene.json` + `sample-scene.js`.
 - `sample-scene.json` / `sample-scene.js` — generated sample scene (nodes,
   free-form edges, a draft relation, a crystallized relation, a pending
   proposal). Regenerate after changing the export script.
-- `demo.html` — self-contained page; open it directly (double-click) and it
-  renders the sample scene.
+- `demo.html` — self-contained interactive page; open it directly
+  (double-click) and it runs the sample scene through the pure model.
+
+## Interaction model — why it stays testable without DOM
+
+`interact.js` keeps the whole interaction surface as pure functions over two
+plain data shapes — a viewport `{x, y, scale}` (screen = model·scale + pan)
+and a state `{viewport, selection, query, showSemantic}` — plus a history
+`{state, past, future}`. There is no document/window reference anywhere, so
+`node --test` exercises every behaviour (clamp rules, anchor preservation,
+container priority, toggle semantics, undo/redo) directly; the demo only
+maps DOM events onto these calls and paints.
+
+Documented clamp rule (pinned by the tests): the scale is clamped into
+`[MIN_SCALE = 0.25, MAX_SCALE = 4]`; when the scaled model FITS inside the
+viewport it is centered (pan is then fully determined — pan stays inert until
+you zoom in); when the model is LARGER it must cover the viewport (no empty
+gaps at the edges). Zoom-to-cursor preserves the model point under the
+anchor whenever the clamp does not bind.
+
+## Canvas capabilities (demo.html)
+
+- Pan by dragging the background; wheel zooms to the cursor (consecutive
+  wheel ticks coalesce into ONE history entry); Fit button.
+- Click selects the topmost visible node (shift-click toggles add/remove;
+  a miss clears); selection + keyboard focus rings drawn as overlays.
+- Semantic inspector panel: key, category, semantic_type, tone, tags,
+  proposal state, and the relations/edges touching the selection — all read
+  from the RenderModel.
+- Keyboard: the canvas is focusable; arrows move between visible nodes
+  (cyclic), Enter selects (shift toggles), Escape clears, `+`/`−` zoom,
+  Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z (or Ctrl+Y) redo. Tab is NOT trapped —
+  it leaves the canvas for the controls, as standard keyboard access
+  requires. Focus rings are visible (`:focus-visible` cyan outline) and a
+  polite live status line announces focus/selection changes.
+- Semantic-layer toggle (aria-pressed) hides/shows the connection layer;
+  search box filters by key / title / semantic type.
+- Export: SVG via the pure `modelToSvg` (deterministic standalone document,
+  selection rings included); PNG via an offscreen canvas + `toBlob` (2x).
+- Navy HUD Glass tokens throughout (navy base, cyan data, amber reserved for
+  the export actions and pending-gate readouts); transitions exist only
+  under `prefers-reduced-motion: no-preference`.
 
 ## RenderModel contract (the swappable boundary)
 
@@ -41,7 +116,7 @@ build step.
     id, kind,                              // "node"|"container"|"document"|"media"|"comment"|"proposal"
     title, key, shape,                     // shape: "card"|"ellipse"|"diamond"|"frame"
     tone,                                  // "cyan" (data) | "amber" (action/gate/crystal) | "muted"
-    x, y, w, h, tags
+    x, y, w, h, tags                       // tags: [category, semantic_type, (proposal state)]
   }],
   edges: [{                                // sorted by id
     id, kind,                              // "edge" (free-form) | "relation" (typed record)
@@ -53,14 +128,14 @@ build step.
 }
 ```
 
-Any renderer consumes a RenderModel; two renderers over the same model see the
-same node/edge sets (pinned by the test suite). The scene JSON stays the only
-core↔renderer coupling point (v0.13 invariant).
+Any renderer consumes a RenderModel; two renderers over the same model see
+the same node/edge sets (pinned by the test suite). The scene JSON stays the
+only core↔renderer coupling point (v0.13 invariant).
 
 ## Commands (from the repo root)
 
 ```sh
 core/node_modules/.bin/tsx renderer/export-scene.mjs   # regenerate the sample scene
-node --test renderer/test/render.test.mjs              # run the boundary tests
+node --test renderer/test/render.test.mjs              # boundary + interaction tests
 open renderer/demo.html                                # or double-click it
 ```

@@ -1,5 +1,5 @@
 /**
- * FATHOM reference renderer — boundary contract tests.
+ * FATHOM reference renderer — boundary contract + interaction model tests.
  *
  * Run from the repo root:  node --test renderer/test/
  *
@@ -7,6 +7,12 @@
  * these tests run in Node, where any DOM reference would throw), fast and
  * dependency-free (node:test only). The canvas painting half (drawScene)
  * needs a real 2D context and is exercised by demo.html, not here.
+ *
+ * The interaction model (renderer/interact.js — viewport pan/zoom, hit
+ * testing, selection, filter, semantic-layer toggle, undo/redo history) and
+ * the SVG export (modelToSvg) are pinned here as PURE functions: every test
+ * runs the real public API on frozen inputs and asserts the observable
+ * result, so the DOM layer (demo.html) stays a thin wiring shell.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,9 +25,16 @@ const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererDir = join(here, "..");
 
-const { layoutScene } = require(join(rendererDir, "render.js"));
+const { layoutScene, modelToSvg } = require(join(rendererDir, "render.js"));
 
 const scene = JSON.parse(readFileSync(join(rendererDir, "sample-scene.json"), "utf8"));
+
+// The interaction model is required lazily inside the tests so a missing
+// module fails each interaction test individually (and the boundary tests
+// above stay green while the model is being built test-first).
+function loadInteract() {
+  return require(join(rendererDir, "interact.js"));
+}
 
 function deepFreeze(value) {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -102,4 +115,370 @@ test("layout geometry is finite and inside the model space", () => {
       assert.ok(Number.isFinite(x) && Number.isFinite(y), `edge ${e.id} has a non-finite point`);
     }
   }
+});
+
+/* ------------------------------------------------------------------------ */
+/* Interaction model (renderer/interact.js) — pure, DOM-free                 */
+/* ------------------------------------------------------------------------ */
+
+// A model bigger than the viewport: at scale 1 the pan ranges are
+// x in [-400, 0] and y in [-200, 0] for an 800x600 viewport.
+const BIG_MODEL = { sceneId: "scn:big", width: 1200, height: 800, nodes: [], edges: [] };
+const SMALL_VIEW = { width: 800, height: 600 };
+const BIG_VIEW = { width: 2400, height: 1600 };
+
+// Overlapping nodes for hit testing: el:b is drawn after el:a (topmost);
+// el:box is a container that must stay BEHIND its children.
+const hitNodes = [
+  { id: "el:a", kind: "node", title: "Alpha", key: "A1", shape: "card", tone: "cyan", x: 100, y: 100, w: 156, h: 56, tags: ["nodes", "concept"] },
+  { id: "el:b", kind: "node", title: "Beta & <b>gamma</b>", key: "B2", shape: "card", tone: "amber", x: 100, y: 100, w: 156, h: 56, tags: ["nodes", "task"] },
+  { id: "el:box", kind: "container", title: "Box", key: "", shape: "frame", tone: "cyan", x: 50, y: 50, w: 400, h: 300, tags: ["containers", "group"] },
+];
+const hitModel = { sceneId: "scn:hit", width: 1200, height: 800, nodes: hitNodes, edges: [] };
+
+function approx(tuples, expected, eps = 1e-9) {
+  assert.equal(tuples.length, expected.length);
+  for (let i = 0; i < tuples.length; i += 1) {
+    assert.ok(Math.abs(tuples[i] - expected[i]) < eps, `expected ~${expected[i]}, got ${tuples[i]}`);
+  }
+}
+
+test("viewport transforms project exactly between model and screen space", () => {
+  const I = loadInteract();
+  const vp = { x: 40, y: -20, scale: 1.5 };
+  // screen = model * scale + pan
+  const s = I.modelToScreen(vp, 10, 20);
+  assert.equal(s[0], 10 * 1.5 + 40);
+  assert.equal(s[1], 20 * 1.5 - 20);
+  // round trip
+  const back = I.screenToModel(vp, s[0], s[1]);
+  approx(back, [10, 20]);
+  // a round trip through arbitrary points is stable
+  const p = I.screenToModel(vp, ...I.modelToScreen(vp, 777.5, -333.25));
+  approx(p, [777.5, -333.25]);
+});
+
+test("pan is exact inside the clamp range, clamped at the edges, and a no-op pan returns the same state object", () => {
+  const I = loadInteract();
+  const st = I.createState();
+  // exact pan (model covers the viewport: x in [-400, 0], y in [-200, 0])
+  const moved = I.panState(st, -100, -50, BIG_MODEL, SMALL_VIEW);
+  assert.equal(moved.viewport.x, -100);
+  assert.equal(moved.viewport.y, -50);
+  assert.equal(moved.viewport.scale, 1);
+  const moved2 = I.panState(moved, 50, 20, BIG_MODEL, SMALL_VIEW);
+  assert.equal(moved2.viewport.x, -50);
+  assert.equal(moved2.viewport.y, -30);
+  // clamped: panning far beyond the edge pins to the boundary
+  const far = I.panState(st, -10000, -10000, BIG_MODEL, SMALL_VIEW);
+  assert.equal(far.viewport.x, -400);
+  assert.equal(far.viewport.y, -200);
+  // invariant: the model always covers the viewport when it is larger
+  assert.ok(far.viewport.x <= 0 && far.viewport.x + BIG_MODEL.width >= SMALL_VIEW.width);
+  assert.ok(far.viewport.y <= 0 && far.viewport.y + BIG_MODEL.height >= SMALL_VIEW.height);
+  // no-op: panning further right/down at the boundary changes nothing -> identity
+  const noop = I.panState(st, 1000, 1000, BIG_MODEL, SMALL_VIEW);
+  assert.equal(noop, st);
+});
+
+test("clampViewport centers the model when it fits inside the viewport", () => {
+  const I = loadInteract();
+  // at scale 0.5 the 1200x800 model is 600x400 -> centered in 2400x1600
+  const vp = I.clampViewport({ x: -500, y: -500, scale: 0.5 }, BIG_MODEL, BIG_VIEW);
+  assert.equal(vp.x, (2400 - 600) / 2);
+  assert.equal(vp.y, (1600 - 400) / 2);
+  assert.equal(vp.scale, 0.5);
+});
+
+test("clampViewport clamps the scale into [MIN_SCALE, MAX_SCALE] and is idempotent", () => {
+  const I = loadInteract();
+  const tooBig = I.clampViewport({ x: 0, y: 0, scale: 100 }, BIG_MODEL, BIG_VIEW);
+  assert.equal(tooBig.scale, I.MAX_SCALE);
+  const tooSmall = I.clampViewport({ x: 0, y: 0, scale: 0.01 }, BIG_MODEL, BIG_VIEW);
+  assert.equal(tooSmall.scale, I.MIN_SCALE);
+  // idempotent: clamping an already-clamped viewport is byte-identical
+  const once = I.clampViewport({ x: 9999, y: -9999, scale: 2 }, BIG_MODEL, BIG_VIEW);
+  const twice = I.clampViewport(once, BIG_MODEL, BIG_VIEW);
+  assert.equal(JSON.stringify(once), JSON.stringify(twice));
+});
+
+test("zoomToCursor preserves the model point under the cursor when clamping does not bind", () => {
+  const I = loadInteract();
+  const vp = { x: 0, y: 0, scale: 1 };
+  const cursor = [400, 300]; // screen -> model (400, 300) at scale 1
+  // zoom in to 2x: the new pan stays inside the clamp range, anchor preserved
+  const zoomed = I.zoomToCursor(vp, BIG_MODEL, SMALL_VIEW, cursor[0], cursor[1], 2);
+  assert.equal(zoomed.scale, 2);
+  approx(I.screenToModel(zoomed, cursor[0], cursor[1]), [400, 300]);
+  // the exact anchor math: pan' = cursor - modelPoint * newScale
+  assert.equal(zoomed.x, 400 - 400 * 2);
+  assert.equal(zoomed.y, 300 - 300 * 2);
+  // zoom out below fit: the centering rule takes over (documented behavior)
+  const shrunk = I.zoomToCursor(vp, BIG_MODEL, SMALL_VIEW, cursor[0], cursor[1], 0.5);
+  assert.equal(shrunk.scale, 0.5);
+  assert.equal(shrunk.x, (800 - 600) / 2);
+  assert.equal(shrunk.y, (600 - 400) / 2);
+});
+
+test("zoomBy anchors at the viewport center", () => {
+  const I = loadInteract();
+  const vp = { x: 0, y: 0, scale: 1 };
+  const z = I.zoomBy(vp, 2, BIG_MODEL, SMALL_VIEW);
+  // center anchor (400, 300) at scale 1 -> same math as zoomToCursor there
+  assert.equal(z.scale, 2);
+  assert.equal(z.x, 400 - 400 * 2);
+  assert.equal(z.y, 300 - 300 * 2);
+  approx(I.screenToModel(z, 400, 300), [400, 300]);
+});
+
+test("viewportToFit fits the model inside the viewport and centers it", () => {
+  const I = loadInteract();
+  const exact = I.viewportToFit(BIG_MODEL, { width: 600, height: 400 });
+  assert.equal(exact.scale, 0.5);
+  assert.equal(exact.x, 0);
+  assert.equal(exact.y, 0);
+  const wide = I.viewportToFit(BIG_MODEL, { width: 2400, height: 800 });
+  assert.equal(wide.scale, 1);
+  assert.equal(wide.x, (2400 - 1200) / 2);
+  assert.equal(wide.y, 0);
+});
+
+test("hitTest returns the topmost node and keeps containers behind children in either array order", () => {
+  const I = loadInteract();
+  // el:b is last among non-containers -> topmost where a and b overlap
+  assert.equal(I.hitTest(hitNodes, [150, 120]).id, "el:b");
+  // inside the container only -> the container itself is hit
+  assert.equal(I.hitTest(hitNodes, [300, 300]).id, "el:box");
+  // outside everything -> null
+  assert.equal(I.hitTest(hitNodes, [900, 700]), null);
+  assert.equal(I.hitTest([], [0, 0]), null);
+  // boundary-inclusive boxes
+  assert.equal(I.hitTest(hitNodes, [100, 100]).id, "el:b");
+  // containers stay behind children regardless of array order
+  const containerFirst = [hitNodes[2], hitNodes[0]];
+  assert.equal(I.hitTest(containerFirst, [150, 120]).id, "el:a");
+  const containerLast = [hitNodes[0], hitNodes[2]];
+  assert.equal(I.hitTest(containerLast, [150, 120]).id, "el:a");
+  // a container-only point still hits the container when it is last
+  assert.equal(I.hitTest(containerLast, [300, 300]).id, "el:box");
+});
+
+test("matchesQuery matches key, title and semantic_type case-insensitively; empty query matches all", () => {
+  const I = loadInteract();
+  const node = { id: "el:x", kind: "node", title: "Canvas core", key: "C1", shape: "card", tone: "cyan", x: 0, y: 0, w: 10, h: 10, tags: ["nodes", "component"] };
+  assert.equal(I.matchesQuery(node, "c1"), true);
+  assert.equal(I.matchesQuery(node, "C1"), true);
+  assert.equal(I.matchesQuery(node, "canvas"), true);
+  assert.equal(I.matchesQuery(node, "COMPONENT"), true);
+  assert.equal(I.matchesQuery(node, "core"), true);
+  assert.equal(I.matchesQuery(node, "  "), true); // whitespace trims to empty
+  assert.equal(I.matchesQuery(node, ""), true);
+  assert.equal(I.matchesQuery(node, null), true);
+  assert.equal(I.matchesQuery(node, "zzz"), false);
+  assert.equal(I.matchesQuery(node, "task"), false);
+});
+
+test("visibleNodes filters by query and visibleEdges respects the semantic-layer toggle and endpoint visibility", () => {
+  const I = loadInteract();
+  const model = layoutScene(scene);
+  const all = I.visibleNodes(model, { query: "" });
+  assert.deepEqual(all.map((n) => n.id), model.nodes.map((n) => n.id)); // deterministic order preserved
+  assert.deepEqual(I.visibleNodes(model, { query: "C1" }).map((n) => n.id), ["el:canvas-core"]);
+  assert.deepEqual(I.visibleNodes(model, { query: "spec" }).map((n) => n.id), ["el:odd-doc"]); // semantic_type via tags
+  const pending = I.visibleNodes(model, { query: "pending" });
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].kind, "proposal");
+  // semantic-layer toggle off hides the connection layer entirely
+  assert.deepEqual(I.visibleEdges(model, { showSemantic: false, query: "" }), []);
+  // toggle on, no query: every edge is visible
+  assert.equal(I.visibleEdges(model, { showSemantic: true, query: "" }).length, model.edges.length);
+  // an edge needs BOTH endpoints visible under the active query
+  const fixture = {
+    sceneId: "scn:fix", width: 1200, height: 800,
+    nodes: [hitNodes[0], hitNodes[1]],
+    edges: [{ id: "e1", kind: "edge", source: "el:a", target: "el:b", label: "dep", tone: "cyan", stroke: "solid", points: [[0, 0], [1, 1]] }],
+  };
+  assert.equal(I.visibleEdges(fixture, { showSemantic: true, query: "" }).length, 1);
+  assert.deepEqual(I.visibleEdges(fixture, { showSemantic: true, query: "A1" }), []); // el:b hidden
+  assert.deepEqual(I.visibleEdges(fixture, { showSemantic: false, query: "" }), []);
+});
+
+test("selection: click replaces, shift toggles add/remove, clear empties, no-ops return the same state object", () => {
+  const I = loadInteract();
+  const st = I.createState();
+  const one = I.selectNode(st, "el:a");
+  assert.deepEqual(one.selection, ["el:a"]);
+  assert.notEqual(one, st);
+  // plain re-click of the same single selection is a no-op -> identity
+  assert.equal(I.selectNode(one, "el:a"), one);
+  const two = I.selectNode(one, "el:b", { additive: true });
+  assert.deepEqual(two.selection, ["el:a", "el:b"]);
+  const toggled = I.selectNode(two, "el:a", { additive: true });
+  assert.deepEqual(toggled.selection, ["el:b"]); // shift toggles OFF
+  const readded = I.selectNode(toggled, "el:a", { additive: true });
+  assert.deepEqual(readded.selection, ["el:b", "el:a"]); // re-add appends
+  const cleared = I.clearSelection(readded);
+  assert.deepEqual(cleared.selection, []);
+  assert.equal(I.clearSelection(cleared), cleared); // already empty -> identity
+  assert.equal(I.setQuery(st, ""), st); // same query -> identity
+});
+
+test("selectAt hits visible nodes only: hit selects, miss clears, additive miss is a no-op", () => {
+  const I = loadInteract();
+  const model = layoutScene(scene);
+  const st = I.createState();
+  const selected = I.selectAt(st, model, [500, 640]); // inside el:vision
+  assert.deepEqual(selected.selection, ["el:vision"]);
+  // miss on empty space clears the selection
+  const cleared = I.selectAt(selected, model, [10, 10]);
+  assert.deepEqual(cleared.selection, []);
+  // additive miss is a no-op -> identity
+  assert.equal(I.selectAt(cleared, model, [10, 10], { additive: true }), cleared);
+  // hit testing respects the active filter: el:vision is hidden by "C1"
+  const filtered = I.setQuery(st, "C1");
+  const afterHiddenClick = I.selectAt(filtered, model, [500, 640]);
+  assert.deepEqual(afterHiddenClick.selection, []); // hidden node cannot be selected; miss clears
+  // and the visible node under the filter is selectable
+  const coreVisible = I.selectAt(filtered, model, [700, 540]); // inside el:canvas-core (637.6..793.6, 522.8..578.8)
+  assert.deepEqual(coreVisible.selection, ["el:canvas-core"]);
+});
+
+test("history: commit/undo/redo over navigation and selection, with no-op and gesture semantics", () => {
+  const I = loadInteract();
+  const s0 = I.createState();
+  const h0 = I.createHistory(s0);
+  assert.deepEqual(h0.past, []);
+  assert.deepEqual(h0.future, []);
+  assert.equal(h0.state, s0);
+  assert.equal(I.canUndo(h0), false);
+  assert.equal(I.canRedo(h0), false);
+
+  const s1 = I.panState(s0, -100, -50, BIG_MODEL, SMALL_VIEW);
+  const h1 = I.commit(h0, s1);
+  assert.equal(h1.state, s1);
+  assert.deepEqual(h1.past, [s0]);
+  assert.deepEqual(h1.future, []);
+
+  const s2 = I.selectNode(h1.state, "el:a");
+  const h2 = I.commit(h1, s2);
+  assert.equal(I.canUndo(h2), true);
+  assert.equal(I.canRedo(h2), false);
+
+  // undo walks back through navigation then selection
+  const u1 = I.undo(h2);
+  assert.equal(u1.state, s1);
+  assert.deepEqual(u1.past, [s0]);
+  assert.deepEqual(u1.future, [s2]);
+  const u2 = I.undo(u1);
+  assert.equal(u2.state, s0);
+  assert.equal(I.canUndo(u2), false);
+  assert.equal(I.undo(u2), u2); // empty past -> identity
+  const r1 = I.redo(u2);
+  assert.equal(r1.state, s1);
+  assert.deepEqual(r1.future, [s2]);
+  const r2 = I.redo(r1);
+  assert.equal(r2.state, s2);
+  assert.equal(I.canRedo(r2), false);
+  assert.equal(I.redo(r2), r2); // empty future -> identity
+
+  // committing the current state is a no-op -> identity
+  assert.equal(I.commit(h2, h2.state), h2);
+  // committing a new state clears the redo branch
+  const branched = I.commit(u1, I.selectNode(u1.state, "el:b"));
+  assert.deepEqual(branched.future, []);
+
+  // ephemeral changes (filter, layer toggle) never enter the history
+  const e = I.setEphemeral(h0, I.setQuery(s0, "x"));
+  assert.equal(e.state.query, "x");
+  assert.deepEqual(e.past, []);
+  assert.equal(I.undo(e), e);
+
+  // a gesture commits as ONE entry from its pre-state, not per intermediate step
+  const mid = I.setEphemeral(h0, I.panState(s0, -40, -20, BIG_MODEL, SMALL_VIEW));
+  const finalPan = I.panState(mid.state, -60, -30, BIG_MODEL, SMALL_VIEW);
+  const gesture = I.commit(mid, finalPan, s0);
+  assert.equal(gesture.state, finalPan);
+  assert.deepEqual(gesture.past, [s0]); // the pre-gesture state, not the mid state
+
+  // history is capped: the oldest entries are dropped, the newest kept
+  let capped = I.createHistory(I.createState());
+  for (let i = 0; i < 205; i += 1) {
+    capped = I.commit(capped, I.selectNode(capped.state, `n${i}`));
+  }
+  assert.equal(capped.past.length, I.MAX_HISTORY);
+  assert.equal(capped.state.selection[0], "n204");
+  assert.equal(capped.past[0].selection[0], "n4"); // 205 pushes minus the 5 dropped oldest
+});
+
+test("the interaction model is pure: frozen states, models and history survive every operation", () => {
+  const I = loadInteract();
+  const model = deepFreeze(structuredClone(hitModel));
+  const st = deepFreeze(I.createState());
+  const h = deepFreeze(I.createHistory(st));
+  const before = JSON.stringify({ model, st });
+
+  // every public operation runs against frozen inputs without mutating them
+  // (ESM strict mode throws on any assignment to a frozen object).
+  I.panState(st, -10, -10, model, SMALL_VIEW);
+  I.zoomState(st, 1.2, model, SMALL_VIEW);
+  I.zoomToCursorState(st, model, SMALL_VIEW, 100, 100, 2);
+  I.fitToView(st, model, SMALL_VIEW);
+  I.hitTest(model.nodes, [150, 120]);
+  I.visibleNodes(model, st);
+  I.visibleEdges(model, st);
+  I.matchesQuery(model.nodes[0], "a");
+  I.selectNode(st, "el:a", { additive: true });
+  I.clearSelection(I.selectNode(st, "el:a"));
+  I.selectAt(st, model, [150, 120], { additive: true });
+  I.setQuery(st, "q");
+  I.toggleSemanticLayer(st);
+  const committed = I.commit(h, I.panState(st, -10, -10, model, SMALL_VIEW), st);
+  I.setEphemeral(h, st);
+  I.undo(committed);
+  I.redo(I.undo(committed));
+
+  assert.equal(JSON.stringify({ model, st }), before); // inputs byte-identical afterwards
+});
+
+test("modelToSvg is deterministic: the same model produces a byte-identical standalone SVG", () => {
+  const model = layoutScene(scene);
+  const svg1 = modelToSvg(model);
+  const svg2 = modelToSvg(model);
+  assert.equal(svg1, svg2);
+  assert.equal(svg1, modelToSvg(structuredClone(model))); // same content -> same bytes
+  assert.equal(svg1, modelToSvg(model, {})); // explicit empty options == default
+
+  // standalone document markers
+  assert.ok(svg1.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.ok(svg1.includes('xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(svg1.includes(`viewBox="0 0 ${model.width} ${model.height}"`));
+  // content from the model: scene id, a key, an edge label
+  assert.ok(svg1.includes(model.sceneId));
+  assert.ok(svg1.includes(">C1<"));
+  assert.ok(svg1.includes("dependency"));
+
+  // XML escaping of hostile titles
+  const hostile = modelToSvg(hitModel);
+  assert.ok(hostile.includes("Beta &amp; &lt;b&gt;gamma&lt;/b&gt;"));
+  assert.ok(!hostile.includes("<b>gamma"));
+
+  // selection rings: only the selected variant carries the expanded ring
+  const vision = model.nodes.find((n) => n.id === "el:vision");
+  const withSel = modelToSvg(model, { selected: ["el:vision"] });
+  assert.notEqual(withSel, svg1);
+  assert.ok(withSel.includes(`x="${vision.x - 4}"`));
+  assert.ok(!svg1.includes(`x="${vision.x - 4}"`));
+
+  // invalid input is a typed error, not a crash
+  assert.throws(() => modelToSvg(null), TypeError);
+});
+
+test("keyboard navigation order is deterministic: visibleNodes keeps the model's id order", () => {
+  const I = loadInteract();
+  const model = layoutScene(scene);
+  const ids = I.visibleNodes(model, { query: "" }).map((n) => n.id);
+  assert.deepEqual(ids, [...ids].sort()); // model order is id-sorted
+  const filtered = I.visibleNodes(model, { query: "o" }).map((n) => n.id);
+  assert.deepEqual(filtered, filtered.filter((id) => ids.indexOf(id) >= 0)); // subset preserves order
+  assert.ok(filtered.length > 1); // the sample really has several 'o' matches
 });

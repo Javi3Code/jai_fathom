@@ -3,30 +3,198 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FATHOM — reference renderer demo</title>
+  <title>FATHOM — interactive reference canvas</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #050B16; }
-    body { display: flex; align-items: center; justify-content: center; }
-    canvas { display: block; border-radius: 10px; box-shadow: 0 0 80px #0E3A46; }
+    /* Navy HUD Glass tokens (design/fathom-workspace/DESIGN.md, `n` family).
+       Amber is RESERVED for action / the human gate / crystallized relations:
+       it appears on export actions and pending-proposal readouts only. */
+    :root {
+      --n-base: #0A1628;
+      --n-surface: #0D1B2E;
+      --n-well: #16213E;
+      --n-ink: #E8F1F8;
+      --n-muted: #9FB3C8;
+      --n-key: #C6D7E6;
+      --n-cyan: #22D3EE;
+      --n-cyan-dim: #67E8F9;
+      --n-glow-cyan: #0E3A46;
+      --n-amber: #F59E0B;
+      --n-amber-ink: #FCD34D;
+      --n-amber-soft: #2B1D07;
+      --n-hairline: #1E4456;
+      --n-vignette: #050B16;
+      --n-grid: #13253D;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--n-vignette); }
+    body {
+      display: flex; flex-direction: column;
+      color: var(--n-ink);
+      font: 13px system-ui, sans-serif;
+    }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding: 10px 14px;
+      background: var(--n-base);
+      border-bottom: 1px solid var(--n-hairline);
+    }
+    .brand {
+      font: 600 12px ui-monospace, monospace;
+      color: var(--n-cyan);
+      margin-right: 6px;
+      white-space: nowrap;
+    }
+    button, input {
+      font: 12px ui-monospace, monospace;
+      color: var(--n-ink);
+      background: var(--n-surface);
+      border: 1px solid var(--n-hairline);
+      border-radius: 8px;
+      padding: 6px 12px;
+    }
+    button { cursor: pointer; }
+    button:hover:not(:disabled) { border-color: var(--n-cyan); }
+    button:disabled { opacity: 0.45; cursor: default; }
+    /* action accent (amber): exports are the only amber controls */
+    button.action { color: var(--n-amber-ink); border-color: var(--n-amber); }
+    button.action:hover:not(:disabled) { background: var(--n-amber-soft); }
+    button[aria-pressed="true"] { color: var(--n-cyan); border-color: var(--n-cyan); }
+    input[type="search"] { min-width: 220px; }
+    input::placeholder { color: var(--n-muted); }
+    /* visible focus everywhere (cyan hairline ring) */
+    :focus-visible { outline: 2px solid var(--n-cyan); outline-offset: 2px; }
+    main { flex: 1; display: flex; min-height: 0; }
+    #stage-wrap { flex: 1; position: relative; min-width: 0; min-height: 0; }
+    canvas {
+      display: block; width: 100%; height: 100%;
+      cursor: grab;
+      background: var(--n-vignette);
+    }
+    canvas.grabbing { cursor: grabbing; }
+    canvas:focus-visible { outline: 2px solid var(--n-cyan); outline-offset: -2px; }
+    #status {
+      position: absolute; left: 12px; bottom: 10px;
+      font: 11px ui-monospace, monospace;
+      color: var(--n-muted);
+      background: rgba(10, 22, 40, 0.85);
+      border: 1px solid var(--n-hairline);
+      border-radius: 8px;
+      padding: 4px 10px;
+      pointer-events: none;
+      max-width: calc(100% - 24px);
+    }
+    aside {
+      width: 300px; flex: none;
+      background: var(--n-base);
+      border-left: 1px solid var(--n-hairline);
+      padding: 14px;
+      overflow-y: auto;
+    }
+    aside h2 {
+      margin: 0 0 10px;
+      font: 600 11px ui-monospace, monospace;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--n-cyan);
+    }
+    aside .hint { color: var(--n-muted); line-height: 1.5; }
+    aside h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.35; }
+    aside dl { margin: 0 0 12px; display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; }
+    aside dt { color: var(--n-muted); font: 11px ui-monospace, monospace; }
+    aside dd { margin: 0; overflow-wrap: anywhere; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+    .chip {
+      font: 10px ui-monospace, monospace;
+      color: var(--n-key);
+      border: 1px solid var(--n-hairline);
+      border-radius: 999px;
+      padding: 2px 8px;
+    }
+    .chip.gate { color: var(--n-amber-ink); border-color: var(--n-amber); background: var(--n-amber-soft); }
+    .rel {
+      border: 1px solid var(--n-hairline);
+      border-radius: 8px;
+      padding: 6px 8px;
+      margin: 0 0 6px;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .rel .kind { font: 10px ui-monospace, monospace; color: var(--n-cyan-dim); display: block; }
+    .rel.crystal { border-color: var(--n-amber); }
+    .rel.crystal .kind { color: var(--n-amber-ink); }
+    .count { font: 11px ui-monospace, monospace; color: var(--n-cyan-dim); margin: 0 0 10px; }
     #err {
-      display: none; color: #FCD34D; padding: 24px;
+      display: none; color: var(--n-amber-ink); padding: 24px;
       font: 13px ui-monospace, monospace; white-space: pre-wrap;
+    }
+    /* Motion: transitions exist only when the user allows motion. */
+    @media (prefers-reduced-motion: no-preference) {
+      button { transition: border-color 160ms ease, background-color 160ms ease; }
+    }
+    @media (max-width: 860px) {
+      main { flex-direction: column; }
+      aside { width: auto; border-left: none; border-top: 1px solid var(--n-hairline); max-height: 40%; }
     }
   </style>
 </head>
 <body>
-  <canvas id="stage"></canvas>
+  <header>
+    <span class="brand">FATHOM · reference canvas</span>
+    <input id="filter" type="search" aria-label="Filter nodes by key, title or semantic type"
+           placeholder="Filter — key / title / type" autocomplete="off">
+    <button id="btn-semantic" type="button" aria-pressed="true"
+            aria-label="Toggle the semantic layer (relations and edges)">Semantic layer</button>
+    <button id="btn-zoom-out" type="button" aria-label="Zoom out">−</button>
+    <button id="btn-zoom-in" type="button" aria-label="Zoom in">+</button>
+    <button id="btn-fit" type="button" aria-label="Fit the whole scene in view">Fit</button>
+    <button id="btn-undo" type="button" disabled aria-label="Undo the last navigation or selection">Undo</button>
+    <button id="btn-redo" type="button" disabled aria-label="Redo the last undone navigation or selection">Redo</button>
+    <button id="btn-clear" type="button" aria-label="Clear the selection">Clear selection</button>
+    <button id="btn-export-svg" type="button" class="action" aria-label="Export the current scene as SVG">Export SVG</button>
+    <button id="btn-export-png" type="button" class="action" aria-label="Export the current scene as PNG">Export PNG</button>
+  </header>
+
+  <main>
+    <div id="stage-wrap">
+      <canvas id="stage" tabindex="0" role="application"
+              aria-label="FATHOM scene canvas. Drag to pan, scroll to zoom, click a node to select it. Arrow keys move between nodes, Enter selects, Escape clears the selection, plus and minus zoom, Control or Command with Z undoes and with shift redoes."></canvas>
+      <div id="status" role="status" aria-live="polite"></div>
+    </div>
+    <aside id="inspector" aria-label="Semantic inspector">
+      <h2>Inspector</h2>
+      <div id="inspector-body"><p class="hint">Click a node, or focus the canvas and use
+        arrow keys + Enter. Shift-click adds to the selection.</p></div>
+    </aside>
+  </main>
   <pre id="err"></pre>
 
   <!-- Sample scene (generated by renderer/export-scene.mjs) + the reference
-       renderer. Classic scripts on purpose: this page must render when opened
-       directly from disk (file://), where ES module imports are CORS-blocked. -->
+       renderer + the pure interaction model. Classic scripts on purpose: this
+       page must work when opened directly from disk (file://), where ES
+       module imports are CORS-blocked. All behaviour lives in the pure,
+       DOM-free halves (render.js / interact.js); this page only wires events. -->
   <script src="./sample-scene.js"></script>
   <script src="./render.js"></script>
+  <script src="./interact.js"></script>
   <script>
     (function () {
+      "use strict";
       var canvas = document.getElementById("stage");
+      var wrap = document.getElementById("stage-wrap");
+      var statusEl = document.getElementById("status");
+      var inspectorBody = document.getElementById("inspector-body");
       var err = document.getElementById("err");
+      var filterInput = document.getElementById("filter");
+      var btnSemantic = document.getElementById("btn-semantic");
+      var btnZoomIn = document.getElementById("btn-zoom-in");
+      var btnZoomOut = document.getElementById("btn-zoom-out");
+      var btnFit = document.getElementById("btn-fit");
+      var btnUndo = document.getElementById("btn-undo");
+      var btnRedo = document.getElementById("btn-redo");
+      var btnClear = document.getElementById("btn-clear");
+      var btnExportSvg = document.getElementById("btn-export-svg");
+      var btnExportPng = document.getElementById("btn-export-png");
+
       try {
         if (!window.FATHOM_SAMPLE_SCENE) {
           throw new Error(
@@ -35,20 +203,485 @@
           );
         }
         if (!window.FathomRender) throw new Error("render.js did not load.");
+        if (!window.FathomInteract) throw new Error("interact.js did not load.");
 
-        var W = window.FathomRender.MODEL_WIDTH;
-        var H = window.FathomRender.MODEL_HEIGHT;
-        var dpr = window.devicePixelRatio || 1;
-        canvas.width = W * dpr;
-        canvas.height = H * dpr;
-        canvas.style.width = W + "px";
-        canvas.style.height = H + "px";
+        var R = window.FathomRender;
+        var I = window.FathomInteract;
         var ctx = canvas.getContext("2d");
-        ctx.scale(dpr, dpr);
 
         // The contract: scene JSON -> pure layout -> RenderModel -> paint.
-        var model = window.FathomRender.layoutScene(window.FATHOM_SAMPLE_SCENE);
-        window.FathomRender.drawScene(ctx, model);
+        var model = R.layoutScene(window.FATHOM_SAMPLE_SCENE);
+
+        // Interaction state + view-state history (navigation + selection).
+        var history = I.createHistory(I.createState());
+        var viewSize = { width: 1, height: 1 };
+        var focusIndex = -1; // index into the visible node list (keyboard nav)
+        var drag = null;     // { pre, moved, lastX, lastY, additive }
+        var zoomPre = null;  // pre-state of the in-flight wheel-zoom gesture
+        var zoomTimer = null;
+
+        function state() { return history.state; }
+
+        function setStatus(text) { statusEl.textContent = text; }
+
+        // Wheel zooms coalesce into ONE history entry (350 ms idle window);
+        // any other gesture flushes the pending zoom first.
+        function flushZoom() {
+          if (zoomTimer) { clearTimeout(zoomTimer); zoomTimer = null; }
+          if (zoomPre && zoomPre !== history.state) {
+            history = I.commit(history, history.state, zoomPre);
+          }
+          zoomPre = null;
+        }
+
+        function commitState(next) {
+          flushZoom();
+          history = I.commit(history, next);
+          sync();
+        }
+        function ephemeralState(next) {
+          history = I.setEphemeral(history, next);
+          sync();
+        }
+
+        function currentVisible() { return I.visibleNodes(model, state()); }
+
+        function clampFocus() {
+          var vis = currentVisible();
+          if (focusIndex >= vis.length) focusIndex = vis.length - 1;
+        }
+
+        function focusNode() {
+          var vis = currentVisible();
+          if (focusIndex < 0 || focusIndex >= vis.length) return null;
+          return vis[focusIndex];
+        }
+
+        function describe(node) {
+          var type = node.tags && node.tags.length > 1 ? node.tags[1] : node.kind;
+          return (node.key ? node.key + " — " : "") + node.title + " (" + type + ")";
+        }
+
+        /* ---------------------------------------------------------------- */
+        /* Painting: view model -> drawScene -> overlays (DOM layer only)   */
+        /* ---------------------------------------------------------------- */
+
+        function roundedRect(ctx, x, y, w, h, r) {
+          var rr = Math.min(r, w / 2, h / 2);
+          ctx.beginPath();
+          ctx.moveTo(x + rr, y);
+          ctx.arcTo(x + w, y, x + w, y + h, rr);
+          ctx.arcTo(x + w, y + h, x, y + h, rr);
+          ctx.arcTo(x, y + h, x, y, rr);
+          ctx.arcTo(x, y, x + w, y, rr);
+          ctx.closePath();
+        }
+
+        function ringFor(ctx, node, color, lineWidth, dashed) {
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lineWidth;
+          if (dashed) ctx.setLineDash([6, 5]);
+          roundedRect(ctx, node.x - 4, node.y - 4, node.w + 8, node.h + 8,
+            (node.shape === "ellipse" ? node.h / 2 : 10) + 4);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        function drawOverlays(ctx, visNodes, lineWidth) {
+          var s = state();
+          var focused = focusNode();
+          for (var i = 0; i < visNodes.length; i += 1) {
+            var n = visNodes[i];
+            if (s.selection.indexOf(n.id) >= 0) {
+              ringFor(ctx, n, R.PALETTE.cyan, lineWidth, false);
+            }
+            if (focused && focused.id === n.id) {
+              ringFor(ctx, n, R.PALETTE.ink, lineWidth, true);
+            }
+          }
+        }
+
+        function viewModel() {
+          var s = state();
+          return {
+            sceneId: model.sceneId,
+            width: model.width,
+            height: model.height,
+            nodes: I.visibleNodes(model, s),
+            edges: I.visibleEdges(model, s),
+          };
+        }
+
+        function draw() {
+          var dpr = window.devicePixelRatio || 1;
+          var w = Math.max(1, wrap.clientWidth);
+          var h = Math.max(1, wrap.clientHeight);
+          if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+          }
+          viewSize = { width: w, height: h };
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+
+          var vp = state().viewport;
+          ctx.save();
+          ctx.translate(vp.x, vp.y);
+          ctx.scale(vp.scale, vp.scale);
+          var vis = viewModel();
+          R.drawScene(ctx, vis); // the pure renderer paints the view model
+          drawOverlays(ctx, vis.nodes, 2 / vp.scale); // selection + focus rings
+          ctx.restore();
+        }
+
+        /* ---------------------------------------------------------------- */
+        /* Inspector: semantic readout straight from the RenderModel        */
+        /* ---------------------------------------------------------------- */
+
+        function el(tag, className, text) {
+          var e = document.createElement(tag);
+          if (className) e.className = className;
+          if (text != null) e.textContent = text;
+          return e;
+        }
+
+        function row(dl, label, value) {
+          dl.appendChild(el("dt", null, label));
+          dl.appendChild(el("dd", null, value));
+        }
+
+        function renderInspector() {
+          var s = state();
+          inspectorBody.textContent = "";
+          if (s.selection.length === 0) {
+            inspectorBody.appendChild(el("p", "hint",
+              "Click a node, or focus the canvas and use arrow keys + Enter. " +
+              "Shift-click adds to the selection."));
+            return;
+          }
+          if (s.selection.length > 1) {
+            inspectorBody.appendChild(el("p", "count", s.selection.length + " nodes selected"));
+          }
+          var byId = {};
+          for (var i = 0; i < model.nodes.length; i += 1) byId[model.nodes[i].id] = model.nodes[i];
+          var node = byId[s.selection[s.selection.length - 1]];
+          if (!node) return;
+
+          inspectorBody.appendChild(el("h3", null, node.title));
+          var dl = el("dl");
+          row(dl, "key", node.key || "—");
+          row(dl, "category", node.kind + (node.tags && node.tags[0] ? " · " + node.tags[0] : ""));
+          row(dl, "semantic type", (node.tags && node.tags[1]) || "—");
+          row(dl, "tone", node.tone === "amber" ? "amber — action / gate / crystal" :
+            node.tone === "muted" ? "muted — decided / historical" : "cyan — data");
+          if (node.kind === "proposal") {
+            var st = "pending";
+            for (var t = 0; t < node.tags.length; t += 1) {
+              if (node.tags[t] === "pending" || node.tags[t] === "accepted" ||
+                  node.tags[t] === "modified" || node.tags[t] === "rejected") st = node.tags[t];
+            }
+            row(dl, "proposal state", st.toUpperCase());
+          }
+          inspectorBody.appendChild(dl);
+
+          var chips = el("div", "chips");
+          for (var c = 0; c < (node.tags || []).length; c += 1) {
+            var isGate = node.kind === "proposal" && node.tags[c] === "pending";
+            chips.appendChild(el("span", isGate ? "chip gate" : "chip", node.tags[c]));
+          }
+          inspectorBody.appendChild(chips);
+
+          // Relations / edges touching this node, straight from the model.
+          var relTitle = el("p", "count", "relations");
+          inspectorBody.appendChild(relTitle);
+          var touched = 0;
+          for (var e2 = 0; e2 < model.edges.length; e2 += 1) {
+            var edge = model.edges[e2];
+            if (edge.source !== node.id && edge.target !== node.id) continue;
+            touched += 1;
+            var otherId = edge.source === node.id ? edge.target : edge.source;
+            var other = byId[otherId];
+            var dir = edge.source === node.id ? "→" : "←";
+            var div = el("div", edge.tone === "amber" ? "rel crystal" : "rel");
+            div.appendChild(el("span", "kind",
+              edge.label + " · " + (edge.kind === "relation" ? "typed relation" : "edge") +
+              " · " + (edge.tone === "amber" ? "crystallized" : edge.stroke === "dashed" ? "draft" : "free-form")));
+            div.appendChild(document.createTextNode(
+              dir + " " + (other ? other.title : otherId)));
+            inspectorBody.appendChild(div);
+          }
+          if (touched === 0) {
+            inspectorBody.appendChild(el("p", "hint", "No relations touch this element."));
+          }
+        }
+
+        function renderButtons() {
+          btnUndo.disabled = !I.canUndo(history);
+          btnRedo.disabled = !I.canRedo(history);
+          btnSemantic.setAttribute("aria-pressed", state().showSemantic ? "true" : "false");
+        }
+
+        function sync() {
+          clampFocus();
+          draw();
+          renderInspector();
+          renderButtons();
+        }
+
+        /* ---------------------------------------------------------------- */
+        /* Pointer: pan (drag background) + click select                    */
+        /* ---------------------------------------------------------------- */
+
+        canvas.addEventListener("pointerdown", function (e) {
+          if (e.button !== 0) return;
+          flushZoom();
+          canvas.setPointerCapture(e.pointerId);
+          canvas.classList.add("grabbing");
+          drag = {
+            pre: history.state,
+            moved: false,
+            lastX: e.clientX,
+            lastY: e.clientY,
+            additive: e.shiftKey,
+          };
+        });
+
+        canvas.addEventListener("pointermove", function (e) {
+          if (!drag) return;
+          if (!drag.moved) {
+            var dx0 = e.clientX - drag.lastX;
+            var dy0 = e.clientY - drag.lastY;
+            if (Math.hypot(dx0, dy0) > 3) drag.moved = true;
+          }
+          if (drag.moved) {
+            var dx = e.clientX - drag.lastX;
+            var dy = e.clientY - drag.lastY;
+            drag.lastX = e.clientX;
+            drag.lastY = e.clientY;
+            history = I.setEphemeral(history,
+              I.panState(history.state, dx, dy, model, viewSize));
+            draw();
+          }
+        });
+
+        function endDrag(e) {
+          if (!drag) return;
+          canvas.classList.remove("grabbing");
+          if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+          if (!drag.moved) {
+            // Click: select the topmost visible node under the pointer
+            // (shift toggles add/remove; a miss clears the selection).
+            var rect = canvas.getBoundingClientRect();
+            var point = I.screenToModel(state().viewport,
+              e.clientX - rect.left, e.clientY - rect.top);
+            var next = I.selectAt(state(), model, point, { additive: drag.additive });
+            history = I.commit(history, next);
+            if (next.selection.length > 0) {
+              var vis = currentVisible();
+              var idx = vis.map(function (n) { return n.id; })
+                .indexOf(next.selection[next.selection.length - 1]);
+              focusIndex = idx;
+              setStatus("Selected: " + describe(byIdSafe(next.selection[next.selection.length - 1])));
+            } else {
+              setStatus("Selection cleared.");
+            }
+          } else {
+            // Pan gesture: one history entry from the pre-drag state.
+            history = I.commit(history, history.state, drag.pre);
+          }
+          drag = null;
+          sync();
+        }
+        canvas.addEventListener("pointerup", endDrag);
+        canvas.addEventListener("pointercancel", endDrag);
+
+        function byIdSafe(id) {
+          for (var i = 0; i < model.nodes.length; i += 1) {
+            if (model.nodes[i].id === id) return model.nodes[i];
+          }
+          return { id: id, kind: "node", title: id, key: "", tags: [] };
+        }
+
+        /* ---------------------------------------------------------------- */
+        /* Wheel: zoom to cursor (coalesced into one history entry)         */
+        /* ---------------------------------------------------------------- */
+
+        canvas.addEventListener("wheel", function (e) {
+          e.preventDefault();
+          var rect = canvas.getBoundingClientRect();
+          var factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+          var next = I.zoomToCursorState(state(), model, viewSize,
+            e.clientX - rect.left, e.clientY - rect.top,
+            state().viewport.scale * factor);
+          if (!zoomPre) zoomPre = history.state;
+          history = I.setEphemeral(history, next);
+          if (zoomTimer) clearTimeout(zoomTimer);
+          zoomTimer = setTimeout(function () { flushZoom(); sync(); }, 350);
+          draw();
+        }, { passive: false });
+
+        /* ---------------------------------------------------------------- */
+        /* Keyboard: focusable canvas, arrows over nodes, Enter/Escape      */
+        /* ---------------------------------------------------------------- */
+
+        function focusStep(dir) {
+          var vis = currentVisible();
+          if (vis.length === 0) { focusIndex = -1; return; }
+          if (focusIndex < 0) focusIndex = dir > 0 ? 0 : vis.length - 1;
+          else focusIndex = (focusIndex + dir + vis.length) % vis.length;
+          setStatus("Focused: " + describe(focusNode()) + " — Enter to select.");
+          draw();
+        }
+
+        canvas.addEventListener("keydown", function (e) {
+          var s = state();
+          if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+            e.preventDefault(); focusStep(1);
+          } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+            e.preventDefault(); focusStep(-1);
+          } else if (e.key === "Enter") {
+            var focused = focusNode();
+            if (!focused) return;
+            e.preventDefault();
+            commitState(I.selectNode(s, focused.id, { additive: e.shiftKey }));
+            setStatus(history.state.selection.indexOf(focused.id) >= 0
+              ? "Selected: " + describe(focused)
+              : "Removed from selection: " + describe(focused));
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            commitState(I.clearSelection(s));
+            setStatus("Selection cleared.");
+          } else if (e.key === "+" || e.key === "=") {
+            e.preventDefault();
+            commitState(I.zoomState(s, 1.2, model, viewSize));
+          } else if (e.key === "-" || e.key === "_") {
+            e.preventDefault();
+            commitState(I.zoomState(s, 1 / 1.2, model, viewSize));
+          } else if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z" || e.key === "y" || e.key === "Y")) {
+            e.preventDefault();
+            var redo = e.key === "y" || e.key === "Y" || e.shiftKey;
+            flushZoom();
+            history = redo ? I.redo(history) : I.undo(history);
+            setStatus(redo ? "Redone." : "Undone.");
+            sync();
+          }
+          // Tab is NOT trapped: it leaves the canvas for the controls, as
+          // standard keyboard access requires.
+        });
+
+        /* ---------------------------------------------------------------- */
+        /* Toolbar controls                                                  */
+        /* ---------------------------------------------------------------- */
+
+        filterInput.addEventListener("input", function () {
+          ephemeralState(I.setQuery(state(), filterInput.value));
+          var vis = currentVisible();
+          setStatus(vis.length === model.nodes.length
+            ? "All " + vis.length + " nodes visible."
+            : vis.length + " of " + model.nodes.length + " nodes match \u201C" + filterInput.value + "\u201D.");
+        });
+
+        btnSemantic.addEventListener("click", function () {
+          ephemeralState(I.toggleSemanticLayer(state()));
+          setStatus(state().showSemantic
+            ? "Semantic layer on — relations and edges visible."
+            : "Semantic layer off — connections hidden.");
+        });
+
+        btnZoomIn.addEventListener("click", function () {
+          commitState(I.zoomState(state(), 1.2, model, viewSize));
+        });
+        btnZoomOut.addEventListener("click", function () {
+          commitState(I.zoomState(state(), 1 / 1.2, model, viewSize));
+        });
+        btnFit.addEventListener("click", function () {
+          commitState(I.fitToView(state(), model, viewSize));
+          setStatus("Scene fitted to view.");
+        });
+        btnUndo.addEventListener("click", function () {
+          flushZoom();
+          history = I.undo(history);
+          setStatus("Undone.");
+          sync();
+        });
+        btnRedo.addEventListener("click", function () {
+          flushZoom();
+          history = I.redo(history);
+          setStatus("Redone.");
+          sync();
+        });
+        btnClear.addEventListener("click", function () {
+          commitState(I.clearSelection(state()));
+          setStatus("Selection cleared.");
+        });
+
+        /* ---------------------------------------------------------------- */
+        /* Export: SVG (pure serialisation) + PNG (offscreen canvas)         */
+        /* ---------------------------------------------------------------- */
+
+        function sceneSlug() {
+          return String(model.sceneId).replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "scene";
+        }
+
+        function download(blob, filename) {
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          setStatus("Exported " + filename + ".");
+        }
+
+        btnExportSvg.addEventListener("click", function () {
+          flushZoom();
+          // The pure, deterministic serialisation of the RenderModel.
+          var svg = R.modelToSvg(model, { selected: state().selection });
+          download(new Blob([svg], { type: "image/svg+xml" }), "fathom-" + sceneSlug() + ".svg");
+        });
+
+        btnExportPng.addEventListener("click", function () {
+          flushZoom();
+          var scale = 2; // 2x for crisp text
+          var off = document.createElement("canvas");
+          off.width = model.width * scale;
+          off.height = model.height * scale;
+          var octx = off.getContext("2d");
+          octx.scale(scale, scale);
+          var vis = viewModel();
+          R.drawScene(octx, vis);
+          drawOverlays(octx, vis.nodes, 2);
+          off.toBlob(function (blob) {
+            if (blob) download(blob, "fathom-" + sceneSlug() + ".png");
+            else setStatus("PNG export failed in this browser.");
+          }, "image/png");
+        });
+
+        /* ---------------------------------------------------------------- */
+        /* Resize + boot                                                     */
+        /* ---------------------------------------------------------------- */
+
+        window.addEventListener("resize", function () {
+          // Re-clamp the viewport into the new viewport size (ephemeral;
+          // a zero-delta pan is exactly clampViewport at the current state).
+          ephemeralState(I.panState(state(), 0, 0, model, viewSize));
+        });
+
+        // Boot: fit the scene, announce, focus the canvas. When the model
+        // fits at the current scale the pan is centered (documented clamp
+        // rule), so tell the user to zoom in first.
+        history = I.setEphemeral(history, I.fitToView(state(), model, viewSize));
+        sync();
+        var vp0 = state().viewport;
+        var fits = model.width * vp0.scale <= viewSize.width && model.height * vp0.scale <= viewSize.height;
+        setStatus(model.nodes.length + " nodes · " + model.edges.length + " edges · " +
+          (fits
+            ? "scene fitted — scroll to zoom in, then drag to pan; click to select."
+            : "drag to pan, scroll to zoom, click to select."));
+        canvas.focus();
       } catch (e) {
         canvas.style.display = "none";
         err.style.display = "block";

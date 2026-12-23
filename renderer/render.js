@@ -20,6 +20,9 @@
  *   - Node:    require("./render.js") returns the same API (module.exports)
  * The pure half (layoutScene) never touches the DOM; drawScene takes a
  * CanvasRenderingContext2D and only calls 2D-context methods on it.
+ * modelToSvg serialises a RenderModel to a standalone SVG string (pure,
+ * deterministic) — see renderer/interact.js for the pure interaction model
+ * (pan/zoom, hit testing, selection, filter, history) that drives demo.html.
  *
  * Types: the RenderModel contract is documented with JSDoc typedefs below
  * (the contract any renderer consumes); see renderer/README.md.
@@ -485,10 +488,123 @@ function drawScene(ctx, model) {
 }
 
 /* ------------------------------------------------------------------------ */
+/* SVG export (pure serialisation of the RenderModel)                         */
+/* ------------------------------------------------------------------------ */
+
+/** Escape text for XML character data / attributes. */
+function escapeXml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * modelToSvg — serialise a RenderModel to a standalone SVG document string.
+ *
+ * PURE and DETERMINISTIC: the same model (and the same options) always
+ * produces byte-identical output — no DOM, no timestamps, no randomness;
+ * nodes/edges are emitted in the model's own sorted order. It mirrors the
+ * Canvas 2D painting of drawScene in the FATHOM language (navy base, grid,
+ * cyan data, amber crystallized relations / pending gates, dashed drafts,
+ * mono key chips) so an exported SVG reads like the canvas. `options.selected`
+ * (node ids) adds selection rings.
+ *
+ * @param {RenderModel} model
+ * @param {{selected?: string[]}} [options]
+ * @returns {string} SVG document
+ */
+function modelToSvg(model, options) {
+  if (!model || typeof model !== "object" || !Array.isArray(model.nodes) || !Array.isArray(model.edges)) {
+    throw new TypeError("modelToSvg expects a RenderModel");
+  }
+  const selected = new Set((options && options.selected) || []);
+  const L = [];
+  L.push('<?xml version="1.0" encoding="UTF-8"?>');
+  L.push(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${model.width} ${model.height}" width="${model.width}" height="${model.height}">`,
+  );
+
+  // Arrowheads per tone (edge targets).
+  L.push("<defs>");
+  L.push(
+    `<marker id="fathom-arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${PALETTE.cyan}"/></marker>`,
+  );
+  L.push(
+    `<marker id="fathom-arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${PALETTE.amber}"/></marker>`,
+  );
+  L.push("</defs>");
+
+  // Base + grid (same 48px pitch as drawGrid).
+  L.push(`<rect x="0" y="0" width="${model.width}" height="${model.height}" fill="${PALETTE.base}"/>`);
+  const grid = [];
+  for (let x = 0; x <= model.width; x += 48) grid.push(`M${x} 0V${model.height}`);
+  for (let y = 0; y <= model.height; y += 48) grid.push(`M0 ${y}H${model.width}`);
+  L.push(`<path d="${grid.join("")}" stroke="${PALETTE.grid}" stroke-width="1" fill="none"/>`);
+
+  // Edges: polyline + arrowhead + midpoint label.
+  for (const edge of model.edges) {
+    if (!edge.points || edge.points.length < 2) continue;
+    const color = toneColor(edge.tone);
+    const points = edge.points.map((p) => `${p[0]},${p[1]}`).join(" ");
+    const dash = edge.stroke === "dashed" ? ' stroke-dasharray="6 6"' : "";
+    const marker = edge.tone === "amber" ? "fathom-arrow-amber" : "fathom-arrow-cyan";
+    L.push(
+      `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="${edge.tone === "amber" ? 2 : 1.5}"${dash} marker-end="url(#${marker})"/>`,
+    );
+    const mid = edge.points[Math.floor(edge.points.length / 2)];
+    L.push(
+      `<text x="${mid[0]}" y="${mid[1] - 6}" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" fill="${edge.tone === "amber" ? PALETTE.amberInk : PALETTE.cyanDim}">${escapeXml(truncate(edge.label, 24))}</text>`,
+    );
+  }
+
+  // Nodes: body, key chip, title, proposal state chip, selection ring.
+  for (const node of model.nodes) {
+    const color = toneColor(node.tone);
+    const isPendingGate = node.kind === "proposal" && node.tone === "amber";
+    const rx = node.shape === "ellipse" ? node.h / 2 : 10;
+    const fill = node.tone === "amber" ? PALETTE.amberSoft : PALETTE.surface;
+    const dash = isPendingGate ? ' stroke-dasharray="5 4"' : "";
+    L.push(
+      `<rect x="${node.x}" y="${node.y}" width="${node.w}" height="${node.h}" rx="${rx}" fill="${fill}" stroke="${color}" stroke-width="1.5"${dash}/>`,
+    );
+    if (node.key) {
+      L.push(
+        `<text x="${node.x + 10}" y="${node.y + 16}" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="${node.tone === "amber" ? PALETTE.amberInk : PALETTE.key}">${escapeXml(node.key)}</text>`,
+      );
+    }
+    L.push(
+      `<text x="${node.x + node.w / 2}" y="${node.y + node.h / 2 + 5}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" fill="${node.tone === "muted" ? PALETTE.muted : PALETTE.ink}">${escapeXml(truncate(node.title, 20))}</text>`,
+    );
+    if (node.kind === "proposal") {
+      const state = node.tags.find((t) => t === "pending" || t === "accepted" || t === "modified" || t === "rejected") || "pending";
+      L.push(
+        `<text x="${node.x + node.w - 10}" y="${node.y + 16}" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="${node.tone === "amber" ? PALETTE.amberInk : PALETTE.muted}">${escapeXml(state.toUpperCase())}</text>`,
+      );
+    }
+    if (selected.has(node.id)) {
+      L.push(
+        `<rect x="${node.x - 4}" y="${node.y - 4}" width="${node.w + 8}" height="${node.h + 8}" rx="${rx + 4}" fill="none" stroke="${PALETTE.cyan}" stroke-width="2"/>`,
+      );
+    }
+  }
+
+  // Legend (mirrors drawLegend).
+  L.push(`<text x="16" y="24" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="${PALETTE.cyan}">FATHOM · reference renderer</text>`);
+  L.push(`<text x="16" y="40" font-family="ui-monospace, monospace" font-size="10" fill="${PALETTE.muted}">cyan — data · amber — action / crystallized · dashed — draft / pending gate</text>`);
+  L.push(`<text x="16" y="${model.height - 14}" font-family="ui-monospace, monospace" font-size="10" fill="${PALETTE.key}">${escapeXml(truncate(model.sceneId, 48))}</text>`);
+
+  L.push("</svg>");
+  return L.join("\n");
+}
+
+/* ------------------------------------------------------------------------ */
 /* Dual export: browser global (classic script) + Node (require)             */
 /* ------------------------------------------------------------------------ */
 
-const api = { layoutScene, drawScene, PALETTE, MODEL_WIDTH, MODEL_HEIGHT };
+const api = { layoutScene, drawScene, modelToSvg, PALETTE, MODEL_WIDTH, MODEL_HEIGHT };
 
 if (typeof module !== "undefined" && typeof module.exports !== "undefined") {
   module.exports = api;
