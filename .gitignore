@@ -1,6 +1,7 @@
 # Local-only: not needed for a future remote push
 docs/
 odd/
+design/
 AGENTS.md
 node_modules/
 dist/
