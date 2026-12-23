@@ -16,16 +16,18 @@ the **navigable version chain** on the command-log spine, **crystallization with
 (scene contract **0.6.0**), the **routine ledger** (recurring proposal patterns become
 draft routines promoted after two successes) and **REM compaction** (anchor-preserving
 bounded retention of the command log) —, and an
-**MCP surface** — currently a **frozen 40-tool surface** (frozen in v0.10) — so other
+**MCP surface** — currently a **frozen 41-tool surface** (the v0.10 40-tool
+surface plus the backlog-sweep T1 `_version_restore`) — so other
 agents and tools can embed the board.
 
 > **Tool-count note (surface evolution).** Every tool count in the version
 > sections below is a **historical stage count** — the size of the MCP surface
 > when that version shipped, never the current size. The surface grew
 > 21 (v0.3) → 22 (v0.4) → 23–26 (v0.6) → 27–34 (v0.8) → 35–40 (v0.9: T1 → 35,
-> T2 → 36, T3 → 37, T4 → 40) and **v0.10 froze it at 40 tools**. The current
-> frozen surface is exactly **40 tools**, pinned by an explicit count assertion
-> in `core/mcp/server.test.ts`.
+> T2 → 36, T3 → 37, T4 → 40), **v0.10 froze it at 40 tools** and the backlog
+> sweep (odd/tasks/fathom-backlog-sweep.md T1) grew it to **41** (the additive
+> `_version_restore`). The current frozen surface is exactly **41 tools**,
+> pinned by an explicit count assertion in `core/mcp/server.test.ts`.
 
 This package is also usable as a plain library: import it, build and mutate scenes with
 pure functions, manage the board, persist them through the atomic locked stores, and
@@ -69,7 +71,7 @@ carry the matching id (`ses:`/`prp:`/`clog:` grammars — `SESSION_ID_PATTERN`,
   event-pairing precedent) and the domain guard `validateProvenanceTrace`
   mirrors it (typed code `invalid_provenance_trace`).
 - **Version chain** (`_scene_history`, the surface is now **35 tools** — a
-  historical stage count at v0.9 T1; the current frozen surface is **40 tools**): a
+  historical stage count at v0.9 T1; the current frozen surface is **41 tools**): a
   read-only, bounded tool returning the navigable history of a whole scene or
   one element — every semantic element and every typed relation (category
   `relation`) with its `provenance_trace` (`null` when absent), oldest-first
@@ -99,7 +101,7 @@ constraints, and work carries declared speed classes (arXiv 2607.25076 /
 class or budget notion; T2 adds both as cheap, additive state — the scene
 schema stays `0.5.0` (no scene changes), board.json gains additive optional
 fields only, and the 35 frozen tools (historical stage counts at this point —
-the current frozen surface is **40 tools**) keep their exact shape
+the current frozen surface is **41 tools**) keep their exact shape
 (`_priority_set` is the additive **36th** tool):
 
 - **Priority class** (additive optional field, S2/S3): `priority:
@@ -159,7 +161,7 @@ patterns get promoted into typed relations **with evidence**, so the semantic
 layer accumulates audited knowledge instead of raw edges. The scene contract
 bumps to **0.6.0** with upgrade on read, and the surface gains the additive
 **37th** tool `_relation_crystallize` (the 36 frozen tools — historical stage
-counts; the current frozen surface is **40 tools** — keep their exact shape):
+counts; the current frozen surface is **41 tools** — keep their exact shape):
 
 - **Crystallization record** (additive optional field on relations, S2):
   `crystallization: { crystallized_at, evidence: [{ command_id, observed_at? }],
@@ -210,7 +212,7 @@ T1 — **anchor-preserving**, never blind truncation. The scene contract stays
 `routines[]` field (S3: stored boards stay valid) and the surface gains the
 additive **38th–40th** tools `_routine_list`, `_routine_set` and
 `_command_log_compact` (the 37 frozen tools — a historical stage count; the
-current frozen surface is **40 tools** — keep their exact shape):
+current frozen surface is **41 tools** — keep their exact shape):
 
 - **Routine record** (additive optional board field, S2/S3): `board.routines[]`
   — `{ routine_id: "rtn:<uuid>", pattern_key, state: draft|active,
@@ -250,7 +252,8 @@ current frozen surface is **40 tools** — keep their exact shape):
   the domain owns the enum). The ledger is also visible in the board document
   (`_board_get`, the additive `routines[]` field).
 - **REM compaction** (`_command_log_compact`, the 40th tool — with it the
-  surface reaches **40 tools**, the current frozen surface frozen in v0.10): the bounded
+  surface reaches **40 tools**, the v0.10 freeze; the current frozen surface
+  is **41 tools** after the backlog-sweep T1 `_version_restore`): the bounded
   retention the append-only log lacked since v0.8 T1 — keep the last `keep`
   entries (integer 1..500, default **100**) **PLUS every provenance anchor**:
   entries referenced by a crystallization `evidence[].command_id` or by a
@@ -1332,9 +1335,38 @@ Agent actions are proposals, never silent writes:
   otherwise the space's **first active branch** anchors the version; a space without any
   branch throws `missing_branch`. Invalid batch grammar throws `invalid_batch_id`; a
   duplicate `version_id` throws `duplicate_version_id`.
-- **Version restore is a documented contract, not an API yet**: restoring a version
-  restores the scene and keeps the session (it never deletes sessions). There is **no
-  restore API in v0.4** — the restore applier is planned for a later iteration (0.4+).
+- **Version restore (backlog sweep T1 — INV-17 «restaurar escena, conservar la sesión»,
+  BRD FR-19 Time Travel / FR-26 Version history)**: `restoreVersion(scenesDir, { version_id,
+  actor, label? })` → `{ scene, version, command_id? }` — the human-actor applier behind the
+  additive `_version_restore` tool (the `_routine_set` convention, never the proposal flow —
+  ADR 0005 untouched). It writes the version's stored scene snapshot (the separate
+  `<scenesDir>/version-snapshots.json` store — board.json stays small) into the space scene,
+  creates a NEW immutable version record (`parent_version_id` = the restored version id,
+  anchored to the space's active branch — created via `addBranch` when the space has none —
+  with its own snapshot), records the **pre-restore current content as a recoverable backup
+  version** (R4-002: `pre_restore_version`, labelled `Pre-restore snapshot of <versionId>`,
+  with its own snapshot, so unversioned edits stay recoverable), records the lifecycle in the
+  command log (`cmd:version-restored`, best-effort, the payload carries
+  `pre_restore_version_id`) and NEVER touches sessions («conservar la sesión»: a restore never
+  deletes sessions). **Write order (R1-001/R3-001/R4-001 — the live scene is NEVER overwritten
+  before the snapshots and the board commit succeed):** validate everything first; persist the
+  pre-restore backup snapshot; persist the restored version's own snapshot; commit BOTH version
+  records in ONE `updateBoard`; ONLY THEN `saveScene` (the live scene write is LAST). A
+  snapshot-persistence or board-commit failure leaves the live scene byte-identical (orphaned
+  snapshots are harmless — never read by a version lookup); a scene-write failure after the
+  board commit is reported with the board already committed. Validation BEFORE any filesystem
+  access: blank `actor` → `invalid_input`; `version_id` outside `VERSION_ID_PATTERN` →
+  `invalid_input`; then unknown version → `unknown_version`; a version recorded without a
+  snapshot (the pre-change era) → `version_snapshot_unavailable` (a typed error — never a
+  crash, never a silent no-op); a snapshot whose space does not match the version's — at the
+  entry level OR the embedded `scene.space_id` (R1-002) → `invalid_version_snapshot` before any
+  write. The snapshot store is `saveVersionSnapshot` / `getVersionSnapshot`
+  (`versionSnapshotsFilePath` / `VERSION_SNAPSHOT_FILE`): the batch-close version recording path
+  persists the snapshot for the version it records — the POST-DECISION scene threaded from the
+  committed decision (R4-003: never a later scene re-read a concurrent restore could overwrite),
+  and FULLY best-effort (R3-002: any snapshot failure — store-level or a domain malformation —
+  is absorbed; the committed decision and its `version_id` never turn into an error); a missing
+  store reads as no snapshots, a corrupt one surfaces `invalid_json` / `invalid_version_snapshot`.
 
 ### Candidate-set variants (ADR 0014)
 
@@ -1566,6 +1598,18 @@ are **additive optional** fields — v0.8 T3/T4, v0.9 T2 and v0.9 T4, S3: stored
 - `recordBatchVersion(board, { space_id, batch_id, actor, branch_id?, version_id? })`
   appends a batch-anchored version (pure; see «Proposal batches» above for branch
   resolution and error codes).
+- `recordRestoredVersion(board, { space_id, parent_version_id, actor, branch_id?, label?,
+  version_id? })` appends a NEW immutable restore version with `parent_version_id` = the
+  restored id (pure; the recordBatchVersion guard set — `unknown_space` / `invalid_actor` /
+  `dangling_reference` / `missing_branch` / `duplicate_version_id` — plus the
+  `VERSION_ID_PATTERN` grammar check; the resulting board is validated).
+- `restoreVersion(scenesDir, { version_id, actor, label? })` → `{ scene, version,
+  pre_restore_version?, command_id? }` is the file-level human-actor applier behind
+  `_version_restore` (backlog sweep T1, INV-17): it persists the pre-restore backup snapshot
+  (R4-002), the restored version's snapshot, commits BOTH version records in ONE `updateBoard`
+  and ONLY THEN writes the live scene (`saveScene` LAST — R1-001/R3-001/R4-001), plus
+  `cmd:version-restored` (best-effort); sessions untouched (see «Proposal batches» above for
+  the full contract, the write order and the failure semantics).
 - `consolidate(scenesDir, { space_id, proposal_id, actor, outcome, rationale? })` applies
   an `integrate` proposal in the parent scene (the only path that copies design across
   spaces, INV-04/07/12):
@@ -1681,6 +1725,16 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   means "empty log", never an error (stored boards predate it), while a
   **corrupt** one surfaces its typed error (`invalid_json` /
   `invalid_command_log`) on both read and append.
+- **Version snapshots** (frozen naming, backlog sweep T1): `<scenesDir>/version-snapshots.json`
+  — use `versionSnapshotsFilePath(scenesDir)` or `VERSION_SNAPSHOT_FILE` to compute it. A
+  **separate document from board.json** (the same storage decision as the command log: the
+  scene content a version recorded would bloat every locked board write). It holds
+  `{ schema_version, snapshots: [{ version_id, space_id, scene, captured_at }] }`, written
+  and read through the same INV-13 discipline (`saveVersionSnapshot` / `getVersionSnapshot`,
+  upsert by version_id, validate before writing). A **missing** store reads as no snapshots
+  (`undefined`), never an error; a **corrupt** one surfaces `invalid_json` /
+  `invalid_version_snapshot`. Versions recorded before the store existed carry no snapshot:
+  restoring one fails `version_snapshot_unavailable`.
 - Concurrency: a `mkdir`-based lock at `<file>.lock` serializes writers per document
   (scene files and the board share the discipline). A lock older than **30 s** is
   considered stale and reclaimed; acquisition gives up after a 10 s timeout with
@@ -1762,12 +1816,12 @@ precedence in its tool row (one-way `already_crystallized`, whole-log
   `board_not_found` MCP error (`InvalidParams`, `<code>: <message>` form) and the server
   keeps serving. No MCP tool creates the board — initialize with `createBoard`/`saveBoard`.
 
-### Tools and exact input properties (frozen, 40 tools)
+### Tools and exact input properties (frozen, 41 tools)
 
-The 37 tools of v0.8 / v0.9 T1–T3 (a historical stage count at v0.9 T3) keep
-their exact frozen shape; the three **v0.9 T4** tools (`_routine_list`,
-`_routine_set`, `_command_log_compact`) are additive (S3: the frozen surface is
-untouched) and complete the current frozen **40-tool** surface.
+The 40 tools of v0.8 / v0.9 / v0.10 (a historical stage count at v0.10) keep
+their exact frozen shape; the **backlog sweep T1** tool `_version_restore` is
+additive (S3: the frozen surface is untouched) and completes the current frozen
+**41-tool** surface.
 
 | Tool | Input properties | Result |
 | --- | --- | --- |
@@ -1811,6 +1865,7 @@ untouched) and complete the current frozen **40-tool** surface.
 | `_routine_list` | `state?` | `{ routines: [{ routine_id, pattern_key, state, success_count, created_at, promoted_at?, last_success_at? }], total }` — the **v0.9 T4 routine ledger** (the MAGMA pattern absorbed: recurring proposal patterns become draft routines promoted after two successful applications), read-only view of the additive optional board field `routines[]` (S3: a board without the field reads as empty). A routine is born `draft` on the first observed success of a pattern and promotes to `active` at the two-success threshold (`ROUTINE_PROMOTION_THRESHOLD`); the observation path is the existing proposal flow (an accepted/modified `_proposal_decide` decision observes the proposal's edit shape — `pat:relate:<rel_type body>` / `pat:create:<category>` / `pat:unrelate:any` / `pat:<change_kind>:any`). Optional `state` filter (`draft` \| `active` — the domain owns the enum, `invalid_input` otherwise). The lifecycle is recorded in the command log (`cmd:routine-promoted` / `cmd:routine-demoted`); manual promote/demote is `_routine_set`. Never mutates. |
 | `_routine_set` | `routine_id`, `state`, `actor` | `{ routine, command_id? }` — the **v0.9 T4 human-actor routine override** (the `_delegation_add` convention, never the proposal flow — the routine ledger is board state, not scene content): manually promote (`active` — stamps `promoted_at`, the `success_count` kept) or demote (`draft` — clears `promoted_at`, KEEPS the `success_count`, honest telemetry; the demotion sticks — the automatic crossing rule never re-promotes a routine above the threshold, re-activation is a fresh human decision). Validation precedence: blank `actor` → `invalid_input`; `routine_id` grammar → `invalid_input`; `state` enum → `invalid_input`; `unknown_routine`; `already_active` / `already_draft`. The lifecycle is recorded in the command log (`cmd:routine-promoted` / `cmd:routine-demoted`, actor = the actor, board-level — no `space_id`), reported as `command_id` (best-effort, the T2/T3 relation-command discipline). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Never writes scene content; routines are telemetry about the proposal→decision flow, never a bypass of it (S4). |
 | `_command_log_compact` | `keep?`, `actor` | `{ keep, removed, preserved_anchors, total_before, total_after, command_id? }` — the **v0.9 T4 REM compaction** (the bounded retention the append-only command log lacked since v0.8 T1): keep the last `keep` entries (integer **1..500**, default **100**) **PLUS every provenance anchor** — entries referenced by a crystallization `evidence[].command_id` or by a command-sourced `provenance_trace.source_id` (a `clog:<slug>` entry id keeps the exact entry; a `cmd:<slug>` kind keeps EVERY entry of that kind) — survive regardless of age/position. **Anchor-preserving retention, never blind truncation** (S4): compaction never destroys an anchor (provenance/crystallization references stay resolvable). An **explicit** operation (never an automatic sweep on write — a sweep would make the log non-deterministic); recorded as `cmd:log-compacted` (best-effort) **only when it removed something** — a no-op never appends to the log it compacts (the stored file stays byte-identical). A scene file that fails to read or validate **aborts** the compaction with its typed error (never proceed while an anchor source is unreadable). Validation: blank `actor` → `invalid_input`; `keep` bounds → `invalid_input`. `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Destructive: the removed non-anchor entries are gone irreversibly (the anchor preservation is the S4 guarantee, the removal is still irreversible). |
+| `_version_restore` | `version_id`, `actor`, `label?` | `{ scene, version, pre_restore_version?, command_id? }` — the **backlog sweep T1 version restore** (INV-17 «restaurar escena, conservar la sesión», BRD FR-19 Time Travel / FR-26): a human-actor operation (the `_routine_set` convention, never the proposal flow — ADR 0005 untouched) that writes the version's stored scene snapshot (the separate `<scenesDir>/version-snapshots.json` store — board.json stays small) into the space scene, creates a NEW immutable version (`parent_version_id` = the restored id, anchored to the space's active branch — created via `addBranch` when the space has none — with its own snapshot), records the **pre-restore current content as a recoverable backup version** (`pre_restore_version`, R4-002 — so unversioned edits stay recoverable; the command payload carries `pre_restore_version_id`) and records `cmd:version-restored` (best-effort, reported as `command_id`). **Write order (R1-001/R3-001/R4-001 — the live scene is NEVER overwritten before the snapshots and the board commit succeed):** validate first; persist the backup snapshot; persist the restored snapshot; commit BOTH version records in ONE `updateBoard`; ONLY THEN `saveScene` (the scene write is LAST — a board-write failure leaves the live scene byte-identical). Sessions are NEVER touched («conservar la sesión»). Validation BEFORE any filesystem access: blank `actor` → `invalid_input`; `version_id` outside `VERSION_ID_PATTERN` → `invalid_input`; then unknown version → `unknown_version`; a version recorded without a snapshot → `version_snapshot_unavailable`; a snapshot whose space mismatches the version's (entry level or embedded `scene.space_id`, R1-002) → `invalid_version_snapshot` before any write. **Destructive** (R1-003): the restore overwrites the live scene (the overwritten content is preserved as the recoverable `pre_restore_version` backup). |
 
 **Contract hints (annotations, ADR 0012)**: every tool declares `annotations` in
 `tools/list` — `readOnlyHint`, `destructiveHint`, `openWorldHint` — so MCP clients can tell
@@ -1820,12 +1875,14 @@ reads apart from writes and destructive operations before execution. Read-only t
 `_routine_list`) carry `readOnlyHint: true` — `_key_resolve` is verified pure (`resolveKey`
 and `aliasesFor` only read the scene, so its read-only hint is sound); every other tool
 mutates board or scene state (`readOnlyHint: false`), including `_context_build` (the built
-context is recorded on the board); `_adapter_remove`, `_delegation_remove` and `_command_log_compact`
-are the destructive tools (`destructiveHint: true` — the first two remove board entries
-irreversibly, past sessions keep their snapshot, INV-09; `_command_log_compact` removes the
-non-anchor command-log entries irreversibly — the anchor-preserving retention is the S4
-guarantee, the removal is still irreversible). All are `openWorldHint: false` (local scenes
-and board only).
+context is recorded on the board); `_adapter_remove`, `_delegation_remove`, `_command_log_compact`
+and (backlog sweep T1, R1-003) `_version_restore` are the destructive tools
+(`destructiveHint: true` — the first two remove board entries irreversibly, past sessions keep
+their snapshot, INV-09; `_command_log_compact` removes the non-anchor command-log entries
+irreversibly — the anchor-preserving retention is the S4 guarantee, the removal is still
+irreversible; `_version_restore` overwrites the live scene with the version's snapshot, though
+the overwritten content is preserved as a recoverable `pre_restore_version` backup, R4-002).
+All are `openWorldHint: false` (local scenes and board only).
 Hints are hints: the proposal → human-decision discipline (ADR 0005) stays the real gate
 for mutations.
 
@@ -1855,6 +1912,19 @@ decision is applied — a domain invariant error aborts the call before anything
 so a failed precondition can never leave a persisted decision reported as an error. Only
 `FathomStoreError` (board missing, lock contention) is absorbed as best-effort; **domain
 invariant errors propagate** as typed tool errors instead of being silently swallowed.
+**Backlog sweep T1 (INV-17)**: the version recording also persists the version's content
+snapshot in the separate `<scenesDir>/version-snapshots.json` store (the post-decision scene —
+board.json stays small). The snapshot is the POST-DECISION scene **threaded from the committed
+decision** (R4-003 — never a later scene re-read, which a concurrent `_version_restore`
+committing between the version record and the snapshot persistence could overwrite with
+restored content), and the snapshot step is **FULLY best-effort** (R3-002): ANY failure — a
+store-level failure (missing/corrupt-JSON store, lock contention) OR a domain malformation of
+the snapshot document (`invalid_version_snapshot`) — is absorbed; the committed decision and its
+reported `version_id` never turn into an error (the version then carries no snapshot and a later
+restore of it fails `version_snapshot_unavailable`). This is scoped to the snapshot step only —
+the board version recording itself still absorbs only `FathomStoreError` (a domain invariant
+regression propagates). Restore itself is `_version_restore` / `restoreVersion` (see «Proposal
+batches» and «Spaces, branches, versions and consolidation» above).
 
 `_space_create` and `_space_derive` both create the scene file **exclusively** (O_EXCL — `wx`):
 an existing (or concurrently created) file at the target id is rejected (`scene_exists`) and never
@@ -1901,7 +1971,8 @@ Three error shapes, by origin:
    `duplicate_command_id`, `invalid_command_log`, `invalid_json`, the v0.9 codes
    `invalid_provenance_trace`, `unknown_command_id`,
    `invalid_crystallization_evidence`, `already_crystallized`, `unknown_routine`,
-   `already_active`, `already_draft` and
+   `already_active`, `already_draft`, the backlog-sweep T1 codes
+   `unknown_version`, `version_snapshot_unavailable`, `invalid_version_snapshot` and
    `internal` (unexpected failures).
 2. **Enum/protocol violations** (a tool argument outside its frozen zod schema — e.g. a
    non-numeric `limit`, an argument outside a frozen enum — or a malformed protocol call)
@@ -1918,9 +1989,6 @@ Discovery document: [`agent-card.json`](./agent-card.json) (A2A-style Agent Card
 
 ## Out of scope (explicit, v0.3–v0.4)
 
-- **Version restore API**: restoring a version is a documented contract (restores the
-  scene, keeps the session), but there is **no restore API in v0.4** — planned for a later
-  iteration (0.4+).
 - Key uniqueness per lineage across spaces (OQ-03) and the remaining open questions.
 - Audio module (ADR 0006), renderer/canvas engine and the performance gate (ADR 0007
   spike 0), installed UI (ADR 0015 interaction contract is designed in T11, not built).

@@ -147,6 +147,32 @@
  * while an anchor source is unreadable). The 37 existing MCP tools keep
  * their exact frozen shape; no model calls, cheap state, the ADR 0005
  * discipline untouched (S4).
+ *
+ * Backlog sweep T1 (odd/tasks/fathom-backlog-sweep.md S2 B1, contract still
+ * 0.3.0, scene contract still 0.6.0) adds the version-restore API
+ * (`core/src/versions.ts`): the deferred INV-17 «restaurar escena, conservar
+ * la sesión» (BRD FR-19 Time Travel / FR-26 Version history). The scene
+ * content a version recorded lives in a SEPARATE snapshot store
+ * (`<scenesDir>/version-snapshots.json`, `VERSION_SNAPSHOT_FILE` — the
+ * command-log storage rationale: board.json stays small) written and read
+ * through the INV-13 discipline (`saveVersionSnapshot`/`getVersionSnapshot`);
+ * `recordRestoredVersion` is the pure board mutator appending a NEW immutable
+ * version record with `parent_version_id` = the restored id; `restoreVersion`
+ * is the human-actor applier behind the additive `_version_restore` tool (the
+ * 41st — the _routine_set convention, never a silent agent write, ADR 0005
+ * untouched): it validates actor and the version-id grammar (VERSION_ID_
+ * PATTERN) before any filesystem access, writes the snapshot content into the
+ * space scene under the scene lock, stores the new version's own snapshot,
+ * records the new version (anchored to the space's active branch — created
+ * when the space has none) and records `cmd:version-restored` best-effort.
+ * Sessions are NEVER touched («conservar la sesión»). The batch-close version
+ * recording path (the MCP `_proposal_decide` helper) persists the content
+ * snapshot for the version it records (best-effort, like the version itself).
+ * A version recorded without a snapshot (the pre-change era) fails
+ * `version_snapshot_unavailable`; an unknown id fails `unknown_version`. S2/S3:
+ * board.json gains no new field (the new version record is an existing
+ * versions[] entry using the existing parent_version_id field); the frozen 40
+ * tools keep their exact shape.
  */
 
 // Schema validation (scene + board)
@@ -302,6 +328,28 @@ export {
   type ConsolidateInput,
   type ConsolidateResult,
 } from "./spaces.js";
+
+// Version restore (backlog sweep T1, odd/tasks/fathom-backlog-sweep.md S2 B1):
+// the deferred INV-17 «restaurar escena, conservar la sesión» — the separate
+// snapshot store (`<scenesDir>/version-snapshots.json`, outside board.json —
+// the command-log storage rationale), the pure restore-version mutator and
+// the human-actor restore applier behind the additive `_version_restore` tool
+// (the 41st, the _routine_set convention — never a silent agent write, ADR
+// 0005 untouched). Sessions are never touched; a version recorded without a
+// snapshot fails `version_snapshot_unavailable` (never a crash, never a silent
+// no-op). The lifecycle is recorded as `cmd:version-restored` (best-effort).
+export {
+  VERSION_SNAPSHOT_FILE,
+  versionSnapshotsFilePath,
+  saveVersionSnapshot,
+  getVersionSnapshot,
+  recordRestoredVersion,
+  restoreVersion,
+  type SaveVersionSnapshotInput,
+  type RecordRestoredVersionInput,
+  type RestoreVersionInput,
+  type RestoreVersionResult,
+} from "./versions.js";
 
 // Harness adapter sessions, agent contexts, results (ADR 0011) and the
 // question/answer channel (ADR 0014)
@@ -504,6 +552,7 @@ export {
   VISUAL_SHAPES,
   CHANGE_KINDS,
   BATCH_ID_PATTERN,
+  VERSION_ID_PATTERN,
   RELATION_TYPE_PATTERN,
   RELATION_ID_PATTERN,
   CRYSTALLIZATION_STATES,
@@ -551,6 +600,7 @@ export {
   type BranchStatus,
   type BranchVerdict,
   type SpaceVersion,
+  type VersionSnapshotEntry,
   type HarnessAdapter,
   type AdapterKind,
   type WorkSession,

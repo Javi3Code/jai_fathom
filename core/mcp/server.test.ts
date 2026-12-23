@@ -98,6 +98,16 @@
  * decision output shape is unchanged) and a promotion is recorded in the
  * command log (`cmd:routine-promoted`, the T1 `cmd:` grammar). The 37
  * existing tools keep their exact frozen shape.
+ * Backlog sweep T1 (odd/tasks/fathom-backlog-sweep.md, S2 B1 — INV-17
+ * «restaurar escena, conservar la sesión», BRD FR-19 Time Travel / FR-26):
+ * the deferred version-restore API ships — the additive `_version_restore`
+ * human-actor tool (the 41st) restores a version's stored scene snapshot
+ * (a separate document, `<scenesDir>/version-snapshots.json`, outside
+ * board.json) into the space scene and records a NEW version with parent
+ * lineage; the batch-close version recording path persists the content
+ * snapshot for the version it records (best-effort, like the version
+ * itself). The frozen 40-tool surface keeps its exact shape; the scene
+ * contract stays 0.6.0 and board.json gains no new field.
  *
  * The server runs over the SDK's in-memory transport against a temp scenesDir.
  */
@@ -416,6 +426,7 @@ const FROZEN_TOOLS = [
   "_session_variants",
   "_space_create",
   "_space_derive",
+  "_version_restore",
 ] as const;
 
 /** Frozen input shapes: exact property sets per tool (v0.3 surface). */
@@ -476,6 +487,7 @@ const FROZEN_INPUT_PROPERTIES: Record<string, string[]> = {
   _result_decide: ["result_id", "outcome", "actor", "rationale"],
   _routine_list: ["state"],
   _routine_set: ["routine_id", "state", "actor"],
+  _version_restore: ["version_id", "actor", "label"],
   _adapter_add: [
     "adapter_id",
     "kind",
@@ -497,6 +509,9 @@ const FROZEN_INPUT_PROPERTIES: Record<string, string[]> = {
  * v0.9 T4: `_command_log_compact` joins the destructive class (it removes
  * non-anchor log entries irreversibly — the anchor-preserving retention is
  * the S4 guarantee, the removal is still irreversible).
+ * Backlog sweep T1 (R1-003): `_version_restore` joins the destructive class
+ * (the restore overwrites the live scene, though it preserves a recoverable
+ * `pre_restore_version` backup of the overwritten content).
  */
 const FROZEN_ANNOTATIONS: Record<
   string,
@@ -540,6 +555,7 @@ const FROZEN_ANNOTATIONS: Record<
   _result_decide: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   _routine_list: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   _routine_set: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  _version_restore: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   _adapter_add: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   _adapter_remove: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 };
@@ -733,13 +749,13 @@ afterAll(async () => {
 });
 
 describe("frozen tool surface", () => {
-  it("the frozen surface is exactly 40 tools (explicit count pin — the 35/36/37 counts in the docs are historical per-version stage counts, not the current surface)", async () => {
-    expect(FROZEN_TOOLS).toHaveLength(40);
+  it("the frozen surface is exactly 41 tools (explicit count pin — the 35/36/37/40 counts in the docs are historical per-version stage counts, not the current surface)", async () => {
+    expect(FROZEN_TOOLS).toHaveLength(41);
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(40);
+    expect(tools).toHaveLength(41);
   });
 
-  it("tools/list exposes exactly the frozen tool set (the 22 frozen tools plus the v0.6 _inbox_list, _session_steer, _session_variants and _board_pulse, the v0.8 _command_log and _relation_list, the v0.8 T3 _delegation_add, _delegation_remove, _handoff_propose and _handoff_decide, the v0.9 T1 _scene_history, the v0.9 T2 _priority_set, the v0.9 T3 _relation_crystallize and the v0.9 T4 _routine_list, _routine_set and _command_log_compact) with the frozen input shapes", async () => {
+  it("tools/list exposes exactly the frozen tool set (the 22 frozen tools plus the v0.6 _inbox_list, _session_steer, _session_variants and _board_pulse, the v0.8 _command_log and _relation_list, the v0.8 T3 _delegation_add, _delegation_remove, _handoff_propose and _handoff_decide, the v0.9 T1 _scene_history, the v0.9 T2 _priority_set, the v0.9 T3 _relation_crystallize, the v0.9 T4 _routine_list, _routine_set and _command_log_compact and the backlog-sweep T1 _version_restore) with the frozen input shapes", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...FROZEN_TOOLS].sort());
     expect(tools).toHaveLength(FROZEN_TOOLS.length);
@@ -8438,5 +8454,52 @@ describe("v0.9 T4 REM compaction (_command_log_compact)", () => {
       expect(result.isError, `keep=${keep} must error`).toBe(true);
       expect(textOf(result)).toContain("invalid_input");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Backlog sweep T1 (odd/tasks/fathom-backlog-sweep.md, S2 B1 — INV-17
+// «restaurar escena, conservar la sesión»): the additive `_version_restore`
+// human-actor tool joins the frozen surface (41 tools). Boundary validations
+// run BEFORE any filesystem access (the command-log actor convention + the
+// VERSION_ID_PATTERN grammar): a blank `actor` errors `invalid_input` first
+// (never `unknown_version`), a malformed `version_id` errors `invalid_input`
+// (never `unknown_version`). The end-to-end restore behaviour (scene content,
+// parent lineage, sessions preserved, command log) is pinned in
+// test/contract/v022-version-restore.test.ts.
+// ---------------------------------------------------------------------------
+
+describe("_version_restore (backlog sweep T1: the deferred version-restore API)", () => {
+  it("a blank actor errors invalid_input before any lookup (never unknown_version)", async () => {
+    for (const actor of ["", "   "]) {
+      const result = await call("_version_restore", {
+        version_id: "ver:00000000-0000-4000-8000-00000000dead",
+        actor,
+      });
+      expect(result.isError, `actor=${JSON.stringify(actor)} must error`).toBe(true);
+      expect(textOf(result)).toContain("invalid_input");
+      expect(textOf(result)).not.toContain("unknown_version");
+    }
+  });
+
+  it("a malformed version_id errors invalid_input before any lookup (never unknown_version)", async () => {
+    for (const version_id of ["nope", "ver:", "ver:ok!", "btc:batch-x", "VER:abc", "ver:UPPER"]) {
+      const result = await call("_version_restore", { version_id, actor: "operator" });
+      expect(result.isError, `version_id=${JSON.stringify(version_id)} must error`).toBe(true);
+      expect(textOf(result)).toContain("invalid_input");
+      expect(textOf(result)).not.toContain("unknown_version");
+    }
+  });
+
+  it("a well-formed but unknown version errors unknown_version (validation passed, lookup ran)", async () => {
+    const result = await call("_version_restore", {
+      version_id: "ver:00000000-0000-4000-8000-00000000dead",
+      actor: "operator",
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("unknown_version");
+    // The server keeps serving after the errors.
+    const { tools } = await client.listTools();
+    expect(tools).toHaveLength(FROZEN_TOOLS.length);
   });
 });

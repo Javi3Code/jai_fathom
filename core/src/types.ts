@@ -394,6 +394,17 @@ export const DELEGATION_LINK_ID_PATTERN = /^dlg:[a-z0-9][a-z0-9_-]*$/;
 export const HANDOFF_ID_PATTERN = /^hnd:[a-z0-9][a-z0-9_-]*$/;
 
 /**
+ * Version record id grammar (backlog sweep T1, odd/tasks/fathom-backlog-sweep.md):
+ * `ver:<slug-body>` — the same body grammar as the other board record ids,
+ * under its own prefix. Versions are generated `ver:<uuid>` (recordBatchVersion)
+ * and a caller may provide an explicit id (must be free in the board); the
+ * grammar is the single source for the domain validation and the MCP boundary
+ * pre-check of `_version_restore` (invalid grammar → `invalid_input` before any
+ * filesystem access).
+ */
+export const VERSION_ID_PATTERN = /^ver:[a-z0-9][a-z0-9_-]*$/;
+
+/**
  * Org chart endpoint grammar (v0.8 T3): a delegation link or handoff endpoint
  * is a harness adapter (`adp:<slug>`) or a work session (`ses:<slug>`) — the
  * two org chart member kinds. The prefix decides which collection the
@@ -766,12 +777,37 @@ export interface SpaceVersion {
   version_id: string;
   space_id: string;
   branch_id: string;
+  /**
+   * The version this one continues (backlog sweep T1): a restore record
+   * carries the restored version's id — the version chain stays acyclic and
+   * same-space (assertBoardIntegrity). Batch-anchored versions carry no
+   * parent.
+   */
   parent_version_id?: string;
   author: string;
   timestamp: string;
   label?: string;
   /** Proposal batch the version is anchored to (ADR 0013). */
   batch_id?: string;
+}
+
+/**
+ * Version content snapshot (backlog sweep T1, INV-17): the scene content a
+ * version recorded lives in the SEPARATE snapshot store
+ * (`<scenesDir>/version-snapshots.json`, VERSION_SNAPSHOT_FILE — the
+ * command-log storage rationale: board.json stays small), never as a board
+ * field. `restoreVersion` writes the snapshot content back into the space
+ * scene and records a NEW version (parent_version_id = the restored id);
+ * a version recorded without a snapshot (the pre-change era) fails
+ * `version_snapshot_unavailable` — never a crash, never a silent no-op.
+ */
+export interface VersionSnapshotEntry {
+  version_id: string;
+  space_id: string;
+  /** The stored scene content (schema 0.6.0, validated before the write). */
+  scene: Scene;
+  /** ISO date-time the snapshot was stored. */
+  captured_at: string;
 }
 
 /** Connection classes of a harness adapter (ADR 0011; MVP choice is OQ-08). */

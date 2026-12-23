@@ -1,6 +1,6 @@
 {
   "name": "FATHOM Core",
-  "description": "FATHOM semantic core: the configurable piece of FATHOM, the intelligent thinking space. Exposes a two-layer scene JSON contract (visual layer + semantic layer with seven categories), stable element keys, agent actions as proposals with human approval — groupable into proposal batches and candidate-set variants, with comment -> proposal —, a board document with primary space registration (v0.4), hierarchical exploration spaces, branches, batch-anchored versions, harness adapter sessions with a question/answer channel, bounded semantic agent contexts and results, the v0.6 additions — the agent inbox decision queue, mid-run steering, candidate-variant requests and a live draft-vs-applied control surface (additive board fields only; the MCP surface grows from 22 to 26 tools) —, the v0.8 additions — the append-only typed command log with its read-only replay tool, the typed relation layer (scene contract 0.4.0), the agent org chart (delegation links and handoffs) and the tiered event channel (additive board fields; the MCP surface grows from 26 to 34 tools) —, the v0.9 additions — the per-element provenance record and the navigable version chain on the command-log spine (scene contract 0.5.0), the scheduler with priority classes and age-based budget, crystallization with evidence (scene contract 0.6.0) and the routine ledger with REM command-log compaction (additive board fields; the MCP surface grows from 34 to 40 tools) — and an MCP surface for embedding into other agents and tools.",
+  "description": "FATHOM semantic core: the configurable piece of FATHOM, the intelligent thinking space. Exposes a two-layer scene JSON contract (visual layer + semantic layer with seven categories), stable element keys, agent actions as proposals with human approval — groupable into proposal batches and candidate-set variants, with comment -> proposal —, a board document with primary space registration (v0.4), hierarchical exploration spaces, branches, batch-anchored versions, harness adapter sessions with a question/answer channel, bounded semantic agent contexts and results, the v0.6 additions — the agent inbox decision queue, mid-run steering, candidate-variant requests and a live draft-vs-applied control surface (additive board fields only; the MCP surface grows from 22 to 26 tools) —, the v0.8 additions — the append-only typed command log with its read-only replay tool, the typed relation layer (scene contract 0.4.0), the agent org chart (delegation links and handoffs) and the tiered event channel (additive board fields; the MCP surface grows from 26 to 34 tools) —, the v0.9 additions — the per-element provenance record and the navigable version chain on the command-log spine (scene contract 0.5.0), the scheduler with priority classes and age-based budget, crystallization with evidence (scene contract 0.6.0) and the routine ledger with REM command-log compaction (additive board fields; the MCP surface grows from 34 to 40 tools) —, the backlog-sweep addition (odd/tasks/fathom-backlog-sweep.md T1) — the version-restore API (INV-17 «restaurar escena, conservar la sesión», BRD FR-19 Time Travel / FR-26): per-version scene snapshots in a separate store (`version-snapshots.json`, outside board.json) and the additive `_version_restore` human-actor tool (the MCP surface grows from 40 to 41 tools) — and an MCP surface for embedding into other agents and tools.",
   "version": "0.6.0",
   "schema_version": "0.6.0",
   "protocols": {
@@ -52,7 +52,8 @@
         "_relation_crystallize",
         "_routine_list",
         "_routine_set",
-        "_command_log_compact"
+        "_command_log_compact",
+        "_version_restore"
       ],
       "tool_inputs": {
         "_scene_get": ["space_id"],
@@ -120,7 +121,8 @@
         "_relation_crystallize": ["space_id", "relation_id", "evidence", "actor"],
         "_routine_list": ["state"],
         "_routine_set": ["routine_id", "state", "actor"],
-        "_command_log_compact": ["keep", "actor"]
+        "_command_log_compact": ["keep", "actor"],
+        "_version_restore": ["version_id", "actor", "label"]
       },
       "tool_annotations": {
         "_scene_get": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
@@ -162,7 +164,8 @@
         "_relation_crystallize": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
         "_routine_list": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
         "_routine_set": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
-        "_command_log_compact": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
+        "_command_log_compact": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false },
+        "_version_restore": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
       }
     }
   },
@@ -406,6 +409,12 @@
       "name": "Compact the command log (REM)",
       "description": "Compact the append-only command log with anchor-preserving bounded retention (v0.9 T4 REM — the bounded retention the log lacked since v0.8 T1): keep the last keep entries (integer 1..500, default 100) PLUS every provenance anchor — entries referenced by a crystallization evidence[].command_id or by a command-sourced provenance_trace.source_id (a clog:<slug> entry id keeps the exact entry; a cmd:<slug> kind keeps EVERY entry of that kind) — survive regardless of age/position. Anchor-preserving retention, never blind truncation (S4): compaction never destroys an anchor (provenance/crystallization references stay resolvable). An EXPLICIT operation (never an automatic sweep on write — a sweep would make the log non-deterministic); recorded as cmd:log-compacted (best-effort) ONLY when it removed something — a no-op never appends to the log it compacts (the stored file stays byte-identical). A scene file that fails to read or validate ABORTS the compaction with its typed error (never proceed while an anchor source is unreadable). Validation: blank actor → invalid_input; keep bounds → invalid_input. Destructive: the removed non-anchor entries are gone irreversibly (the anchor preservation is the S4 guarantee, the removal is still irreversible). actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation).",
       "tool": "_command_log_compact"
+    },
+    {
+      "id": "version-restore",
+      "name": "Restore a version",
+      "description": "Restore a board version of a space (backlog sweep T1 — the deferred version-restore API, INV-17 «restaurar escena, conservar la sesión», BRD FR-19 Time Travel / FR-26 Version history): a HUMAN-ACTOR operation (the _routine_set convention, never the proposal flow — ADR 0005 untouched). Writes the version's stored scene snapshot (the separate <scenesDir>/version-snapshots.json store — board.json stays small) into the space scene atomically under the scene lock (validate-before-write, INV-13), creates a NEW immutable version record (parent_version_id = the restored version id, anchored to the space's active branch — created via addBranch when the space has none, so missing_branch never leaks — with its own snapshot) and records the lifecycle in the command log (cmd:version-restored, actor = the actor, space-scoped), reported as command_id (best-effort, the T2/T3 relation-command discipline). Sessions are NEVER touched («conservar la sesión»: a restore never deletes sessions). Validation precedence — BEFORE any filesystem access: blank actor → invalid_input (the command-log actor convention); version_id outside the grammar ^ver:[a-z0-9][a-z0-9_-]*$ → invalid_input; then the lookups: unknown version → unknown_version; a version recorded without a snapshot (the pre-change era) → version_snapshot_unavailable (a typed error, never a crash, never a silent no-op). The batch-close version recording path persists the content snapshot for the version it records (best-effort, like the version itself). actor must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Never a silent agent write: restoring is a human decision over the version chain.",
+      "tool": "_version_restore"
     }
   ]
 }

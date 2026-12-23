@@ -288,6 +288,25 @@
  * `cmd:log-compacted`, recorded only when something was removed). The 37
  * existing tools keep their exact frozen shape; no model calls, cheap state,
  * the ADR 0005 discipline untouched (S4).
+ *
+ * Backlog sweep T1 (odd/tasks/fathom-backlog-sweep.md S2 B1, contract still
+ * 0.3.0, scene contract still 0.6.0) ships the deferred version-restore API
+ * (INV-17 «restaurar escena, conservar la sesión», BRD FR-19 Time Travel /
+ * FR-26 Version history): `_version_restore` (the 41st tool) is the
+ * human-actor restore operation (the `_routine_set` convention — never a
+ * silent agent write, ADR 0005 untouched): it validates `actor` (blank ->
+ * `invalid_input`, before any filesystem access) and the `version_id` grammar
+ * (`VERSION_ID_PATTERN`), then `restoreVersion` writes the version's stored
+ * scene snapshot (the separate `<scenesDir>/version-snapshots.json` store —
+ * board.json stays small) into the space scene under the scene lock, records
+ * a NEW immutable version (parent_version_id = the restored id, anchored to
+ * the space's active branch, with its own snapshot) and records
+ * `cmd:version-restored` (best-effort). Sessions are NEVER touched («conservar
+ * la sesión»). A version recorded without a snapshot (the pre-change era)
+ * fails `version_snapshot_unavailable`; an unknown id fails `unknown_version`.
+ * The batch-close version recording path (`recordBatchVersionForDecidedBatch`)
+ * persists the content snapshot for the version it records (best-effort, like
+ * the version itself). The 40 existing tools keep their exact frozen shape.
  */
 import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, relative } from "node:path";
@@ -328,6 +347,7 @@ import {
   VARIANTS_COUNT_MAX,
   VARIANTS_COUNT_MIN,
   VARIANTS_COUNT_DEFAULT,
+  VERSION_ID_PATTERN,
   addAdapter,
   addBranch,
   addDelegationLink,
@@ -371,7 +391,9 @@ import {
   removeDelegationLink,
   requestSessionVariants,
   resolveKey,
+  restoreVersion,
   routinePatternKeyForProposal,
+  saveVersionSnapshot,
   sceneFilePath,
   sessionProvenanceTrace,
   setBranchVerdict,
@@ -445,6 +467,13 @@ const BATCH_ID_GRAMMAR = BATCH_ID_PATTERN.source;
 const COMMAND_KIND_GRAMMAR = COMMAND_KIND_PATTERN.source;
 
 /**
+ * Version id grammar prose, derived from the single-source constant
+ * (backlog sweep T1): tool descriptions and messages never duplicate the
+ * literal grammar.
+ */
+const VERSION_ID_GRAMMAR = VERSION_ID_PATTERN.source;
+
+/**
  * Event kind grammar prose, derived from the single-source constant (v0.8
  * T4): tool descriptions and messages never duplicate the literal grammar.
  */
@@ -459,9 +488,12 @@ const SEARCH_LIMIT_MAX = 500;
  * MCP ToolAnnotations carried in tools/list so clients can tell reads, writes
  * and destructive operations apart before execution. Read-only tools are
  * `readOnlyHint: true`; every mutator — including `_context_build`, which
- * records the built context on the board — is `readOnlyHint: false`;
- * `_adapter_remove` is the one destructive tool (`destructiveHint: true`).
- * Nothing here talks to the open world (`openWorldHint: false` throughout).
+ * records the built context on the board — is `readOnlyHint: false`; the
+ * destructive class (`destructiveHint: true`) is `_adapter_remove`,
+ * `_command_log_compact`, `_delegation_remove` and (backlog sweep T1, R1-003)
+ * `_version_restore`, which overwrites the live scene (preserving a recoverable
+ * `pre_restore_version` backup). Nothing here talks to the open world
+ * (`openWorldHint: false` throughout).
  * Hints are hints: the proposal → human-decision discipline (ADR 0005) stays
  * the real gate for scene and board mutations.
  */
@@ -1158,11 +1190,20 @@ export function createFathomMcpServer(
    * checked up front, domain invariant errors (`FathomIntegrityError`,
    * `FathomProposalError`) cannot reach a committed decision and propagate as
    * tool errors instead of being silently swallowed.
+   *
+   * Backlog sweep T1 (odd/tasks/fathom-backlog-sweep.md S2 B1, INV-17): the
+   * version's content snapshot is persisted in the same best-effort step —
+   * the post-decision scene is the snapshot content, stored in the separate
+   * `<scenesDir>/version-snapshots.json` store (board.json stays small). A
+   * snapshot failure never fails the decision (the version is already
+   * recorded); the version then carries no snapshot and a later restore fails
+   * `version_snapshot_unavailable` (the documented pre-change-era behaviour).
    */
   async function recordBatchVersionForDecidedBatch(
     spaceId: string,
     batchId: string,
     actor: string,
+    postDecisionScene: Scene,
   ): Promise<string | undefined> {
     try {
       let versionId: string | undefined;
@@ -1202,6 +1243,32 @@ export function createFathomMcpServer(
         versionId = created[0].version_id;
         return next;
       });
+      if (versionId !== undefined) {
+        // Backlog sweep T1 (INV-17) + R4-003: persist the content snapshot for
+        // the version this call recorded. The scene is the POST-DECISION scene
+        // threaded from the committed decision — NOT a later getScene re-read,
+        // which a concurrent _version_restore committing in this window (between
+        // the version record and the snapshot persistence) could overwrite with
+        // restored content. Fully best-effort (R3-002): ANY failure of the
+        // snapshot step — store-level (missing/corrupt-JSON store, lock
+        // contention) or a domain malformation of the snapshot document
+        // (invalid_version_snapshot) — is absorbed; the committed decision and
+        // its reported version_id never turn into an error. A missing snapshot
+        // keeps the documented version_snapshot_unavailable behaviour on a
+        // later restore.
+        try {
+          saveVersionSnapshot(scenesDir, {
+            version_id: versionId,
+            space_id: spaceId,
+            scene: postDecisionScene,
+          });
+        } catch {
+          // best-effort (R3-002): no snapshot recorded for this version; a
+          // later restore of it fails version_snapshot_unavailable — the
+          // documented pre-change-era behaviour. The committed decision stays
+          // committed and the version_id stays reported.
+        }
+      }
       return versionId;
     } catch (error) {
       // v0.5: only board-level store failures (board missing, lock contention)
@@ -1895,6 +1962,7 @@ export function createFathomMcpServer(
               args.space_id,
               batchIdForVersion,
               args.actor,
+              result,
             );
             if (versionId !== undefined) {
               body.version_id = versionId;
@@ -4226,6 +4294,71 @@ export function createFathomMcpServer(
           });
         }
         return ok({ ...result, ...(commandId !== undefined ? { command_id: commandId } : {}) });
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  // Tool: _version_restore (backlog sweep T1: the deferred version-restore
+  // API — INV-17 «restaurar escena, conservar la sesión», BRD FR-19 Time
+  // Travel / FR-26 Version history)
+  server.registerTool(
+    "_version_restore",
+    {
+      title: "Restore a version",
+      description:
+        "Restore a board version of a space (backlog sweep T1 — the deferred version-restore API, INV-17 «restaurar escena, conservar la sesión», BRD FR-19 Time Travel / FR-26 Version history): a HUMAN-ACTOR operation (the _routine_set convention, never the proposal flow — ADR 0005 untouched). Writes the version's stored scene snapshot (the separate <scenesDir>/version-snapshots.json store — board.json stays small) into the space scene atomically under the scene lock (validate-before-write, INV-13), creates a NEW immutable version record (parent_version_id = the restored version id, anchored to the space's active branch — created via addBranch when the space has none, so missing_branch never leaks — with its own snapshot) and records the lifecycle in the command log (cmd:version-restored, actor = the actor, space-scoped), reported as command_id (best-effort, the T2/T3 relation-command discipline). Sessions are NEVER touched («conservar la sesión»: a restore never deletes sessions). Validation precedence — BEFORE any filesystem access: blank actor -> invalid_input (the command-log actor convention); version_id outside the grammar (" + VERSION_ID_GRAMMAR + ") -> invalid_input; then the lookups: unknown version -> unknown_version; a version recorded without a snapshot (the pre-change era) -> version_snapshot_unavailable (a typed error, never a crash, never a silent no-op). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Never a silent agent write: restoring is a human decision over the version chain.",
+      inputSchema: {
+        version_id: z
+          .string()
+          .describe("The ver: id of the version to restore (must exist in the board; grammar " + VERSION_ID_GRAMMAR + ")."),
+        actor: z
+          .string()
+          .describe("Human actor restoring the version (non-empty; recorded as the new version author and in the command log)."),
+        label: z
+          .string()
+          .optional()
+          .describe("Optional human-readable label recorded on the new version record."),
+      },
+      // Destructive (backlog sweep T1, R1-003): the restore overwrites the
+      // live scene with the version's stored snapshot. The overwritten content
+      // is preserved as a recoverable `pre_restore_version` backup (R4-002), but
+      // the live scene is replaced — the destructive class (MCP convention).
+      annotations: DESTRUCTIVE_ANNOTATIONS,
+    },
+    async (args) => {
+      try {
+        // The actor is validated at the boundary before any filesystem access
+        // (the command-log actor convention), then the version_id grammar —
+        // both before the unknown_version lookup (the _routine_set precedence).
+        if (typeof args.actor !== "string" || args.actor.trim() === "") {
+          throw new FathomValidationError(
+            "actor must be a non-empty string (only a human restores versions)",
+            "invalid_input",
+          );
+        }
+        if (typeof args.version_id !== "string" || !VERSION_ID_PATTERN.test(args.version_id)) {
+          throw new FathomValidationError(
+            `invalid version_id '${String(args.version_id)}' (expected the version id grammar ${VERSION_ID_GRAMMAR})`,
+            "invalid_input",
+          );
+        }
+        // The domain owns the rest (the version/snapshot lookups, the writes,
+        // the command log) and re-validates its input before any access.
+        const result = await restoreVersion(scenesDir, {
+          version_id: args.version_id,
+          actor: args.actor,
+          ...(args.label !== undefined ? { label: args.label } : {}),
+        });
+        return ok({
+          scene: result.scene,
+          version: result.version,
+          ...(result.pre_restore_version !== undefined
+            ? { pre_restore_version: result.pre_restore_version }
+            : {}),
+          ...(result.command_id !== undefined ? { command_id: result.command_id } : {}),
+        });
       } catch (error) {
         return fail(error);
       }
