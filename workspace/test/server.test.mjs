@@ -14,7 +14,7 @@
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { request as nodeHttpRequest } from "node:http";
@@ -67,6 +67,40 @@ function rawGet(port, path, headers = {}) {
     );
     req.on("error", reject);
     req.end();
+  });
+}
+
+/**
+ * Raw HTTP POST with a JSON body over node:http (the write-path surface).
+ * `body` is JSON-stringified unless it is already a string (raw-body cases).
+ * Returns { status, body }.
+ */
+function rawPost(port, path, body, headers = {}) {
+  const data = typeof body === "string" ? body : JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = nodeHttpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(data),
+          ...headers,
+        },
+      },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end(data);
   });
 }
 
@@ -446,6 +480,308 @@ test("unknown (non-typed) failure -> 500 internal with no stack trace or host pa
       assert.ok(!text.includes("TypeError"), "body must not leak the underlying error message");
     } finally {
       await fakeBridge.close();
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- write path: proposals (ADR 0005 — record-only, never a scene write) ------
+
+test("POST /api/proposals creates a pending proposal and leaves the scene file byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      payload: { category: "nodes", input: { semantic_type: "concept", title: "proposed node" } },
+      preview: "Add a 'proposed node' concept",
+    });
+    assert.equal(res.status, 201, `expected 201, got ${res.status}: ${res.body}`);
+    const body = JSON.parse(res.body);
+    assert.match(body.proposal_id, /^prp:/);
+    assert.equal(body.status, "pending");
+    assert.deepEqual(Object.keys(body).sort(), ["proposal_id", "status"]);
+    // The scene file is byte-identical and no new document appeared: the
+    // proposal is record-only (ADR 0005 / S2) — the HTTP write path never
+    // mutates the scene or the store.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+    // The scene stays proposal-free on read: the pending proposal is recorded
+    // by the bridge, never appended to the stored scene.
+    const sceneRes = await fetch(`${bridge.base}/api/scenes/${encodeURIComponent("page:alpha")}`);
+    assert.equal(sceneRes.status, 200);
+    const scene = await sceneRes.json();
+    assert.equal(scene.semantic_layer.agent_actions.length, 0);
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals with an unknown space -> 404 scene_not_found, nothing written", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:ghost",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "ghost proposal",
+    });
+    assert.equal(res.status, 404);
+    const body = JSON.parse(res.body);
+    assert.equal(body.error.code, "scene_not_found");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals bad bodies -> 400 invalid_input", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const cases = [
+      ["not json at all", "malformed JSON"],
+      [[1, 2, 3], "array body"],
+      [{ actor: "agent:x", change_kind: "create", preview: "p" }, "missing space_id"],
+      [{ space_id: "not-valid", actor: "agent:x", change_kind: "create", preview: "p" }, "bad space_id grammar"],
+      [{ space_id: "page:alpha", actor: "", change_kind: "create", preview: "p" }, "empty actor"],
+      [{ space_id: "page:alpha", actor: "agent:x", change_kind: "nonsense", preview: "p" }, "bad change_kind"],
+      [{ space_id: "page:alpha", actor: "agent:x", change_kind: "create", preview: "p", payload: "not-an-object" }, "bad payload"],
+    ];
+    for (const [body, label] of cases) {
+      const res = await rawPost(bridge.port, "/api/proposals", body);
+      assert.equal(res.status, 400, `${label}: expected 400, got ${res.status}`);
+      const parsed = JSON.parse(res.body);
+      assert.equal(parsed.error.code, "invalid_input", `${label}: expected invalid_input`);
+      assert.ok(typeof parsed.error.message === "string" && parsed.error.message.length > 0, `${label}: message`);
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals/:id/decide records the outcome and returns the decided proposal", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      payload: { category: "nodes", input: { semantic_type: "concept", title: "proposed node" } },
+      preview: "Add a 'proposed node' concept",
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "rejected",
+      actor: "human:javi",
+    });
+    assert.equal(res.status, 200, `expected 200, got ${res.status}: ${res.body}`);
+    const decided = JSON.parse(res.body);
+    assert.equal(decided.proposal_id, proposal_id);
+    assert.equal(decided.state, "rejected");
+    assert.equal(decided.category, "agent_actions");
+    assert.equal(decided.semantic_type, "proposal");
+    assert.equal(decided.change_kind, "create");
+    assert.ok(decided.decision, "the decision record must be present");
+    assert.equal(decided.decision.outcome, "rejected");
+    assert.equal(decided.decision.actor, "human:javi");
+    assert.match(decided.decision.decision_id, /^dec:/);
+    assert.equal(decided.decision.proposal_id, proposal_id);
+    // The decision is recorded by the bridge; the scene file stays untouched.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after decide");
+
+    // A second decide on the same proposal is rejected: 409 already_decided.
+    const again = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "accepted",
+      actor: "human:javi",
+    });
+    assert.equal(again.status, 409);
+    assert.equal(JSON.parse(again.body).error.code, "already_decided");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must stay byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals/:id/decide accepted records the decision without touching the scene", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      // The create payload's input carries the provenance and the stable key
+      // addElement requires at apply time (the domain owns the payload
+      // requirements; A2 is free — the stored scene's node is A1).
+      payload: {
+        category: "nodes",
+        input: {
+          semantic_type: "concept",
+          title: "proposed node",
+          provenance: { kind: "human", origin: "test" },
+          key: "A2",
+        },
+      },
+      preview: "Add a 'proposed node' concept",
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "accepted",
+      actor: "human:javi",
+    });
+    assert.equal(res.status, 200, `expected 200, got ${res.status}: ${res.body}`);
+    const decided = JSON.parse(res.body);
+    assert.equal(decided.state, "accepted");
+    assert.equal(decided.decision.outcome, "accepted");
+    assert.equal(decided.decision.actor, "human:javi");
+    // The bridge records the decision; applying it to the scene is out of
+    // scope for the bridge write path (the scene file stays byte-identical).
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals/:id/decide unknown proposal id -> 404 not_found", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const id of [
+      "prp:00000000-0000-4000-8000-000000000000",
+      "not-a-proposal-id",
+    ]) {
+      const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(id)}/decide`, {
+        outcome: "rejected",
+        actor: "human:javi",
+      });
+      assert.equal(res.status, 404, `id '${id}': expected 404, got ${res.status}`);
+      assert.equal(JSON.parse(res.body).error.code, "not_found", `id '${id}'`);
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals/:id/decide bad outcome or missing actor -> 400 invalid_input", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "p",
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+
+    for (const body of [
+      { outcome: "maybe" },
+      { outcome: "ACCEPTED" },
+      { outcome: "rejected", actor: "" },
+      { outcome: "rejected" },
+      "not json",
+    ]) {
+      const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, body);
+      assert.equal(res.status, 400, `${JSON.stringify(body)}: expected 400, got ${res.status}`);
+      assert.equal(JSON.parse(res.body).error.code, "invalid_input", JSON.stringify(body));
+    }
+    // The proposal stays pending after the rejected decisions.
+    const ok = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "rejected",
+      actor: "human:javi",
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(JSON.parse(ok.body).state, "rejected");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("write endpoints stay behind the loopback guard: non-loopback Host -> 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawPost(
+      bridge.port,
+      "/api/proposals",
+      { space_id: "page:alpha", actor: "agent:x", change_kind: "create", preview: "p" },
+      { Host: "evil.example" },
+    );
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "no write may happen for a rebinding Host");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST to GET-only routes is still 405 method_not_allowed", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const path of [
+      "/api/health",
+      "/api/spaces",
+      `/api/scenes/${encodeURIComponent("page:alpha")}`,
+      "/api/proposals/prp:00000000-0000-4000-8000-000000000000",
+    ]) {
+      const res = await rawPost(bridge.port, path, {});
+      assert.equal(res.status, 405, `POST ${path}: expected 405, got ${res.status}`);
+      assert.equal(JSON.parse(res.body).error.code, "method_not_allowed", `POST ${path}`);
+    }
+    // PUT/DELETE on the write routes are equally rejected (POST-only).
+    for (const [method, path] of [
+      ["PUT", "/api/proposals"],
+      ["DELETE", "/api/proposals"],
+      ["PUT", `/api/proposals/prp:00000000-0000-4000-8000-000000000000/decide`],
+    ]) {
+      const res = await new Promise((resolve, reject) => {
+        const req = nodeHttpRequest(
+          { host: "127.0.0.1", port: bridge.port, path, method, headers: { "content-length": 0 } },
+          (r) => {
+            let b = "";
+            r.setEncoding("utf8");
+            r.on("data", (c) => b += c);
+            r.on("end", () => resolve({ status: r.statusCode, body: b }));
+          },
+        );
+        req.on("error", reject);
+        req.end();
+      });
+      assert.equal(res.status, 405, `${method} ${path}: expected 405, got ${res.status}`);
     }
   } finally {
     await bridge.close();
