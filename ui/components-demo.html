@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fathom Glass — componentes (demo)</title>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./glass.css">
+<script src="./components.js"></script>
+<style>
+  /* Estilos locales de la demo: layout del lienzo y piezas de contenido.
+     Los colores, espaciados, radios, elevación y tipografía vienen de
+     tokens.css; el material de vidrio y los componentes de glass.css. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--fg-canvas); color: var(--fg-ink); font: var(--type-body); }
+  body { min-height: 100vh; padding: var(--space-5); display: grid; gap: var(--space-4); justify-items: center; }
+
+  .topbar { width: min(960px, 100%); display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+  .topbar h1 { font: var(--type-title); }
+  .topbar p { font: var(--type-meta); color: var(--fg-muted); }
+  .topbar__tools { display: flex; align-items: center; gap: var(--space-3); }
+
+  /* ---- Lienzo ---- */
+  .stage-wrap { width: min(960px, 100%); overflow-x: auto; border-radius: var(--radius-lg); box-shadow: var(--elev-1); }
+  .stage {
+    position: relative; width: 960px; height: 620px; overflow: hidden;
+    border-radius: var(--radius-lg);
+    background:
+      radial-gradient(620px 420px at 18% 18%, var(--node-concept-soft), transparent 70%),
+      radial-gradient(720px 520px at 86% 78%, var(--node-component-soft), transparent 70%),
+      var(--fg-canvas);
+  }
+  .stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(var(--fg-hairline) 1px, transparent 1px);
+    background-size: 26px 26px;
+  }
+  .edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .edge { fill: none; stroke-width: 2; }
+  .edge--dependency { stroke: var(--edge-dependency); stroke-dasharray: var(--edge-dependency-dash); }
+  .edge--transition { stroke: var(--edge-transition); stroke-dasharray: var(--edge-transition-dash); }
+  .edge--communication { stroke: var(--edge-communication); stroke-dasharray: var(--edge-communication-dash); }
+  .arrow--dependency { fill: var(--edge-dependency); }
+  .arrow--transition { fill: var(--edge-transition); }
+  .arrow--communication { fill: var(--edge-communication); }
+
+  /* ---- Nodos semánticos ---- */
+  .node {
+    position: absolute; z-index: 2;
+    border-radius: var(--radius-sm);
+    padding: var(--space-2) var(--space-3);
+    display: grid; gap: 2px;
+  }
+  .node__type { font: var(--type-meta); text-transform: uppercase; letter-spacing: 0.08em; }
+  .node__title { font: var(--type-label); }
+  .node--concept { border-color: var(--node-concept); background: var(--node-concept-soft); }
+  .node--concept .node__type { color: var(--node-concept); }
+  .node--task { border-color: var(--node-task); background: var(--node-task-soft); }
+  .node--task .node__type { color: var(--node-task); }
+  .node--component { border-color: var(--node-component); background: var(--node-component-soft); }
+  .node--component .node__type { color: var(--node-component); }
+  .node--generic { border-color: var(--node-generic); background: var(--node-generic-soft); }
+  .node--generic .node__type { color: var(--node-generic); }
+
+  /* ---- Contenido dentro de <fg-panel> (propuesta pendiente) ---- */
+  .proposal { padding: var(--space-4); display: grid; gap: var(--space-2); }
+  .proposal--pending {
+    border-style: dashed;
+    border-color: var(--proposal-pending);
+    box-shadow: 0 0 0 4px var(--proposal-pending-halo);
+  }
+  .proposal__kicker { font: var(--type-meta); color: var(--proposal-pending); text-transform: uppercase; letter-spacing: 0.08em; }
+  .proposal__title { font: var(--type-label); }
+  .proposal__body { font: var(--type-meta); color: var(--fg-muted); }
+  .proposal__actions { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
+
+  /* ---- Posicionado de componentes sobre el lienzo ---- */
+  fg-panel.proposal-panel { position: absolute; z-index: 3; left: 24px; bottom: 24px; width: 360px; }
+  fg-review-bar.review { position: absolute; z-index: 3; left: 50%; bottom: 24px; transform: translateX(-50%); }
+
+  /* ---- Estado / feedback ---- */
+  .status {
+    width: min(960px, 100%); font: var(--type-meta); color: var(--fg-muted);
+    padding: var(--space-2) var(--space-3);
+    border: 1px dashed var(--fg-hairline); border-radius: var(--radius-sm);
+    min-height: 1.4em;
+  }
+  .footnote { width: min(960px, 100%); font: var(--type-meta); color: var(--fg-faint); }
+</style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div>
+      <h1>Fathom Glass — componentes</h1>
+      <p>fg-panel · fg-button · fg-palette (⌘K) · fg-review-bar · demo autocontenida</p>
+    </div>
+    <div class="topbar__tools">
+      <fg-palette id="palette" label="Comandos…"></fg-palette>
+      <fg-button id="theme-toggle" variant="ghost" label="Modo oscuro"></fg-button>
+    </div>
+  </header>
+
+  <div class="stage-wrap">
+    <div class="stage" role="img" aria-label="Lienzo FATHOM con cuatro nodos semánticos, una propuesta pendiente, una paleta de comandos y una barra de revisión">
+
+      <svg class="edges" viewBox="0 0 960 620" aria-hidden="true" focusable="false">
+        <defs>
+          <marker id="arrow-dependency" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow--dependency" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+          <marker id="arrow-transition" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow--transition" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+          <marker id="arrow-communication" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow--communication" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+        </defs>
+        <line class="edge edge--transition" x1="280" y1="82" x2="392" y2="82" marker-end="url(#arrow-transition)"/>
+        <line class="edge edge--dependency" x1="620" y1="82" x2="776" y2="296" marker-end="url(#arrow-dependency)"/>
+        <line class="edge edge--communication" x1="544" y1="420" x2="514" y2="120" marker-end="url(#arrow-communication)"/>
+      </svg>
+
+      <div class="node node--concept fg-glass fg-glass--soft" style="left:48px; top:48px; width:232px">
+        <span class="node__type">concept</span>
+        <span class="node__title">Motor semántico JSON</span>
+      </div>
+
+      <div class="node node--task fg-glass fg-glass--soft" style="left:396px; top:48px; width:224px">
+        <span class="node__type">task</span>
+        <span class="node__title">Definir contrato de escena v1</span>
+      </div>
+
+      <div class="node node--component fg-glass fg-glass--soft" style="left:700px; top:300px; width:212px">
+        <span class="node__type">component</span>
+        <span class="node__title">Renderer canvas</span>
+      </div>
+
+      <div class="node node--generic fg-glass fg-glass--soft" style="left:420px; top:420px; width:248px">
+        <span class="node__type">generic</span>
+        <span class="node__title">Nota: reunión de planteamiento</span>
+      </div>
+
+      <!-- Propuesta pendiente: panel de vidrio con acciones fg-button -->
+      <fg-panel class="proposal-panel" glass role="region" aria-label="Propuesta del agente pendiente de aprobación">
+        <div class="proposal proposal--pending">
+          <p class="proposal__kicker">Propuesta del agente · pendiente</p>
+          <h2 class="proposal__title">Conectar «Definir contrato de escena v1» → «Renderer canvas»</h2>
+          <p class="proposal__body">Vista previa: 1 arista de dependencia nueva. Nada se aplica hasta que la aceptes; podrás deshacerlo.</p>
+          <div class="proposal__actions">
+            <fg-button id="btn-accept" variant="primary" label="Aceptar"></fg-button>
+            <fg-button id="btn-reject" variant="secondary" label="Rechazar"></fg-button>
+          </div>
+        </div>
+      </fg-panel>
+
+      <!-- Barra de revisión de cambios del agente -->
+      <fg-review-bar id="review-bar" class="review" meta="El agente aplicó 3 cambios · hace 2 min"></fg-review-bar>
+
+    </div>
+  </div>
+
+  <p class="status" id="status" role="status" aria-live="polite">Listo. Pulsa ⌘K (o Ctrl+K) para abrir la paleta de comandos.</p>
+
+  <p class="footnote">Demo autocontenida: ./tokens.css + ./glass.css + ./components.js, sin recursos externos. El tema se conmuta con «Modo oscuro» o desde la paleta.</p>
+
+  <script>
+    (function () {
+      "use strict";
+      var root = document.documentElement;
+      var status = document.getElementById("status");
+
+      function say(msg) { status.textContent = msg; }
+
+      /* ---- Tema claro/oscuro ---- */
+      var themeToggle = document.getElementById("theme-toggle");
+      function setTheme(dark) {
+        root.setAttribute("data-theme", dark ? "dark" : "light");
+        themeToggle.setAttribute("label", dark ? "Modo claro" : "Modo oscuro");
+      }
+      function toggleTheme() {
+        var isDark = root.getAttribute("data-theme") === "dark";
+        setTheme(!isDark);
+        say(isDark ? "Tema: claro." : "Tema: oscuro.");
+      }
+      themeToggle.addEventListener("click", toggleTheme);
+
+      /* ---- Propuesta pendiente: Aceptar / Rechazar ---- */
+      var btnAccept = document.getElementById("btn-accept");
+      var btnReject = document.getElementById("btn-reject");
+      function resolveProposal(accepted) {
+        btnAccept.setAttribute("disabled", "");
+        btnReject.setAttribute("disabled", "");
+        say(accepted
+          ? "Propuesta aceptada: la arista de dependencia se ha aplicado. Puedes deshacerlo desde la barra de revisión."
+          : "Propuesta rechazada: no se ha aplicado ningún cambio.");
+      }
+      btnAccept.addEventListener("click", function () { resolveProposal(true); });
+      btnReject.addEventListener("click", function () { resolveProposal(false); });
+
+      /* ---- Barra de revisión ---- */
+      var reviewBar = document.getElementById("review-bar");
+      reviewBar.addEventListener("fg-undo", function () {
+        reviewBar.meta = "Último cambio deshecho · ahora mismo";
+        say("Cambio deshecho: el lienzo vuelve al estado anterior.");
+      });
+      reviewBar.addEventListener("fg-keep", function () {
+        reviewBar.meta = "Cambios conservados · ahora mismo";
+        say("Cambios conservados: las 3 acciones del agente se mantienen.");
+      });
+      reviewBar.addEventListener("fg-review", function () {
+        say("Revisión: se abriría el inspector de cambios del agente.");
+      });
+
+      /* ---- Paleta de comandos ⌘K ---- */
+      var palette = document.getElementById("palette");
+      palette.commands = [
+        { id: "theme", label: "Cambiar tema claro/oscuro", shortcut: "⌘J", keywords: "tema oscuro claro modo" },
+        { id: "undo", label: "Deshacer último cambio", shortcut: "⌘Z", keywords: "deshacer undo" },
+        { id: "connect", label: "Conectar dependencia", shortcut: "⌘D", keywords: "conectar arista dependencia" },
+        { id: "move", label: "Mover nodo seleccionado", shortcut: "⌘M", keywords: "mover nodo" },
+        { id: "accept", label: "Aceptar propuesta pendiente", shortcut: "⌘↵", keywords: "aprobar propuesta aceptar" },
+        { id: "reject", label: "Rechazar propuesta pendiente", shortcut: "⌘⌫", keywords: "rechazar propuesta" }
+      ];
+      palette.addEventListener("fg-command", function (e) {
+        var id = e.detail.id;
+        if (id === "theme") { toggleTheme(); return; }
+        if (id === "undo") { reviewBar.dispatchEvent(new CustomEvent("fg-undo", { bubbles: true })); return; }
+        if (id === "accept") { if (!btnAccept.hasAttribute("disabled")) resolveProposal(true); return; }
+        if (id === "reject") { if (!btnReject.hasAttribute("disabled")) resolveProposal(false); return; }
+        say("Comando «" + e.detail.label + "»: se ejecutaría en el lienzo.");
+      });
+      palette.addEventListener("fg-open", function () { say("Paleta de comandos abierta. Usa las flechas y Enter."); });
+      palette.addEventListener("fg-close", function () { say("Paleta de comandos cerrada."); });
+    })();
+  </script>
+
+</body>
+</html>
