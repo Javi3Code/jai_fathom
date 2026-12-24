@@ -4,6 +4,10 @@
 # workflow_call trigger. It never runs automatically and never publishes on
 # its own. Publishing is a human decision: a human must configure the
 # NPM_TOKEN repository secret and dispatch this workflow (see RELEASING.md).
+#
+# SUPPLY-CHAIN SAFETY: all third-party actions below are pinned to immutable
+# full commit SHAs (not mutable major tags) so a repointed tag cannot inject
+# code into the job that holds the npm publish credential.
 
 name: Release
 
@@ -18,14 +22,17 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # Environment gate: the `npm-publish` environment must be created in the
+    # repository settings (Settings > Environments) before this job can run.
+    environment: npm-publish
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           version: 9
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
@@ -51,6 +58,21 @@ jobs:
             echo "::error::NPM_TOKEN repository secret is not set. Configure it (see RELEASING.md) before dispatching a release; refusing to publish."
             exit 1
           fi
+
+      - name: Guard release ref (default branch or tag only)
+        env:
+          REF: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            exit 0
+          fi
+          if [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+            exit 0
+          fi
+          echo "::error::Release dispatch ref '$REF' is not the default branch ('refs/heads/$DEFAULT_BRANCH') or a tag. Dispatching from an arbitrary branch is not allowed; refusing to publish."
+          exit 1
 
       - name: Publish @fathom/core to npm
         working-directory: core
