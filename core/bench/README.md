@@ -22,7 +22,9 @@ node core/bench/bench.mjs
 
 **Opt-in 100k scale** (external review S3 — the eval asked for 100k elements,
 not just 10k): append `--with-100k` (or `--scale=100k`) to add a 100k tier to
-the default 1k/5k/10k run. The default run is unchanged and still exits 0:
+the default 1k/5k/10k run. The default run is unchanged and still exits 0.
+`--scale` accepts only `100k`; any other value is a usage error (non-zero
+exit) rather than a silent fallback to the default run:
 
 ```sh
 core/node_modules/.bin/tsx core/bench/bench.mjs --with-100k   # from the repo root
@@ -124,6 +126,6 @@ whole-document atomic write + validate-before-write design), `buildSceneBulk`
 stays sub-second even at 100k, and `buildSceneHistory` stays well under a second
 at every measured scale. `compactCommandLog` is **not** flat: it reads the scene
 file to resolve provenance/crystallization anchors, so its cost grows with scene
-size — 1661.9 ms at 100k vs 129.0 ms at 10k (the bench scene carries no
+size — 1661.9 ms at 100k vs 122.6 ms at 10k (the bench scene carries no
 anchors, so that is the scene read/validate cost, not anchor matching). These
 are observations on the development machine, not a contract.

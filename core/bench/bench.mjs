@@ -30,7 +30,9 @@
  *
  * Opt-in 100k scale (external review S3 — the eval asked for 100k elements,
  * not just 10k): add --with-100k (or --scale=100k) to append a 100k tier to
- * the default 1k/5k/10k run. The default run is unchanged.
+ * the default 1k/5k/10k run. The default run is unchanged. --scale accepts
+ * only "100k"; any other value errors out instead of silently running the
+ * default.
  *
  * Or against the built dist with plain node (after `pnpm --dir core build`):
  *
@@ -52,9 +54,26 @@ const SCALES = [
   { label: "5k", elements: 5000 },
   { label: "10k", elements: 10000 },
 ];
-/** Opt-in extra tier (external review S3): --with-100k or --scale=100k. */
-const WITH_100K =
-  process.argv.includes("--with-100k") || process.argv.includes("--scale=100k");
+/** Opt-in extra tier (external review S3): --with-100k or --scale=100k.
+ *  --scale accepts only "100k"; any other value is a usage error (non-zero
+ *  exit) so a mistyped scale can never be mistaken for the default run. */
+const WITH_100K = (() => {
+  let with100k = process.argv.includes("--with-100k");
+  for (const arg of process.argv) {
+    if (!arg.startsWith("--scale=")) continue;
+    const value = arg.slice("--scale=".length);
+    if (value !== "100k") {
+      console.error(
+        `bench: unsupported --scale value "${value}" — the only supported ` +
+          "scale is 100k (use --scale=100k or --with-100k to add the 100k " +
+          "tier to the default 1k/5k/10k run).",
+      );
+      process.exit(2);
+    }
+    with100k = true;
+  }
+  return with100k;
+})();
 const RELATION_RATIO = 2;
 /** Titles patched by the measured updateScene mutation. */
 const PATCH_COUNT = 100;
@@ -142,6 +161,13 @@ const nodeId = (i) => `el:bench-${i}`;
  */
 function keyFor(i) {
   const block = Math.floor(i / 9999);
+  if (block > 25) {
+    throw new Error(
+      `bench: element index ${i} needs key block ${block} — the single-letter ` +
+        "key prefix scheme (A..Z, 9999 elements per block) caps at 259,974 " +
+        "elements; two-letter prefixes are not implemented.",
+    );
+  }
   const suffix = (i % 9999) + 1;
   return `${String.fromCharCode(65 + block)}${suffix}`;
 }
