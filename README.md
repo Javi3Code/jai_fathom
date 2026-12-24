@@ -23,6 +23,10 @@ Three pillars:
 - **Packaging** — the core ships as a publishable library: `core/package.json` whitelists
   `files` (`dist`, `README.md`, `LICENSE`) and exposes the `fathom-mcp` bin
   (`./dist/mcp/server.js`), with the MCP server and Agent Card (`core/agent-card.json`).
+- **Releasing** — [`RELEASING.md`](RELEASING.md): the release procedure for
+  `@fathom/core` (version bump, CHANGELOG cut, the manual-dispatch release
+  workflow, the `NPM_TOKEN` secret, provenance). Publishing is a human
+  decision; nothing publishes automatically.
 - **Reference renderer** — [`renderer/`](renderer/README.md): an interactive reference
   canvas in dependency-free vanilla JS, kept outside `core/src` behind the JSON contract.
   A pure interaction model (`renderer/interact.js` — pan/zoom with zoom-to-cursor,

@@ -199,6 +199,15 @@ pre-provenance content), and the `0.5.0 → 0.6.0` lift likewise (absence of a
 crystallization record IS the uncrystallized draft state). Readers treat a
 missing field as empty/absent, never as a stored guess.
 
+## Releasing / distribution
+
+`@fathom/core` is distributed from this repository via npm. The release
+procedure — version bump, CHANGELOG cut, the manual-dispatch release workflow
+(`.github/workflows/release.yml`), the `NPM_TOKEN` secret, provenance and
+`--access public` — is documented in [`RELEASING.md`](RELEASING.md). Nothing
+publishes automatically: the release workflow is `workflow_dispatch`-only and
+publishing is a human decision.
+
 ## Compatibility guarantees
 
 - **Node.js >= 22** (`core/package.json` `engines`; developed and CI-tested on

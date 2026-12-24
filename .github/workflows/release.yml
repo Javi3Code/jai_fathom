@@ -1,0 +1,59 @@
+# FATHOM core — manual release workflow for @fathom/core.
+#
+# MANUAL DISPATCH ONLY: this workflow has no push, tag, schedule or
+# workflow_call trigger. It never runs automatically and never publishes on
+# its own. Publishing is a human decision: a human must configure the
+# NPM_TOKEN repository secret and dispatch this workflow (see RELEASING.md).
+
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Required for npm provenance (OIDC token) on GitHub Actions.
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm --dir core install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm --dir core typecheck
+
+      - name: Test
+        run: pnpm --dir core test
+
+      - name: Build
+        run: pnpm --dir core build
+
+      - name: Check NPM_TOKEN secret
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "::error::NPM_TOKEN repository secret is not set. Configure it (see RELEASING.md) before dispatching a release; refusing to publish."
+            exit 1
+          fi
+
+      - name: Publish @fathom/core to npm
+        working-directory: core
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
