@@ -64,11 +64,18 @@ jobs:
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$REF_TYPE" = "tag" ]; then
             exit 0
           fi
-          if [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+          # github.event.repository.default_branch can be empty on a
+          # workflow_dispatch event; fall back to the GitHub API so a
+          # legitimate default-branch dispatch is not falsely blocked.
+          if [ -z "$DEFAULT_BRANCH" ]; then
+            DEFAULT_BRANCH="$(gh api "repos/${GITHUB_REPOSITORY}" --jq .default_branch 2>/dev/null || true)"
+          fi
+          if [ -n "$DEFAULT_BRANCH" ] && [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
             exit 0
           fi
           echo "::error::Release dispatch ref '$REF' is not the default branch ('refs/heads/$DEFAULT_BRANCH') or a tag. Dispatching from an arbitrary branch is not allowed; refusing to publish."
