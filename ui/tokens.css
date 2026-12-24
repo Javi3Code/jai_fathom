@@ -1,0 +1,124 @@
+/* ==========================================================================
+   FATHOM — Fathom Glass design tokens
+   Fuente de verdad nominal: docs/ai/design/ui-system.md (tokens propuestos).
+   Dos temas base: light (:root) y dark ([data-theme="dark"]).
+   El tema no cambia la semántica: solo se re-mapean los valores de color.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ---- Color semántico por tipo de nodo ---- */
+  --node-concept: #1d63d8;      /* azul */
+  --node-task: #8a5a00;         /* ámbar (oscurecido para contraste AA sobre relleno suave) */
+  --node-component: #1e7a46;    /* verde */
+  --node-generic: #5b6472;      /* gris neutro */
+
+  /* Rellenos suaves (fondo de nodo sobre el lienzo) */
+  --node-concept-soft: rgb(29 99 216 / 0.10);
+  --node-task-soft: rgb(138 90 0 / 0.10);
+  --node-component-soft: rgb(30 122 70 / 0.10);
+  --node-generic-soft: rgb(91 100 114 / 0.10);
+
+  /* ---- Color semántico por tipo de arista ---- */
+  --edge-dependency: #3f4754;      /* gris oscuro, sólido */
+  --edge-transition: #1d63d8;      /* azul, punteado */
+  --edge-communication: #1e7a46;   /* verde, guiones */
+
+  /* Patrón de trazo por tipo (stroke-dasharray para SVG) */
+  --edge-dependency-dash: none;
+  --edge-transition-dash: 6 6;
+  --edge-communication-dash: 10 4 2 4;
+
+  /* ---- Color por estado de propuesta ---- */
+  --proposal-pending: #8a5a00;     /* borde discontinuo + halo; relleno translúcido */
+  --proposal-pending-halo: rgb(138 90 0 / 0.18);
+  --proposal-accepted: #1e7a46;    /* estilo normal de elemento aceptado */
+  --proposal-rejected: #6b7280;    /* atenuada; visible solo en historial/inspector */
+
+  /* ---- Tipografía: roles ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  --type-title: 600 20px/1.3 var(--font-sans);   /* títulos de page/proyecto */
+  --type-label: 500 13px/1.4 var(--font-sans);   /* etiquetas dentro de nodos */
+  --type-body: 400 15px/1.55 var(--font-sans);   /* cuerpo de documento */
+  --type-meta: 400 12px/1.4 var(--font-mono);    /* meta/comentario */
+
+  /* ---- Espaciado (escala de 4px) ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* ---- Radios ---- */
+  --radius-sm: 8px;    /* elementos */
+  --radius-md: 14px;   /* tarjetas del right panel */
+  --radius-lg: 20px;   /* diálogos de preview */
+
+  /* ---- Elevación (jerarquía de superficies) ---- */
+  --elev-1: 0 1px 2px rgb(15 23 42 / 0.08), 0 1px 6px rgb(15 23 42 / 0.06);
+  --elev-2: 0 4px 16px rgb(15 23 42 / 0.12), 0 1px 4px rgb(15 23 42 / 0.08);
+  --elev-3: 0 12px 40px rgb(15 23 42 / 0.18), 0 4px 12px rgb(15 23 42 / 0.10);
+
+  /* ---- Movimiento ---- */
+  --motion-fast: 150ms;   /* selección, hover */
+  --motion-base: 200ms;   /* aparición de propuestas */
+  --ease-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ---- Cimientos del chrome (lienzo, tinta, acento) ---- */
+  --fg-canvas: #f4f6fa;
+  --fg-surface: #ffffff;
+  --fg-ink: #17202b;
+  --fg-muted: #4b5563;
+  --fg-faint: #6b7280;
+  --fg-accent: #1d63d8;
+  --fg-hairline: rgb(15 23 42 / 0.12);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* ---- Color semántico por tipo de nodo (mismo significado, otros valores) ---- */
+  --node-concept: #7fb0ff;
+  --node-task: #e8b36b;
+  --node-component: #4cc38a;
+  --node-generic: #9aa4b2;
+
+  --node-concept-soft: rgb(127 176 255 / 0.14);
+  --node-task-soft: rgb(232 179 107 / 0.14);
+  --node-component-soft: rgb(76 195 138 / 0.14);
+  --node-generic-soft: rgb(154 164 178 / 0.14);
+
+  /* ---- Color semántico por tipo de arista ---- */
+  --edge-dependency: #9aa4b2;
+  --edge-transition: #7fb0ff;
+  --edge-communication: #4cc38a;
+
+  /* ---- Color por estado de propuesta ---- */
+  --proposal-pending: #e8b36b;
+  --proposal-pending-halo: rgb(232 179 107 / 0.22);
+  --proposal-accepted: #4cc38a;
+  --proposal-rejected: #8490a0;
+
+  /* ---- Elevación (sombras más profundas en oscuro) ---- */
+  --elev-1: 0 1px 2px rgb(0 0 0 / 0.40), 0 1px 6px rgb(0 0 0 / 0.30);
+  --elev-2: 0 4px 16px rgb(0 0 0 / 0.50), 0 1px 4px rgb(0 0 0 / 0.40);
+  --elev-3: 0 12px 40px rgb(0 0 0 / 0.60), 0 4px 12px rgb(0 0 0 / 0.45);
+
+  /* ---- Cimientos del chrome ---- */
+  --fg-canvas: #0e131a;
+  --fg-surface: #161d27;
+  --fg-ink: #e8edf4;
+  --fg-muted: #a5b0bf;
+  --fg-faint: #8490a0;
+  --fg-accent: #7fb0ff;
+  --fg-hairline: rgb(255 255 255 / 0.14);
+}

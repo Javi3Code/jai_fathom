@@ -1,0 +1,132 @@
+/* ==========================================================================
+   FATHOM — Fathom Glass: capa de material «liquid glass»
+   Receta: tinte + blur + saturación + hairline + sombra profunda + rim
+   highlight curvo. Fallback mate sólido sin backdrop-filter. Contraste
+   adaptativo (.fg-glass--adaptive). Respeta prefers-reduced-motion.
+   ========================================================================== */
+
+:root {
+  /* Receta del material (modo claro) */
+  --glass-tint: rgb(255 255 255 / 0.55);
+  --glass-tint-strong: rgb(255 255 255 / 0.72);
+  --glass-blur: blur(18px) saturate(150%);
+  --glass-blur-soft: blur(12px) saturate(135%);
+  --glass-hairline: rgb(255 255 255 / 0.65);
+  --glass-rim: rgb(255 255 255 / 0.55);
+  --glass-solid: #edf1f7; /* fallback mate cuando backdrop-filter no existe */
+  --glass-shadow: var(--elev-2);
+  --glass-adaptive-shadow: 0 16px 48px rgb(15 23 42 / 0.28),
+    0 4px 12px rgb(15 23 42 / 0.18);
+}
+
+[data-theme="dark"] {
+  --glass-tint: rgb(255 255 255 / 0.08);
+  --glass-tint-strong: rgb(255 255 255 / 0.12);
+  --glass-hairline: rgb(255 255 255 / 0.20);
+  --glass-rim: rgb(255 255 255 / 0.28);
+  --glass-solid: #161d27;
+  --glass-shadow: var(--elev-2);
+  --glass-adaptive-shadow: 0 16px 48px rgb(0 0 0 / 0.55),
+    0 4px 12px rgb(0 0 0 / 0.40);
+}
+
+/* ---- Superficie de vidrio líquido ---- */
+.fg-glass {
+  position: relative;
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--glass-shadow);
+  color: var(--fg-ink);
+  transition: box-shadow var(--motion-base) var(--ease-standard);
+}
+
+/* Variante suave: para nodos del lienzo, no compite con el contenido */
+.fg-glass--soft {
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  background: var(--glass-tint-strong);
+}
+
+/* Rim highlight curvo: la luz roza el borde superior-izquierdo de cada
+   superficie de vidrio (anillo de 1px enmascarado con mask-composite). */
+.fg-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    var(--glass-rim),
+    rgb(255 255 255 / 0.08) 30%,
+    transparent 48%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  padding: 1px;
+}
+
+/* Contraste adaptativo: intensifica la sombra y el tinte bajo texto
+   (p. ej. cuando la superficie flota sobre contenido en scroll). */
+.fg-glass--adaptive {
+  background: var(--glass-tint-strong);
+  box-shadow: var(--glass-adaptive-shadow);
+}
+
+/* Fallback mate: superficie sólida cuando backdrop-filter no existe. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .fg-glass,
+  .fg-glass--soft {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Transparencia reducida: el usuario pidió superficies sólidas. */
+@media (prefers-reduced-transparency: reduce) {
+  .fg-glass,
+  .fg-glass--soft {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ---- Panel flotante limpio (chrome sin vidrio) ---- */
+.fg-panel {
+  background: var(--fg-surface);
+  border: 1px solid var(--fg-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-2);
+  color: var(--fg-ink);
+}
+
+/* ---- Foco visible (utilidad + superficies de vidrio/panel) ---- */
+.fg-focus:focus-visible,
+.fg-glass :is(a, button, input, select, textarea, [tabindex]):focus-visible,
+.fg-panel :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--fg-accent);
+  outline-offset: 2px;
+}
+
+/* ---- Movimiento reducido: transiciones e animaciones instantáneas ---- */
+@media (prefers-reduced-motion: reduce) {
+  .fg-glass,
+  .fg-glass *,
+  .fg-glass::before,
+  .fg-glass *::before,
+  .fg-panel,
+  .fg-panel *,
+  .fg-panel *::before {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

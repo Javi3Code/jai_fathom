@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fathom Glass — fundación UI (demo)</title>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./glass.css">
+<style>
+  /* Estilos locales de la demo: layout y piezas de contenido.
+     Los colores, espaciados, radios, elevación y tipografía vienen de
+     tokens.css; el material de vidrio viene de glass.css. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--fg-canvas); color: var(--fg-ink); font: var(--type-body); }
+  body { min-height: 100vh; padding: var(--space-5); display: grid; gap: var(--space-4); justify-items: center; }
+
+  .topbar { width: min(960px, 100%); display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+  .topbar h1 { font: var(--type-title); }
+  .topbar p { font: var(--type-meta); color: var(--fg-muted); }
+
+  .btn {
+    font: var(--type-label);
+    color: var(--fg-ink);
+    background: var(--fg-surface);
+    border: 1px solid var(--fg-hairline);
+    border-radius: var(--radius-sm);
+    padding: var(--space-2) var(--space-4);
+    cursor: pointer;
+    transition: background var(--motion-fast) var(--ease-standard),
+                box-shadow var(--motion-fast) var(--ease-standard);
+  }
+  .btn:hover { box-shadow: var(--elev-1); }
+  .btn--accept { background: var(--proposal-accepted); border-color: var(--proposal-accepted); color: var(--fg-surface); }
+  .btn--reject { border-color: var(--proposal-rejected); color: var(--fg-ink); }
+
+  .kbd {
+    font-family: var(--font-mono); font-size: 11px; color: var(--fg-muted);
+    border: 1px solid var(--fg-hairline); border-bottom-width: 2px;
+    border-radius: 6px; padding: 1px 6px; background: var(--glass-tint); white-space: nowrap;
+  }
+
+  /* ---- Lienzo ---- */
+  .stage-wrap { width: min(960px, 100%); overflow-x: auto; border-radius: var(--radius-lg); box-shadow: var(--elev-1); }
+  .stage {
+    position: relative; width: 960px; height: 620px; overflow: hidden;
+    border-radius: var(--radius-lg);
+    background:
+      radial-gradient(620px 420px at 18% 18%, var(--node-concept-soft), transparent 70%),
+      radial-gradient(720px 520px at 86% 78%, var(--node-component-soft), transparent 70%),
+      var(--fg-canvas);
+  }
+  .stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(var(--fg-hairline) 1px, transparent 1px);
+    background-size: 26px 26px;
+  }
+  .edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .edge { fill: none; stroke-width: 2; }
+  .edge--dependency { stroke: var(--edge-dependency); stroke-dasharray: var(--edge-dependency-dash); }
+  .edge--transition { stroke: var(--edge-transition); stroke-dasharray: var(--edge-transition-dash); }
+  .edge--communication { stroke: var(--edge-communication); stroke-dasharray: var(--edge-communication-dash); }
+  .arrow--dependency { fill: var(--edge-dependency); }
+  .arrow--transition { fill: var(--edge-transition); }
+  .arrow--communication { fill: var(--edge-communication); }
+
+  /* ---- Nodos semánticos ---- */
+  .node {
+    position: absolute; z-index: 2;
+    border-radius: var(--radius-sm);
+    padding: var(--space-2) var(--space-3);
+    display: grid; gap: 2px;
+  }
+  .node__type { font: var(--type-meta); text-transform: uppercase; letter-spacing: 0.08em; }
+  .node__title { font: var(--type-label); }
+  .node--concept { border-color: var(--node-concept); background: var(--node-concept-soft); }
+  .node--concept .node__type { color: var(--node-concept); }
+  .node--task { border-color: var(--node-task); background: var(--node-task-soft); }
+  .node--task .node__type { color: var(--node-task); }
+  .node--component { border-color: var(--node-component); background: var(--node-component-soft); }
+  .node--component .node__type { color: var(--node-component); }
+  .node--generic { border-color: var(--node-generic); background: var(--node-generic-soft); }
+  .node--generic .node__type { color: var(--node-generic); }
+
+  /* ---- Tarjeta de propuesta pendiente ---- */
+  .proposal { position: absolute; z-index: 3; left: 24px; bottom: 24px; width: 340px; padding: var(--space-4); display: grid; gap: var(--space-2); }
+  .proposal--pending {
+    border-style: dashed;
+    border-color: var(--proposal-pending);
+    box-shadow: 0 0 0 4px var(--proposal-pending-halo), var(--glass-adaptive-shadow);
+  }
+  .proposal__kicker { font: var(--type-meta); color: var(--proposal-pending); text-transform: uppercase; letter-spacing: 0.08em; }
+  .proposal__title { font: var(--type-label); }
+  .proposal__body { font: var(--type-meta); color: var(--fg-muted); }
+  .proposal__actions { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
+
+  /* ---- Paleta ⌘K ---- */
+  .palette { position: absolute; z-index: 3; right: 24px; top: 24px; width: 300px; padding: var(--space-3); display: grid; gap: var(--space-2); }
+  .palette__head { display: flex; align-items: center; gap: var(--space-2); }
+  .palette__input {
+    flex: 1; font: var(--type-label); color: var(--fg-ink);
+    background: var(--glass-tint); border: 1px solid var(--fg-hairline);
+    border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3);
+  }
+  .palette__input::placeholder { color: var(--fg-faint); }
+  .palette__list { list-style: none; display: grid; gap: 2px; }
+  .palette__list button {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+    font: var(--type-label); color: var(--fg-ink); background: none; border: 0;
+    border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); cursor: pointer; text-align: left;
+  }
+  .palette__list button:hover { background: var(--glass-tint-strong); }
+
+  /* ---- Barra de revisión ---- */
+  .reviewbar {
+    position: absolute; z-index: 3; left: 50%; bottom: 24px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: var(--space-4);
+    padding: var(--space-2) var(--space-3); border-radius: 999px;
+  }
+  .reviewbar__meta { font: var(--type-meta); color: var(--fg-muted); padding-left: var(--space-2); }
+  .reviewbar__actions { display: flex; gap: var(--space-2); }
+  .reviewbar .btn { border-radius: 999px; }
+
+  .footnote { width: min(960px, 100%); font: var(--type-meta); color: var(--fg-faint); }
+</style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div>
+      <h1>Fathom Glass — fundación UI</h1>
+      <p>Material líquido + chrome accesible + densidad de instrumento · demo autocontenida</p>
+    </div>
+    <button id="theme-toggle" class="btn fg-focus" type="button" aria-pressed="false">Modo oscuro</button>
+  </header>
+
+  <div class="stage-wrap">
+    <div class="stage" role="img" aria-label="Lienzo FATHOM con cuatro nodos semánticos y tres aristas: dependencia, transición y comunicación">
+
+      <svg class="edges" viewBox="0 0 960 620" aria-hidden="true" focusable="false">
+        <defs>
+          <marker id="arrow-dependency" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow--dependency" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+          <marker id="arrow-transition" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow--transition" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+          <marker id="arrow-communication" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow--communication" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+        </defs>
+        <line class="edge edge--transition" x1="280" y1="82" x2="392" y2="82" marker-end="url(#arrow-transition)"/>
+        <line class="edge edge--dependency" x1="620" y1="82" x2="776" y2="296" marker-end="url(#arrow-dependency)"/>
+        <line class="edge edge--communication" x1="544" y1="420" x2="514" y2="120" marker-end="url(#arrow-communication)"/>
+      </svg>
+
+      <div class="node node--concept fg-glass fg-glass--soft" style="left:48px; top:48px; width:232px">
+        <span class="node__type">concept</span>
+        <span class="node__title">Motor semántico JSON</span>
+      </div>
+
+      <div class="node node--task fg-glass fg-glass--soft" style="left:396px; top:48px; width:224px">
+        <span class="node__type">task</span>
+        <span class="node__title">Definir contrato de escena v1</span>
+      </div>
+
+      <div class="node node--component fg-glass fg-glass--soft" style="left:700px; top:300px; width:212px">
+        <span class="node__type">component</span>
+        <span class="node__title">Renderer canvas</span>
+      </div>
+
+      <div class="node node--generic fg-glass fg-glass--soft" style="left:420px; top:420px; width:248px">
+        <span class="node__type">generic</span>
+        <span class="node__title">Nota: reunión de planteamiento</span>
+      </div>
+
+      <section class="proposal fg-glass fg-glass--adaptive proposal--pending" aria-label="Propuesta del agente pendiente de aprobación">
+        <p class="proposal__kicker">Propuesta del agente · pendiente</p>
+        <h2 class="proposal__title">Conectar «Definir contrato de escena v1» → «Renderer canvas»</h2>
+        <p class="proposal__body">Vista previa: 1 arista de dependencia nueva. Nada se aplica hasta que la aceptes; podrás deshacerlo.</p>
+        <div class="proposal__actions">
+          <button class="btn btn--accept fg-focus" type="button">Aceptar</button>
+          <button class="btn btn--reject fg-focus" type="button">Rechazar</button>
+        </div>
+      </section>
+
+      <section class="palette fg-glass fg-glass--adaptive" aria-label="Paleta de comandos">
+        <div class="palette__head">
+          <input class="palette__input fg-focus" type="text" placeholder="Buscar herramienta, nodo o comando…" aria-label="Buscar en la paleta de comandos">
+          <kbd class="kbd">esc</kbd>
+        </div>
+        <ul class="palette__list">
+          <li><button class="fg-focus" type="button">Mover nodo <kbd class="kbd">⌘M</kbd></button></li>
+          <li><button class="fg-focus" type="button">Conectar dependencia <kbd class="kbd">⌘D</kbd></button></li>
+          <li><button class="fg-focus" type="button">Cambiar tema claro/oscuro <kbd class="kbd">⌘J</kbd></button></li>
+          <li><button class="fg-focus" type="button">Deshacer último cambio <kbd class="kbd">⌘Z</kbd></button></li>
+        </ul>
+      </section>
+
+      <nav class="reviewbar fg-glass" aria-label="Barra de revisión de cambios del agente">
+        <span class="reviewbar__meta">El agente aplicó 3 cambios · hace 2 min</span>
+        <div class="reviewbar__actions">
+          <button class="btn fg-focus" type="button">Deshacer</button>
+          <button class="btn fg-focus" type="button">Conservar</button>
+          <button class="btn fg-focus" type="button">Revisar</button>
+        </div>
+      </nav>
+
+    </div>
+  </div>
+
+  <p class="footnote">Demo autocontenida: ./tokens.css + ./glass.css, sin recursos externos. El tema se conmuta con el botón «Modo oscuro».</p>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById("theme-toggle");
+      btn.addEventListener("click", function () {
+        var isDark = root.getAttribute("data-theme") === "dark";
+        root.setAttribute("data-theme", isDark ? "light" : "dark");
+        btn.textContent = isDark ? "Modo oscuro" : "Modo claro";
+        btn.setAttribute("aria-pressed", String(!isDark));
+      });
+    })();
+  </script>
+
+</body>
+</html>
