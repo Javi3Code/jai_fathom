@@ -4,141 +4,159 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FATHOM — workspace (read-only)</title>
+  <!-- Fathom Glass: the shared design tokens + liquid-glass material (ui/),
+       served read-only by the bridge. System fonts only; no external URLs. -->
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/glass.css">
+  <script>
+    // Theme: follow the OS preference through the tokens' [data-theme]
+    // mechanism — light is the :root default, dark re-maps the same
+    // semantics (tokens.css). Pure presentation; no scene/store effect.
+    (function () {
+      var mq = window.matchMedia("(prefers-color-scheme: dark)");
+      function apply() {
+        document.documentElement.setAttribute("data-theme", mq.matches ? "dark" : "light");
+      }
+      apply();
+      if (mq.addEventListener) mq.addEventListener("change", apply);
+    })();
+  </script>
   <style>
-    /* Navy HUD Glass tokens (design/fathom-workspace/DESIGN.md, `n` family).
-       Amber is RESERVED for action / the human gate / crystallized relations.
+    /* Fathom Glass shell (odd/tasks/fathom-glass-ui.md): the viewer chrome
+       built on the shared tokens (--fg-* chrome, --proposal-* states, type,
+       spacing, radius) and the .fg-glass material for the header, the
+       inspector and the status pill. Amber-family (--proposal-pending) stays
+       reserved for the human gate / crystallized relations.
        This shell is READ-ONLY v1: no control mutates the scene or the store —
        every write stays behind the proposal -> human-decision discipline. */
-    :root {
-      --n-base: #0A1628;
-      --n-surface: #0D1B2E;
-      --n-well: #16213E;
-      --n-ink: #E8F1F8;
-      --n-muted: #9FB3C8;
-      --n-key: #C6D7E6;
-      --n-cyan: #22D3EE;
-      --n-cyan-dim: #67E8F9;
-      --n-glow-cyan: #0E3A46;
-      --n-amber: #F59E0B;
-      --n-amber-ink: #FCD34D;
-      --n-amber-soft: #2B1D07;
-      --n-hairline: #1E4456;
-      --n-vignette: #050B16;
-      --n-grid: #13253D;
-    }
     * { box-sizing: border-box; }
-    html, body { margin: 0; height: 100%; background: var(--n-vignette); }
+    html, body { margin: 0; height: 100%; background: var(--fg-canvas); }
     body {
       display: flex; flex-direction: column;
-      color: var(--n-ink);
-      font: 13px system-ui, sans-serif;
+      color: var(--fg-ink);
+      font: var(--type-body);
     }
     header {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
       padding: 10px 14px;
-      background: var(--n-base);
-      border-bottom: 1px solid var(--n-hairline);
+      /* Glass surface, squared to the shell edges (bottom hairline kept). */
+      border-radius: 0;
+      border-width: 0 0 1px 0;
+      box-shadow: none;
     }
     .brand {
-      font: 600 12px ui-monospace, monospace;
-      color: var(--n-cyan);
+      font: 600 12px var(--font-mono);
+      color: var(--fg-accent);
       margin-right: 6px;
       white-space: nowrap;
     }
-    .brand .ro { color: var(--n-muted); font-weight: 400; }
+    .brand .ro { color: var(--fg-muted); font-weight: 400; }
     button, input, select {
-      font: 12px ui-monospace, monospace;
-      color: var(--n-ink);
-      background: var(--n-surface);
-      border: 1px solid var(--n-hairline);
-      border-radius: 8px;
+      font: var(--type-label);
+      color: var(--fg-ink);
+      background: var(--fg-surface);
+      border: 1px solid var(--fg-hairline);
+      border-radius: var(--radius-sm);
       padding: 6px 12px;
     }
     button { cursor: pointer; }
-    button:hover:not(:disabled) { border-color: var(--n-cyan); }
+    button:hover:not(:disabled) { border-color: var(--fg-accent); }
     button:disabled { opacity: 0.45; cursor: default; }
-    button[aria-pressed="true"] { color: var(--n-cyan); border-color: var(--n-cyan); }
+    button[aria-pressed="true"] { color: var(--fg-accent); border-color: var(--fg-accent); }
     select { max-width: 320px; }
     input[type="search"] { min-width: 220px; }
-    input::placeholder { color: var(--n-muted); }
-    /* visible focus everywhere (cyan hairline ring) */
-    :focus-visible { outline: 2px solid var(--n-cyan); outline-offset: 2px; }
+    input::placeholder { color: var(--fg-faint); }
+    /* visible focus everywhere (accent ring; glass.css adds the scoped rules) */
+    :focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; }
     main { flex: 1; display: flex; min-height: 0; }
     #stage-wrap { flex: 1; position: relative; min-width: 0; min-height: 0; }
     canvas {
       display: block; width: 100%; height: 100%;
       cursor: grab;
-      background: var(--n-vignette);
+      background: var(--fg-canvas);
     }
     canvas.grabbing { cursor: grabbing; }
-    canvas:focus-visible { outline: 2px solid var(--n-cyan); outline-offset: -2px; }
+    canvas:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: -2px; }
     #status {
       position: absolute; left: 12px; bottom: 10px;
-      font: 11px ui-monospace, monospace;
-      color: var(--n-muted);
-      background: rgba(10, 22, 40, 0.85);
-      border: 1px solid var(--n-hairline);
-      border-radius: 8px;
+      font: var(--type-meta);
+      color: var(--fg-muted);
+      border-radius: var(--radius-sm);
       padding: 4px 10px;
       pointer-events: none;
       max-width: calc(100% - 24px);
     }
     aside {
       width: 300px; flex: none;
-      background: var(--n-base);
-      border-left: 1px solid var(--n-hairline);
-      padding: 14px;
+      /* Glass surface, squared to the shell edges (left hairline kept). */
+      border-radius: 0;
+      border-width: 0 0 0 1px;
+      box-shadow: none;
+      padding: var(--space-4);
       overflow-y: auto;
     }
     aside h2 {
       margin: 0 0 10px;
-      font: 600 11px ui-monospace, monospace;
+      font: 600 11px var(--font-mono);
       letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: var(--n-cyan);
+      color: var(--fg-accent);
     }
-    aside .hint { color: var(--n-muted); line-height: 1.5; }
+    aside .hint { color: var(--fg-muted); line-height: 1.5; }
     aside h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.35; }
     aside dl { margin: 0 0 12px; display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; }
-    aside dt { color: var(--n-muted); font: 11px ui-monospace, monospace; }
+    aside dt { color: var(--fg-faint); font: 11px var(--font-mono); }
     aside dd { margin: 0; overflow-wrap: anywhere; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
     .chip {
-      font: 10px ui-monospace, monospace;
-      color: var(--n-key);
-      border: 1px solid var(--n-hairline);
+      font: 10px var(--font-mono);
+      color: var(--fg-muted);
+      border: 1px solid var(--fg-hairline);
       border-radius: 999px;
       padding: 2px 8px;
     }
-    .chip.gate { color: var(--n-amber-ink); border-color: var(--n-amber); background: var(--n-amber-soft); }
+    /* The human gate: the amber-family proposal state stays reserved for it. */
+    .chip.gate {
+      color: var(--proposal-pending);
+      border-color: var(--proposal-pending);
+      background: var(--proposal-pending-halo);
+    }
     .rel {
-      border: 1px solid var(--n-hairline);
-      border-radius: 8px;
+      border: 1px solid var(--fg-hairline);
+      border-radius: var(--radius-sm);
       padding: 6px 8px;
       margin: 0 0 6px;
       font-size: 12px;
       line-height: 1.4;
     }
-    .rel .kind { font: 10px ui-monospace, monospace; color: var(--n-cyan-dim); display: block; }
-    .rel.crystal { border-color: var(--n-amber); }
-    .rel.crystal .kind { color: var(--n-amber-ink); }
-    .count { font: 11px ui-monospace, monospace; color: var(--n-cyan-dim); margin: 0 0 10px; }
+    .rel .kind { font: 10px var(--font-mono); color: var(--fg-accent); display: block; }
+    /* Crystallized relations keep the reserved amber-family accent. */
+    .rel.crystal { border-color: var(--proposal-pending); }
+    .rel.crystal .kind { color: var(--proposal-pending); }
+    .count { font: 11px var(--font-mono); color: var(--fg-accent); margin: 0 0 10px; }
     #err {
-      display: none; color: var(--n-amber-ink); padding: 24px;
-      font: 13px ui-monospace, monospace; white-space: pre-wrap;
+      display: none; color: var(--proposal-pending); padding: 24px;
+      font: var(--type-meta); white-space: pre-wrap;
     }
-    /* Motion: transitions exist only when the user allows motion. */
+    /* Motion: transitions exist only when the user allows motion
+       (glass.css also flattens .fg-glass transitions under reduced motion). */
     @media (prefers-reduced-motion: no-preference) {
-      button { transition: border-color 160ms ease, background-color 160ms ease; }
+      button {
+        transition: border-color var(--motion-fast) var(--ease-standard),
+          background-color var(--motion-fast) var(--ease-standard);
+      }
     }
     @media (max-width: 860px) {
       main { flex-direction: column; }
-      aside { width: auto; border-left: none; border-top: 1px solid var(--n-hairline); max-height: 40%; }
+      aside {
+        width: auto; border-width: 1px 0 0 0;
+        max-height: 40%;
+      }
     }
   </style>
 </head>
 <body>
-  <header>
+  <header class="fg-glass">
     <span class="brand">FATHOM · workspace <span class="ro">(read-only)</span></span>
     <select id="space-picker" aria-label="Choose a space to view">
       <option value="">Loading spaces…</option>
@@ -159,9 +177,9 @@
     <div id="stage-wrap">
       <canvas id="stage" tabindex="0" role="application"
               aria-label="FATHOM scene canvas. Drag to pan, scroll to zoom, click a node to select it. Arrow keys move between nodes, Enter selects, Escape clears the selection, plus and minus zoom, Control or Command with Z undoes and with shift redoes."></canvas>
-      <div id="status" role="status" aria-live="polite">Connecting to the workspace bridge…</div>
+      <div id="status" class="fg-glass fg-glass--soft" role="status" aria-live="polite">Connecting to the workspace bridge…</div>
     </div>
-    <aside id="inspector" aria-label="Semantic inspector">
+    <aside id="inspector" class="fg-glass" aria-label="Semantic inspector">
       <h2>Inspector</h2>
       <div id="inspector-body"><p class="hint">Pick a space, then click a node — or focus the
         canvas and use arrow keys + Enter. Shift-click adds to the selection.</p></div>

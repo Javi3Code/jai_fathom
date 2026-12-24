@@ -37,7 +37,10 @@
  *   GET /                      -> the static viewer (index.html, app.js) and
  *                                 the renderer scripts it loads
  *                                 (../renderer/render.js, ../renderer/interact.js),
- *                                 served read-only from a fixed whitelist.
+ *                                 served read-only from a fixed whitelist, plus
+ *                                 the shared Fathom Glass stylesheets
+ *                                 (/ui/tokens.css, /ui/glass.css) from the
+ *                                 repo's ui/ directory.
  *
  * Bind: 127.0.0.1 only. Port: FATHOM_WORKSPACE_PORT (default 4173).
  * Every request is Host/Origin-checked before routing (S3, the DNS-rebinding
@@ -304,7 +307,9 @@ function handleScene(res, scenesDir, core, rawId) {
  * The fixed static whitelist (no directory walking, no traversal): the viewer
  * shell plus the two pure renderer scripts it loads. The renderer files are
  * served read-only from the repo's renderer/ directory — the viewer is opened
- * through the bridge, which serves them.
+ * through the bridge, which serves them. The shared Fathom Glass stylesheets
+ * (ui/tokens.css, ui/glass.css) are served from the repo's ui/ directory the
+ * same way: the viewer links them relatively and the bridge serves them.
  */
 const STATIC_FILES = new Map([
   ["/", { file: join(WORKSPACE_DIR, "index.html"), type: "text/html; charset=utf-8" }],
@@ -317,6 +322,14 @@ const STATIC_FILES = new Map([
   [
     "/renderer/interact.js",
     { file: join(REPO_ROOT, "renderer", "interact.js"), type: "text/javascript; charset=utf-8" },
+  ],
+  [
+    "/ui/tokens.css",
+    { file: join(REPO_ROOT, "ui", "tokens.css"), type: "text/css; charset=utf-8" },
+  ],
+  [
+    "/ui/glass.css",
+    { file: join(REPO_ROOT, "ui", "glass.css"), type: "text/css; charset=utf-8" },
   ],
 ]);
 

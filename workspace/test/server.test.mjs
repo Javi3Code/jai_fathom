@@ -527,6 +527,41 @@ test("the bridge serves the static viewer files and the renderer scripts", async
   }
 });
 
+test("the bridge serves the shared Fathom Glass stylesheets (/ui/tokens.css, /ui/glass.css)", async () => {
+  const dir = makeTempScenesDir();
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const path of ["/ui/tokens.css", "/ui/glass.css"]) {
+      const res = await fetch(`${bridge.base}${path}`);
+      assert.equal(res.status, 200, `${path} must be served`);
+      assert.equal(
+        res.headers.get("content-type"),
+        "text/css; charset=utf-8",
+        `${path} must be served as text/css`,
+      );
+      assert.ok((await res.text()).length > 0, `${path} must not be empty`);
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("unknown /ui/*.css paths are 404 (only the whitelisted stylesheets are served)", async () => {
+  const dir = makeTempScenesDir();
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const path of ["/ui/nope.css", "/ui/../../core/package.json", "/ui/demo.html"]) {
+      const res = await fetch(`${bridge.base}${path}`, { redirect: "manual" });
+      assert.ok(
+        res.status === 404 || res.status === 400,
+        `${path} must not be served, got ${res.status}`,
+      );
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
 test("unknown static paths are 404 and path traversal is refused", async () => {
   const dir = makeTempScenesDir();
   const bridge = await startBridge(dir, core);
