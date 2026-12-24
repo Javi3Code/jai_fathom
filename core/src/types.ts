@@ -135,6 +135,17 @@ export interface SemanticElementBase {
   /** Lineage: elements this one derives from (acyclic, INV-10). v0.2 accepts qualified cross-space references `<space_id>/<KEY>` (consolidation lineage). */
   derives_from?: string[];
   /**
+   * Embedded prompt (v0.10, odd/tasks/fathom-probabilistic-workflows.md T1 /
+   * S3): the additive OPTIONAL prompt text an element carries for the
+   * embedded-prompt probabilistic workflow — scene data, never a gate. A run
+   * of the prompt only creates pending proposals / candidate variants (S2,
+   * ADR 0005); it never mutates the scene. Absence IS the no-prompt state:
+   * stored scenes never carried the field, the upgrade lift does not backfill
+   * it and elements without it stay valid (backward-compatible, no schema
+   * version bump).
+   */
+  prompt?: string;
+  /**
    * Production anchor (v0.9 T1): the additive optional provenance trace the
    * applier paths stamp from the acting context (direct writes stamp
    * `manual`); absent on records predating the provenance era.
@@ -673,6 +684,12 @@ export interface AddElementInput {
   /** comments */
   anchor?: string;
   body?: string;
+  /**
+   * Embedded prompt (v0.10, odd/tasks/fathom-probabilistic-workflows.md T1 /
+   * S3): optional prompt text carried onto the created element (any string;
+   * a non-string value is rejected with the typed `invalid_input` code).
+   */
+  prompt?: string;
 }
 
 /**

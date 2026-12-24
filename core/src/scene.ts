@@ -59,6 +59,21 @@ function requireNonEmptyString(value: unknown, field: string): string {
 }
 
 /**
+ * Validate an optional string input field (v0.10 embedded prompt, odd/tasks/
+ * fathom-probabilistic-workflows.md T1): present -> must be a string (any
+ * string, including the empty one — the schema `embedded_prompt` def is the
+ * final authority); absent -> stays absent (no fabrication). The typed
+ * `invalid_input` code fires here so a malformed prompt is rejected before the
+ * write, the same convention as the other builder inputs.
+ */
+function requireOptionalString(value: unknown, field: string): string {
+  if (typeof value !== "string") {
+    throw new FathomValidationError(`${field} must be a string`, "invalid_input");
+  }
+  return value;
+}
+
+/**
  * Validate a provenance record (shared with the relation builders in
  * relations.ts — one implementation for every scene-content writer).
  */
@@ -305,6 +320,11 @@ function buildElement(
     provenance_trace: provenanceTrace,
     created_at: createdAt,
     ...(input.derives_from !== undefined ? { derives_from: [...input.derives_from] } : {}),
+    // v0.10 (odd/tasks/fathom-probabilistic-workflows.md T1 / S3): the
+    // additive optional embedded prompt carries onto the element when the
+    // input provides one; absence stays absence (no fabrication, no
+    // backfill — the no-prompt state).
+    ...(input.prompt !== undefined ? { prompt: requireOptionalString(input.prompt, "prompt") } : {}),
   };
 
   switch (category) {

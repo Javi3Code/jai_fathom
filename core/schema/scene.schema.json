@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fathom.localhost/schema/scene.schema.json",
   "title": "FATHOM scene contract v0.6",
-  "description": "Two-layer scene contract (ADR 0002): visual representation (how it looks) and semantic representation (what it means), kept separate. Seven semantic categories (ADR 0002). Stable element keys with grammar ^[A-Z]{1,2}[0-9]{1,4}$ (ADR 0010). Agent actions as proposals (ADR 0005). v0.2 adds the hierarchical exploration spaces and harness session contract (ADR 0009/0011) on the board document, extends derives_from with qualified cross-space lineage references <space_id>/<KEY>, and extends change_kind with derive_space and discard_branch. v0.3 adds proposal batches (ADR 0013: batch_id on agent actions), candidate-set variants and source_comment_id (ADR 0014) and selected_variant on decision records. v0.4 (odd/tasks/fathom-core-v0.8.md T2) adds the typed relation layer: a first-class `relations` collection on the semantic layer (typed `rel:<slug>` edges between living elements, beside `keys` — not a new semantic category), the `relate`/`unrelate` change_kinds carrying relation edits through the proposal→decision flow, and the schema_version bump 0.3.0 → 0.4.0 (stored 0.1.0/0.2.0/0.3.0 scenes are lifted by upgradeScene on read; the lift adds the relations collection empty). Referential integrity that JSON Schema can express (required fields, enums, id patterns) is enforced here; existence and acyclicity of references are enforced in code. v0.5 (odd/tasks/fathom-core-v0.9.md T1) adds the provenance layer: the additive optional `provenance_trace` record `{ source_kind: session|proposal|command|manual, source_id?, created_at }` on every semantic element and on typed relations — the production anchor the applier paths stamp from the acting context (direct writes stamp `manual`) — and the schema_version bump 0.4.0 → 0.5.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0 scenes are lifted by upgradeScene on read; the 0.4.0 → 0.5.0 lift is the version bump alone and does NOT backfill traces: elements without the field stay valid). v0.9 T3 (odd/tasks/fathom-core-v0.9.md T3) adds the crystallization layer: the additive optional `crystallization` record `{ crystallized_at, evidence: [{ command_id, observed_at? }], state: draft|crystal }` on typed relations — the audit metadata the promotion path stamps when a human actor promotes an observed pattern with its command-log evidence (the Nowledge-Mem progressive-disclosure pattern absorbed) — and the schema_version bump 0.5.0 → 0.6.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0/0.5.0 scenes are lifted by upgradeScene on read; the 0.5.0 → 0.6.0 lift is the version bump alone and does NOT backfill crystallization records: relations without the field stay valid and absence IS the uncrystallized draft state).",
+  "description": "Two-layer scene contract (ADR 0002): visual representation (how it looks) and semantic representation (what it means), kept separate. Seven semantic categories (ADR 0002). Stable element keys with grammar ^[A-Z]{1,2}[0-9]{1,4}$ (ADR 0010). Agent actions as proposals (ADR 0005). v0.2 adds the hierarchical exploration spaces and harness session contract (ADR 0009/0011) on the board document, extends derives_from with qualified cross-space lineage references <space_id>/<KEY>, and extends change_kind with derive_space and discard_branch. v0.3 adds proposal batches (ADR 0013: batch_id on agent actions), candidate-set variants and source_comment_id (ADR 0014) and selected_variant on decision records. v0.4 (odd/tasks/fathom-core-v0.8.md T2) adds the typed relation layer: a first-class `relations` collection on the semantic layer (typed `rel:<slug>` edges between living elements, beside `keys` — not a new semantic category), the `relate`/`unrelate` change_kinds carrying relation edits through the proposal→decision flow, and the schema_version bump 0.3.0 → 0.4.0 (stored 0.1.0/0.2.0/0.3.0 scenes are lifted by upgradeScene on read; the lift adds the relations collection empty). Referential integrity that JSON Schema can express (required fields, enums, id patterns) is enforced here; existence and acyclicity of references are enforced in code. v0.5 (odd/tasks/fathom-core-v0.9.md T1) adds the provenance layer: the additive optional `provenance_trace` record `{ source_kind: session|proposal|command|manual, source_id?, created_at }` on every semantic element and on typed relations — the production anchor the applier paths stamp from the acting context (direct writes stamp `manual`) — and the schema_version bump 0.4.0 → 0.5.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0 scenes are lifted by upgradeScene on read; the 0.4.0 → 0.5.0 lift is the version bump alone and does NOT backfill traces: elements without the field stay valid). v0.9 T3 (odd/tasks/fathom-core-v0.9.md T3) adds the crystallization layer: the additive optional `crystallization` record `{ crystallized_at, evidence: [{ command_id, observed_at? }], state: draft|crystal }` on typed relations — the audit metadata the promotion path stamps when a human actor promotes an observed pattern with its command-log evidence (the Nowledge-Mem progressive-disclosure pattern absorbed) — and the schema_version bump 0.5.0 → 0.6.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0/0.5.0 scenes are lifted by upgradeScene on read; the 0.5.0 → 0.6.0 lift is the version bump alone and does NOT backfill crystallization records: relations without the field stay valid and absence IS the uncrystallized draft state). v0.10 (odd/tasks/fathom-probabilistic-workflows.md T1 / S3) adds the embedded prompt layer: the additive OPTIONAL `prompt` (string) on every semantic element category — scene data for the embedded-prompt probabilistic workflow (a prompt run only creates pending proposals / candidate variants, S2/ADR 0005). Backward-compatible: NO schema_version bump (the const stays \"0.6.0\"), no lift touches the field and it is NOT backfilled — elements without it stay valid and absence IS the no-prompt state; the MCP tool surface stays frozen at 41 tools.",
   "type": "object",
   "additionalProperties": false,
   "required": ["scene_id", "schema_version", "space_id", "visual_layer", "semantic_layer"],
@@ -112,6 +112,10 @@
     "non_empty_string": {
       "type": "string",
       "minLength": 1
+    },
+    "embedded_prompt": {
+      "description": "Embedded prompt (v0.10, odd/tasks/fathom-probabilistic-workflows.md T1 / S3): the additive OPTIONAL scene-data field an element carries for the embedded-prompt probabilistic workflow — the prompt text a run spins candidate variants from (the run only creates pending proposals / candidate variants, S2/ADR 0005 — never a silent scene write). Plain string (any string, including the empty one); a non-string value is rejected here with the element instance path. Backward-compatible: elements WITHOUT the field stay valid (no backfill — absence IS the no-prompt state) and the schema_version stays 0.6.0 (no lift touches this field).",
+      "type": "string"
     },
     "date_time": {
       "type": "string",
@@ -228,7 +232,8 @@
         "created_at": { "$ref": "#/$defs/date_time" },
         "updated_at": { "$ref": "#/$defs/date_time" },
         "key": { "$ref": "#/$defs/element_key" },
-        "derives_from": { "$ref": "#/$defs/derives_from" }
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "node": {
@@ -246,7 +251,8 @@
         "created_at": { "$ref": "#/$defs/date_time" },
         "updated_at": { "$ref": "#/$defs/date_time" },
         "key": { "$ref": "#/$defs/element_key" },
-        "derives_from": { "$ref": "#/$defs/derives_from" }
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "edge": {
@@ -267,7 +273,8 @@
         "derives_from": { "$ref": "#/$defs/derives_from" },
         "source": { "$ref": "#/$defs/element_id" },
         "target": { "$ref": "#/$defs/element_id" },
-        "relation": { "$ref": "#/$defs/non_empty_string" }
+        "relation": { "$ref": "#/$defs/non_empty_string" },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "container": {
@@ -289,7 +296,8 @@
         "contains": {
           "type": "array",
           "items": { "$ref": "#/$defs/element_id" }
-        }
+        },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "document": {
@@ -307,7 +315,8 @@
         "created_at": { "$ref": "#/$defs/date_time" },
         "updated_at": { "$ref": "#/$defs/date_time" },
         "key": { "$ref": "#/$defs/element_key" },
-        "derives_from": { "$ref": "#/$defs/derives_from" }
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "media": {
@@ -325,7 +334,8 @@
         "created_at": { "$ref": "#/$defs/date_time" },
         "updated_at": { "$ref": "#/$defs/date_time" },
         "key": { "$ref": "#/$defs/element_key" },
-        "derives_from": { "$ref": "#/$defs/derives_from" }
+        "derives_from": { "$ref": "#/$defs/derives_from" },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "comment": {
@@ -345,7 +355,8 @@
         "key": { "$ref": "#/$defs/element_key" },
         "derives_from": { "$ref": "#/$defs/derives_from" },
         "anchor": { "$ref": "#/$defs/element_id" },
-        "body": { "type": "string" }
+        "body": { "type": "string" },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "decision_record": {
@@ -407,7 +418,8 @@
         "source_comment_id": {
           "description": "Comment the proposal originates from (ADR 0014 comment -> proposal); a comment element id.",
           "$ref": "#/$defs/element_id"
-        }
+        },
+        "prompt": { "$ref": "#/$defs/embedded_prompt" }
       }
     },
     "alias_entry": {

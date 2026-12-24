@@ -24,6 +24,16 @@
  * holds for boards: v0.3.0 adds no required board field, so a stored 0.2.0
  * board lifts by the version bump alone and stays readable forever; board
  * writes store 0.3.0.
+ *
+ * v0.10 (odd/tasks/fathom-probabilistic-workflows.md T1 / S3) adds the
+ * embedded prompt layer: the additive optional `prompt` (string) on semantic
+ * elements. The lift is UNAFFECTED and needs no new step — the field is
+ * optional within 0.6.0 (no version bump): stored scenes never carried it and
+ * the lift does NOT backfill it (absence IS the no-prompt state), while a
+ * 0.6.0 scene that carries prompts passes through the lift unchanged
+ * (structuredClone preserves the field; the schema accepts it). Old scenes
+ * load exactly as before and new scenes carry their prompts through the
+ * store round-trip and the proposal flow.
  */
 import { FathomValidationError } from "./errors.js";
 import { formatValidationErrors, validateBoard, validateScene } from "./schema.js";
@@ -102,6 +112,11 @@ export function upgradeScene(
     // record is NOT backfilled (documented choice: absence IS the
     // uncrystallized draft state for a relation that predates the
     // crystallization era).
+    // v0.10 (odd/tasks/fathom-probabilistic-workflows.md T1 / S3): the
+    // embedded prompt is an additive optional element field WITHIN 0.6.0 —
+    // no lift step touches it: stored scenes never carried it (no backfill,
+    // absence IS the no-prompt state) and a 0.6.0 scene carrying prompts
+    // passes through the structuredClone above unchanged.
     if (version === "0.1.0" || version === "0.2.0" || version === "0.3.0") {
       // v0.10 T2 (B3): shape guard — a stored scene without a well-formed
       // semantic_layer must not crash the lift with a raw TypeError: the
