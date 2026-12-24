@@ -28,6 +28,10 @@
  *   core/node_modules/.bin/tsx core/bench/bench.mjs        (from the repo root)
  *   node_modules/.bin/tsx bench/bench.mjs                  (from core/)
  *
+ * Opt-in 100k scale (external review S3 — the eval asked for 100k elements,
+ * not just 10k): add --with-100k (or --scale=100k) to append a 100k tier to
+ * the default 1k/5k/10k run. The default run is unchanged.
+ *
  * Or against the built dist with plain node (after `pnpm --dir core build`):
  *
  *   node core/bench/bench.mjs
@@ -48,6 +52,9 @@ const SCALES = [
   { label: "5k", elements: 5000 },
   { label: "10k", elements: 10000 },
 ];
+/** Opt-in extra tier (external review S3): --with-100k or --scale=100k. */
+const WITH_100K =
+  process.argv.includes("--with-100k") || process.argv.includes("--scale=100k");
 const RELATION_RATIO = 2;
 /** Titles patched by the measured updateScene mutation. */
 const PATCH_COUNT = 100;
@@ -127,11 +134,16 @@ const nodeId = (i) => `el:bench-${i}`;
 
 /**
  * Element keys: the key grammar caps a numeric suffix at 4 digits
- * (^[A-Z]{1,2}[0-9]{1,4}$), so the 10k scale spills into the B prefix after
- * A1..A9999 (keys stay unique and valid — INV-02).
+ * (^[A-Z]{1,2}[0-9]{1,4}$), so keys spill into the next letter prefix after
+ * each block of 9999 — A1..A9999, then B1..B9999, and so on (keys stay
+ * unique and valid — INV-02). The 10k scale spills into B after A1..A9999;
+ * the opt-in 100k scale spans blocks A..K. The formula is identical to the
+ * old two-branch form for every scale up to 10k.
  */
 function keyFor(i) {
-  return i < 9999 ? `A${i + 1}` : `B${i - 9998}`;
+  const block = Math.floor(i / 9999);
+  const suffix = (i % 9999) + 1;
+  return `${String.fromCharCode(65 + block)}${suffix}`;
 }
 
 /** Descriptor batch at the given scale: n nodes + 2n typed relations. */
@@ -162,17 +174,21 @@ function makeDescriptors(n) {
 async function main() {
   const { core, via } = await loadCore();
 
+  const scales = WITH_100K
+    ? [...SCALES, { label: "100k", elements: 100000 }]
+    : SCALES;
+
   console.log("FATHOM core scale benchmark");
   console.log(
     `node ${process.version} — core loaded from ${via}; ` +
-      `scales: ${SCALES.map((s) => s.label).join("/")} elements, ` +
+      `scales: ${scales.map((s) => s.label).join("/")} elements, ` +
       `${RELATION_RATIO}x typed relations; updateScene patches ${PATCH_COUNT} titles; ` +
       `command log: ${COMMAND_COUNT} entries; measurement only — no assertions.`,
   );
   console.log("");
 
   const rows = [];
-  for (const scale of SCALES) {
+  for (const scale of scales) {
     const n = scale.elements;
     const r = n * RELATION_RATIO;
     const space = `page:bench-${scale.label}`;

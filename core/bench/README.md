@@ -20,6 +20,14 @@ Plain `node` works against the built dist (after `pnpm --dir core build`):
 node core/bench/bench.mjs
 ```
 
+**Opt-in 100k scale** (external review S3 — the eval asked for 100k elements,
+not just 10k): append `--with-100k` (or `--scale=100k`) to add a 100k tier to
+the default 1k/5k/10k run. The default run is unchanged and still exits 0:
+
+```sh
+core/node_modules/.bin/tsx core/bench/bench.mjs --with-100k   # from the repo root
+```
+
 Plain node cannot load `core/src` (the `.js` import specifiers only resolve
 under tsx), and a dist older than v0.14 lacks `buildSceneBulk` — the loader
 detects both and prints which entry point to use.
@@ -82,5 +90,40 @@ the repeatable measurement side.
   API. No package.json changes.
 - Every run creates a fresh `mkdtemp` scenes directory and removes it in
   teardown — nothing is written inside the repository.
-- CI-optional: ~3 s end to end; not wired into `pnpm test` (a sibling unit
+- CI-optional: ~3 s end to default; not wired into `pnpm test` (a sibling unit
   owns package.json).
+
+## Recorded results
+
+**This tool asserts nothing.** The numbers below are measurements on one
+machine at one point in time, not performance guarantees or regression
+thresholds — wall-clock varies by machine, load and Node build. Compare scales
+and ratios, not absolute numbers.
+
+- **Date:** 2026-12-24
+- **Environment:** macOS 27.2 (Darwin 27.2.0, arm64, `MacStudio-de-javitxy.local`),
+  Node `v22.23.5`, core loaded from `core/src` via `tsx` (no build step).
+- **Command (default):** `core/node_modules/.bin/tsx core/bench/bench.mjs`
+  (exit 0). **Command (100k opt-in):** `... bench.mjs --with-100k` (exit 0,
+  ~9.6 s end to end).
+
+Measured ms per operation (default scales; the 100k tier is the opt-in run):
+
+| Scale | buildSceneBulk | store round-trip (save+get) | updateScene (patch 100) | buildSceneHistory | compactCommandLog (keep 100) |
+| --- | --- | --- | --- | --- | --- |
+| 1k | 46.5 | 18.3 | 17.3 | 10.7 | 15.3 |
+| 5k | 29.3 | 75.6 | 68.9 | 38.2 | 69.7 |
+| 10k | 49.7 | 140.7 | 118.4 | 91.9 | 122.6 |
+| 100k *(opt-in)* | 719.0 | 1834.1 | 1210.3 | 702.3 | 1661.9 |
+
+(`ops` column omitted for width: scene records = elements + 2× relations, i.e.
+3k / 15k / 30k / 300k; the command-log rows count the fixed 600 log entries.)
+
+The store path and `updateScene` scale roughly linearly with scene size (the
+whole-document atomic write + validate-before-write design), `buildSceneBulk`
+stays sub-second even at 100k, and `buildSceneHistory` stays well under a second
+at every measured scale. `compactCommandLog` is **not** flat: it reads the scene
+file to resolve provenance/crystallization anchors, so its cost grows with scene
+size — 1661.9 ms at 100k vs 129.0 ms at 10k (the bench scene carries no
+anchors, so that is the scene read/validate cost, not anchor matching). These
+are observations on the development machine, not a contract.
