@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fathom Glass — stress test 1k nodos (T3 perf)</title>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./glass.css">
+<style>
+  /* Estilos locales del stress test: layout, lienzo grande y barra de stats.
+     Colores/tipografía/material vienen de tokens.css + glass.css. */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--fg-canvas); color: var(--fg-ink); font: var(--type-body); }
+
+  /* ---- Barra de stats fija (harness de perf) ---- */
+  .statsbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
+    border-radius: 0;
+    font: var(--type-meta);
+  }
+  .statsbar h1 { font: var(--type-label); margin-right: var(--space-2); }
+  .statsbar .stat { color: var(--fg-muted); }
+  .statsbar .stat b { color: var(--fg-ink); font-weight: 600; }
+  .statsbar .spacer { flex: 1; }
+  .btn {
+    font: var(--type-label);
+    color: var(--fg-ink);
+    background: var(--fg-surface);
+    border: 1px solid var(--fg-hairline);
+    border-radius: var(--radius-sm);
+    padding: var(--space-1) var(--space-3);
+    cursor: pointer;
+    transition: background var(--motion-fast) var(--ease-standard),
+                box-shadow var(--motion-fast) var(--ease-standard);
+  }
+  .btn:hover { box-shadow: var(--elev-1); }
+
+  /* ---- Lienzo grande con desplazamiento ---- */
+  .stage-wrap {
+    position: absolute; inset: 0; top: 52px;
+    overflow: auto;
+  }
+  .stage {
+    position: relative; width: 6400px; height: 3500px;
+    background:
+      radial-gradient(1200px 900px at 15% 12%, var(--node-concept-soft), transparent 70%),
+      radial-gradient(1400px 1000px at 85% 85%, var(--node-component-soft), transparent 70%),
+      var(--fg-canvas);
+  }
+  .stage::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(var(--fg-hairline) 1px, transparent 1px);
+    background-size: 26px 26px;
+  }
+  .edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .edge { fill: none; stroke-width: 1.5; opacity: 0.85; }
+  .edge--dependency { stroke: var(--edge-dependency); stroke-dasharray: var(--edge-dependency-dash); }
+  .edge--transition { stroke: var(--edge-transition); stroke-dasharray: var(--edge-transition-dash); }
+  .edge--communication { stroke: var(--edge-communication); stroke-dasharray: var(--edge-communication-dash); }
+
+  /* ---- Nodos semánticos (tarjetas ligeras, mismo lenguaje que demo.html) ---- */
+  .node {
+    position: absolute; z-index: 2;
+    width: 150px; height: 46px;
+    border-radius: var(--radius-sm);
+    padding: var(--space-1) var(--space-2);
+    display: grid; gap: 0; align-content: center;
+    overflow: hidden;
+  }
+  .node__type { font: var(--type-meta); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; }
+  .node__title { font: var(--type-label); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .node--concept { border-color: var(--node-concept); background: var(--node-concept-soft); }
+  .node--concept .node__type { color: var(--node-concept); }
+  .node--task { border-color: var(--node-task); background: var(--node-task-soft); }
+  .node--task .node__type { color: var(--node-task); }
+  .node--component { border-color: var(--node-component); background: var(--node-component-soft); }
+  .node--component .node__type { color: var(--node-component); }
+  .node--generic { border-color: var(--node-generic); background: var(--node-generic-soft); }
+  .node--generic .node__type { color: var(--node-generic); }
+
+  /* ---- Comparativa vidrio vs plano: desactiva el material sin tocar glass.css ---- */
+  .stage--plain .node {
+    background: var(--fg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: var(--elev-1);
+  }
+  .stage--plain .node::before { display: none; }
+
+  /* ---- Movimiento reducido: sin transiciones ni animaciones locales ---- */
+  @media (prefers-reduced-motion: reduce) {
+    .btn, .node, .statsbar, .statsbar * {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+      transition-delay: 0ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <header class="statsbar fg-glass" role="status" aria-label="Métricas de rendimiento del stress test">
+    <h1>Fathom Glass — stress 1k</h1>
+    <span class="stat">nodos <b id="stat-nodes">—</b></span>
+    <span class="stat">aristas <b id="stat-edges">—</b></span>
+    <span class="stat">build <b id="stat-build">—</b></span>
+    <span class="stat">render <b id="stat-render">—</b></span>
+    <span class="stat">p95 frame <b id="stat-p95">—</b></span>
+    <span class="spacer"></span>
+    <button id="btn-rerun" class="btn fg-focus" type="button">Re-medir</button>
+    <button id="btn-glass" class="btn fg-focus" type="button" aria-pressed="true">Vidrio: on</button>
+    <button id="btn-theme" class="btn fg-focus" type="button" aria-pressed="false">Modo oscuro</button>
+  </header>
+
+  <div class="stage-wrap">
+    <div class="stage" id="stage" aria-label="Lienzo de estrés con 1000 nodos de vidrio y sus aristas">
+      <svg class="edges" id="edges" aria-hidden="true" focusable="false"></svg>
+      <div id="nodes"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // ---- Parámetros deterministas del stress ----
+      var NODE_COUNT = 1000;
+      var COLS = 40;
+      var CELL_W = 160;
+      var CELL_H = 140;
+      var NODE_W = 150;
+      var NODE_H = 46;
+      var CANVAS_W = COLS * CELL_W;        // 6400
+      var CANVAS_H = Math.ceil(NODE_COUNT / COLS) * CELL_H; // 3500
+      var FRAME_SAMPLES = 30;
+
+      var TYPES = ["concept", "task", "component", "generic"];
+      var EDGE_TYPES = ["dependency", "transition", "communication"];
+
+      // Vocabulario compacto y realista (sin lorem); etiquetas = palabra + id.
+      var VOCAB = {
+        concept: ["Motor semántico", "Contrato de escena", "Modelo JSON", "Grafo de conocimiento",
+                  "Espacio de ideas", "Schema escena v1", "Ontología base", "Mapa de concepto",
+                  "Contexto compartido", "Taxonomía nodos"],
+        task: ["Definir contrato", "Migrar renderer", "Revisar accesibilidad", "Escribir tests",
+               "Diseñar paleta", "Optimizar blur", "Cerrar integración", "Planificar spike",
+               "Auditar tokens", "Documentar API"],
+        component: ["Renderer canvas", "Panel derecho", "Paleta comandos", "Barra revisión",
+                    "Inspector nodos", "Mini-mapa", "Timeline cambios", "Buscador global",
+                    "Command bar", "Exportador escena"],
+        generic: ["Nota reunión", "Idea suelta", "Pendiente cliente", "Referencia paper",
+                  "Borrador flujo", "Decisión abierta", "Riesgo técnico", "Hipótesis",
+                  "Pregunta clave", "Backlog menor"]
+      };
+
+      // PRNG determinista (mulberry32): misma escena en cada carga.
+      function mulberry32(seed) {
+        var a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6D2B79F5) | 0;
+          var t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function pad3(n) { return String(n).padStart(3, "0"); }
+
+      // ---- (a) Modelo de escena: nodos + aristas deterministas ----
+      function buildSceneModel() {
+        var rnd = mulberry32(20261224);
+        var nodes = new Array(NODE_COUNT);
+        var i, col, row, type, words;
+        for (i = 0; i < NODE_COUNT; i++) {
+          type = TYPES[i % 4];
+          words = VOCAB[type];
+          col = i % COLS;
+          row = Math.floor(i / COLS);
+          nodes[i] = {
+            id: i,
+            type: type,
+            label: words[i % words.length] + " #" + pad3(i),
+            x: col * CELL_W + 5 + Math.floor(rnd() * (CELL_W - NODE_W - 10)),
+            y: row * CELL_H + 5 + Math.floor(rnd() * (CELL_H - NODE_H - 10))
+          };
+        }
+        // ~1000 aristas: cada nodo (salvo el primero) enlaza con un nodo cercano
+        // anterior → grafo local determinista, sin cruces aleatorios globales.
+        var edges = new Array(NODE_COUNT - 1);
+        for (i = 1; i < NODE_COUNT; i++) {
+          var target = Math.max(0, i - 1 - Math.floor(rnd() * 10));
+          edges[i - 1] = {
+            from: i,
+            to: target,
+            type: EDGE_TYPES[i % 3]
+          };
+        }
+        return { nodes: nodes, edges: edges };
+      }
+
+      // ---- (b) Render a DOM: una inyección de nodos + un SVG con <line> ----
+      function renderScene(model) {
+        var nodesEl = document.getElementById("nodes");
+        var edgesEl = document.getElementById("edges");
+        edgesEl.setAttribute("viewBox", "0 0 " + CANVAS_W + " " + CANVAS_H);
+        edgesEl.setAttribute("width", String(CANVAS_W));
+        edgesEl.setAttribute("height", String(CANVAS_H));
+
+        var nodeParts = new Array(model.nodes.length);
+        var n, node;
+        for (var j = 0; j < model.nodes.length; j++) {
+          node = model.nodes[j];
+          nodeParts[j] =
+            '<div class="node node--' + node.type + ' fg-glass fg-glass--soft" ' +
+            'style="left:' + node.x + "px;top:" + node.y + 'px">' +
+            '<span class="node__type">' + node.type + "</span>" +
+            '<span class="node__title">' + node.label + "</span>" +
+            "</div>";
+        }
+        nodesEl.innerHTML = nodeParts.join("");
+
+        var edgeParts = new Array(model.edges.length);
+        var e, a, b;
+        for (var k = 0; k < model.edges.length; k++) {
+          e = model.edges[k];
+          a = model.nodes[e.from];
+          b = model.nodes[e.to];
+          edgeParts[k] =
+            '<line class="edge edge--' + e.type + '" ' +
+            'x1="' + (a.x + NODE_W / 2) + '" y1="' + (a.y + NODE_H / 2) + '" ' +
+            'x2="' + (b.x + NODE_W / 2) + '" y2="' + (b.y + NODE_H / 2) + '"/>';
+        }
+        edgesEl.innerHTML = edgeParts.join("");
+      }
+
+      // ---- (c) p95 de frame times tras el render (~30 frames rAF) ----
+      function measureFrames(samples, done) {
+        var deltas = [];
+        var last = 0;
+        function tick(now) {
+          if (last > 0) deltas.push(now - last);
+          last = now;
+          if (deltas.length < samples) {
+            requestAnimationFrame(tick);
+          } else {
+            var sorted = deltas.slice().sort(function (x, y) { return x - y; });
+            var idx = Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1);
+            done(sorted[idx], sorted);
+          }
+        }
+        requestAnimationFrame(tick);
+      }
+
+      function setStat(id, text) { document.getElementById(id).textContent = text; }
+
+      function runStress() {
+        setStat("stat-build", "…");
+        setStat("stat-render", "…");
+        setStat("stat-p95", "…");
+
+        var t0 = performance.now();
+        var model = buildSceneModel();
+        var t1 = performance.now();
+
+        renderScene(model);
+        var t2 = performance.now();
+
+        var buildMs = t1 - t0;
+        var renderMs = t2 - t1;
+
+        setStat("stat-nodes", String(model.nodes.length));
+        setStat("stat-edges", String(model.edges.length));
+        setStat("stat-build", buildMs.toFixed(1) + " ms");
+        setStat("stat-render", renderMs.toFixed(1) + " ms");
+
+        measureFrames(FRAME_SAMPLES, function (p95) {
+          setStat("stat-p95", p95.toFixed(1) + " ms");
+          console.log("[fathom-stress]", {
+            nodes: model.nodes.length,
+            edges: model.edges.length,
+            buildMs: +buildMs.toFixed(2),
+            renderMs: +renderMs.toFixed(2),
+            p95FrameMs: +p95.toFixed(2),
+            frames: FRAME_SAMPLES
+          });
+        });
+      }
+
+      // ---- Controles ----
+      var glassOn = true;
+      document.getElementById("btn-glass").addEventListener("click", function () {
+        glassOn = !glassOn;
+        document.getElementById("stage").classList.toggle("stage--plain", !glassOn);
+        this.textContent = "Vidrio: " + (glassOn ? "on" : "off");
+        this.setAttribute("aria-pressed", String(glassOn));
+        runStress(); // re-medir para comparar vidrio vs plano
+      });
+
+      document.getElementById("btn-rerun").addEventListener("click", runStress);
+
+      document.getElementById("btn-theme").addEventListener("click", function () {
+        var root = document.documentElement;
+        var isDark = root.getAttribute("data-theme") === "dark";
+        root.setAttribute("data-theme", isDark ? "light" : "dark");
+        this.textContent = isDark ? "Modo oscuro" : "Modo claro";
+        this.setAttribute("aria-pressed", String(!isDark));
+      });
+
+      runStress();
+    })();
+  </script>
+
+</body>
+</html>
