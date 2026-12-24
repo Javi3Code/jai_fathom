@@ -37,6 +37,10 @@ expose them over MCP for external agents (see the Agent Card, `agent-card.json`)
 macOS. Windows is not yet supported for the lock-based store: the rename/rmdir-based
 userspace lock is not yet portable, pending a portability pass.
 
+**External developer guide.** Integration examples (MCP deployment, library usage),
+the agent-creation tutorial, the extension guide, contract migrations and the
+compatibility guarantees live in [`docs/integrations.md`](../docs/integrations.md).
+
 ## What's new in 0.9
 
 **T1 (provenance and version chain)** bumps the scene contract to **0.5.0** with
@@ -1739,6 +1743,18 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   (scene files and the board share the discipline). A lock older than **30 s** is
   considered stale and reclaimed; acquisition gives up after a 10 s timeout with
   `FathomStoreError` (`lock_timeout`).
+- **Fencing limitation (documented, not a hidden defect).** The lease lock
+  (`core/src/lock.ts`) narrows the race windows of a userspace lock but cannot
+  close them: the ownership check and the atomic write rename are two separate
+  userspace steps, never one indivisible operation, so a lease stolen in between
+  the check and the rename can still be overtaken by that write. The fencing
+  token (`assertLockCurrent` before writing) reduces the window but does not
+  eliminate it; the complete fix would be OS-level atomic fencing (a
+  kernel-checked CAS/flock-guarded lock whose validity is verified at write
+  time). This is the strongest userspace discipline available, and the
+  adversarial stress suite (`core/test/contract/v020-lock-stress.test.ts`)
+  proves it holds under adversarial concurrency (no lost updates, no corruption,
+  no wedge).
 - Writes are **atomic**: write to a temp file in the same directory, then `rename`.
 - **Validate before write**: `saveScene`, `getScene` and `updateScene` validate **schema
   and referential integrity** (`validateScene` stays schema-only; integrity comes from
