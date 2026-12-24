@@ -37,6 +37,7 @@
  *   - browser: <script src="./interact.js"> attaches globalThis.FathomInteract
  *   - Node:    require("./interact.js") returns the same API (module.exports)
  */
+(function () {
 "use strict";
 
 /* ------------------------------------------------------------------------ */
@@ -421,3 +422,4 @@ if (typeof module !== "undefined" && typeof module.exports !== "undefined") {
 } else {
   globalThis.FathomInteract = api;
 }
+})();

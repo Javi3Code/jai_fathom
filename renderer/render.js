@@ -27,6 +27,7 @@
  * Types: the RenderModel contract is documented with JSDoc typedefs below
  * (the contract any renderer consumes); see renderer/README.md.
  */
+(function () {
 "use strict";
 
 /* ------------------------------------------------------------------------ */
@@ -611,3 +612,4 @@ if (typeof module !== "undefined" && typeof module.exports !== "undefined") {
 } else {
   globalThis.FathomRender = api;
 }
+})();
