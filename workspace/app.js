@@ -116,15 +116,23 @@
     return vis[focusIndex];
   }
 
-  // The ONE node-by-id lookup helper (S8): the inspector and the status line
-  // share it. Total by design — when the id is not in the model (or no model
-  // is loaded) it returns a fallback object instead of undefined.
+  // The total fallback object for an id that is not in the model (or when no
+  // model is loaded). Shared by byIdSafe() and the inspector's per-render map
+  // so both keep the identical readout for a missing id.
+  function fallbackNode(id) {
+    return { id: id, kind: "node", title: id, key: "", tags: [] };
+  }
+
+  // The node-by-id lookup helper (S8), used by the status line and other
+  // single-shot lookups; renderInspector() builds its own per-render Map for
+  // O(nodes + edges). Total by design — when the id is not in the model (or
+  // no model is loaded) it returns a fallback object instead of undefined.
   function byIdSafe(id) {
-    if (!model) return { id: id, kind: "node", title: id, key: "", tags: [] };
+    if (!model) return fallbackNode(id);
     for (var i = 0; i < model.nodes.length; i += 1) {
       if (model.nodes[i].id === id) return model.nodes[i];
     }
-    return { id: id, kind: "node", title: id, key: "", tags: [] };
+    return fallbackNode(id);
   }
 
   function describe(node) {
@@ -236,11 +244,18 @@
     if (s.selection.length > 1) {
       inspectorBody.appendChild(el("p", "count", s.selection.length + " nodes selected"));
     }
-    // S8: the inspector uses the same byIdSafe() lookup as the rest of the
-    // viewer — no second by-id map. The fallback object keeps the readout
-    // total (selection ids always come from model nodes, so the fallback is
-    // the unreachable-but-safe branch).
-    var node = byIdSafe(s.selection[s.selection.length - 1]);
+    // S8/R3-INSPECTOR-LOOKUP-COMPLEXITY: build ONE id->node Map per render
+    // (O(nodes)) and use it for the selected node and every rendered edge,
+    // restoring O(nodes + edges) instead of a linear byIdSafe() scan per edge.
+    // The fallback object keeps the readout total and is identical to what
+    // byIdSafe() returns for a missing id (selection ids always come from
+    // model nodes, so the fallback is the unreachable-but-safe branch).
+    var nodeById = new Map();
+    for (var m = 0; m < model.nodes.length; m += 1) {
+      nodeById.set(model.nodes[m].id, model.nodes[m]);
+    }
+    var node = nodeById.get(s.selection[s.selection.length - 1]) ||
+      fallbackNode(s.selection[s.selection.length - 1]);
 
     inspectorBody.appendChild(el("h3", null, node.title));
     var dl = el("dl");
@@ -274,7 +289,7 @@
       if (edge.source !== node.id && edge.target !== node.id) continue;
       touched += 1;
       var otherId = edge.source === node.id ? edge.target : edge.source;
-      var other = byIdSafe(otherId);
+      var other = nodeById.get(otherId) || fallbackNode(otherId);
       var dir = edge.source === node.id ? "→" : "←";
       var div = el("div", edge.tone === "amber" ? "rel crystal" : "rel");
       div.appendChild(el("span", "kind",
