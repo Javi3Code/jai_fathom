@@ -39,7 +39,7 @@ userspace lock is not yet portable, pending a portability pass.
 
 **External developer guide.** Integration examples (MCP deployment, library usage),
 the agent-creation tutorial, the extension guide, contract migrations and the
-compatibility guarantees live in [`docs/integrations.md`](../docs/integrations.md).
+compatibility guarantees live in [`INTEGRATIONS.md`](../INTEGRATIONS.md).
 
 ## What's new in 0.9
 

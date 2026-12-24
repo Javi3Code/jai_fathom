@@ -29,7 +29,7 @@ Three pillars:
   hit-testing, selection, search/filter, semantic-layer toggle, undo/redo history), pure
   layout/draw (`renderer/render.js`) and pure SVG export (`modelToSvg`); `renderer/demo.html`
   is a thin wiring shell that works from `file://`.
-- **External developer guide** — [`docs/integrations.md`](docs/integrations.md): MCP
+- **External developer guide** — [`INTEGRATIONS.md`](INTEGRATIONS.md): MCP
   deployment examples, library integration, the agent-creation tutorial, the extension
   guide, contract migrations and compatibility guarantees.
 - **Benchmark** — [`core/bench/`](core/bench/README.md): a repeatable large-scene scale
