@@ -45,13 +45,11 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { createFathomMcpServer } from "../../mcp/server.js";
 import {
   addAdapter,
-  addBranch,
   addElement,
   addRelation,
   assertSceneIntegrity,
   commandProvenanceTrace,
   compactCommandLog,
-  createBoard,
   createScene,
   crystallizeRelation,
   getBoard,
@@ -60,21 +58,21 @@ import {
   getVersionSnapshot,
   listCommands,
   openSession,
-  recordBatchVersion,
   recordCommand,
   restoreVersion,
   saveBoard,
   saveScene,
-  saveVersionSnapshot,
   transitionSession,
   updateElement,
   validateScene,
-  type Board,
-  type Scene,
 } from "../../src/index.js";
-
-const HUMAN = { kind: "human", origin: "operator" } as const;
-const ACTOR = "operator";
+import {
+  ACTOR,
+  HUMAN,
+  seedBoard,
+  seedRestorableVersion,
+  seedScene,
+} from "./v023-restore-fixtures.js";
 
 /** A valid `create` proposal payload (the _scene_propose shape). */
 const CREATE_PAYLOAD_B = {
@@ -115,65 +113,6 @@ function jsonOf<T>(result: CallToolResult): T {
   return JSON.parse(textOf(result)) as T;
 }
 
-/** Seed a scene with one keyed node A1 and save it. */
-function seedScene(spaceId: string): Scene {
-  let scene = createScene(spaceId);
-  scene = addElement(scene, "nodes", {
-    semantic_type: "concept",
-    title: "Captura de contexto",
-    provenance: HUMAN,
-    key: "A1",
-  });
-  saveScene(scenesDir, scene);
-  return scene;
-}
-
-/** Seed the board: the space, one active branch (the public mutator), saved. */
-function seedBoard(spaceId: string): Board {
-  const board = createBoard();
-  board.spaces.push({ space_id: spaceId, kind: "primary", title: "Consistency workspace", status: "open" });
-  const withBranch = addBranch(board, { space_id: spaceId, label: "main" });
-  saveBoard(scenesDir, withBranch);
-  return getBoard(scenesDir);
-}
-
-/**
- * Record a board version for the space WITHOUT a snapshot (the pre-change
- * era: version records carry no content) and save the board. Returns the
- * version id.
- */
-function recordVersionWithoutSnapshot(spaceId: string, batchId: string): string {
-  const board = getBoard(scenesDir);
-  const before = new Set(board.versions.map((v) => v.version_id));
-  const next = recordBatchVersion(board, { space_id: spaceId, batch_id: batchId, actor: ACTOR });
-  saveBoard(scenesDir, next);
-  const created = next.versions.find((v) => !before.has(v.version_id));
-  if (!created) throw new Error("recordVersionWithoutSnapshot: no version created");
-  return created.version_id;
-}
-
-/**
- * Full restore fixture: seeded scene (A1) + board (space, active branch) + a
- * recorded version v1 WITH its snapshot (the post-change batch-close shape),
- * then the scene evolves (A2 added). Returns { versionId, snapshotScene }.
- */
-function seedRestorableVersion(spaceId: string): { versionId: string; snapshotScene: Scene } {
-  const scene = seedScene(spaceId);
-  seedBoard(spaceId);
-  const versionId = recordVersionWithoutSnapshot(spaceId, "btc:v023-seed-batch");
-  saveVersionSnapshot(scenesDir, { version_id: versionId, space_id: spaceId, scene });
-  // The scene evolves after the version was recorded.
-  let evolved = getScene(scenesDir, spaceId);
-  evolved = addElement(evolved, "nodes", {
-    semantic_type: "task",
-    title: "Evolved after the version",
-    provenance: HUMAN,
-    key: "A2",
-  });
-  saveScene(scenesDir, evolved);
-  return { versionId, snapshotScene: scene };
-}
-
 beforeEach(async () => {
   scenesDir = mkdtempSync(join(tmpdir(), "fathom-contract-v023-consistency-"));
   server = createFathomMcpServer({ scenesDir });
@@ -195,8 +134,8 @@ afterEach(async () => {
 describe("v0.23 S1: batch-close decision leaves board, snapshot store and live scene consistent", () => {
   it("the decided batch's version agrees across board versions[], the snapshot store and the committed scene", async () => {
     const spaceId = "page:v023-batch-consistency";
-    seedScene(spaceId);
-    seedBoard(spaceId);
+    seedScene(scenesDir, spaceId);
+    seedBoard(scenesDir, spaceId);
 
     // Drive a two-action batch through the decision path: the first decision
     // leaves a pending action (no version), the second CLOSES the batch and
@@ -281,7 +220,7 @@ describe("v0.23 S1: batch-close decision leaves board, snapshot store and live s
 describe("v0.23 S1: restoreVersion leaves scene, snapshot store, sessions and command log consistent", () => {
   it("after restore: live scene = restored snapshot, the pre_restore backup holds the prior content, sessions untouched, cmd:version-restored references the backup", async () => {
     const spaceId = "page:v023-restore-consistency";
-    const { versionId, snapshotScene } = seedRestorableVersion(spaceId);
+    const { versionId, snapshotScene } = seedRestorableVersion(scenesDir, spaceId);
     // The pre-restore current content (A1 + A2 — evolved after the version).
     const preRestoreScene = getScene(scenesDir, spaceId);
     expect(preRestoreScene.semantic_layer.nodes.map((n) => n.key)).toEqual(["A1", "A2"]);

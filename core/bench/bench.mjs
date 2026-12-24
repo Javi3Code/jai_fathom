@@ -151,24 +151,32 @@ async function timeItAsync(fn) {
 
 const nodeId = (i) => `el:bench-${i}`;
 
+/** Key grammar: the numeric suffix caps at 4 digits, so each single-letter
+ * prefix block holds exactly 9999 keys (A1..A9999, B1..B9999, ...). */
+const KEYS_PER_BLOCK = 9999;
+/** Single-letter prefixes A..Z: the last valid block index is 25 (Z), so the
+ * scheme caps at (25 + 1) * 9999 = 259,974 elements. */
+const MAX_KEY_BLOCK = 25;
+
 /**
  * Element keys: the key grammar caps a numeric suffix at 4 digits
  * (^[A-Z]{1,2}[0-9]{1,4}$), so keys spill into the next letter prefix after
- * each block of 9999 — A1..A9999, then B1..B9999, and so on (keys stay
- * unique and valid — INV-02). The 10k scale spills into B after A1..A9999;
- * the opt-in 100k scale spans blocks A..K. The formula is identical to the
- * old two-branch form for every scale up to 10k.
+ * each block of KEYS_PER_BLOCK — A1..A9999, then B1..B9999, and so on (keys
+ * stay unique and valid — INV-02). The 10k scale spills into B after
+ * A1..A9999; the opt-in 100k scale spans blocks A..K. The formula is
+ * identical to the old two-branch form for every scale up to 10k.
  */
 function keyFor(i) {
-  const block = Math.floor(i / 9999);
-  if (block > 25) {
+  const block = Math.floor(i / KEYS_PER_BLOCK);
+  if (block > MAX_KEY_BLOCK) {
     throw new Error(
       `bench: element index ${i} needs key block ${block} — the single-letter ` +
-        "key prefix scheme (A..Z, 9999 elements per block) caps at 259,974 " +
+        `key prefix scheme (A..Z, ${KEYS_PER_BLOCK} elements per block) caps at ` +
+        `${((MAX_KEY_BLOCK + 1) * KEYS_PER_BLOCK).toLocaleString("en-US")} ` +
         "elements; two-letter prefixes are not implemented.",
     );
   }
-  const suffix = (i % 9999) + 1;
+  const suffix = (i % KEYS_PER_BLOCK) + 1;
   return `${String.fromCharCode(65 + block)}${suffix}`;
 }
 
