@@ -43,8 +43,9 @@
  *                                 (../renderer/render.js, ../renderer/interact.js),
  *                                 served read-only from a fixed whitelist, plus
  *                                 the shared Fathom Glass stylesheets
- *                                 (/ui/tokens.css, /ui/glass.css) from the
- *                                 repo's ui/ directory.
+ *                                 (/ui/tokens.css, /ui/glass.css) and the glass
+ *                                 web-components script (/ui/components.js)
+ *                                 from the repo's ui/ directory.
  *   POST /api/proposals        -> { space_id, actor, change_kind, payload?,
  *                                 preview? } creates a PENDING proposal via
  *                                 the core proposeAction (record-only) and
@@ -583,8 +584,11 @@ function handleScene(res, scenesDir, core, rawId) {
  * shell plus the two pure renderer scripts it loads. The renderer files are
  * served read-only from the repo's renderer/ directory — the viewer is opened
  * through the bridge, which serves them. The shared Fathom Glass stylesheets
- * (ui/tokens.css, ui/glass.css) are served from the repo's ui/ directory the
- * same way: the viewer links them relatively and the bridge serves them.
+ * (ui/tokens.css, ui/glass.css) and the glass web-components script
+ * (ui/components.js — fg-palette / fg-review-bar, which the viewer wires the
+ * prompt -> propose -> decide loop against) are served from the repo's ui/
+ * directory the same way: the viewer links them relatively and the bridge
+ * serves them.
  */
 const STATIC_FILES = new Map([
   ["/", { file: join(WORKSPACE_DIR, "index.html"), type: "text/html; charset=utf-8" }],
@@ -605,6 +609,10 @@ const STATIC_FILES = new Map([
   [
     "/ui/glass.css",
     { file: join(REPO_ROOT, "ui", "glass.css"), type: "text/css; charset=utf-8" },
+  ],
+  [
+    "/ui/components.js",
+    { file: join(REPO_ROOT, "ui", "components.js"), type: "text/javascript; charset=utf-8" },
   ],
 ]);
 

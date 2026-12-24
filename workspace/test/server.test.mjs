@@ -882,7 +882,29 @@ test("the bridge serves the shared Fathom Glass stylesheets (/ui/tokens.css, /ui
   }
 });
 
-test("unknown /ui/*.css paths are 404 (only the whitelisted stylesheets are served)", async () => {
+test("the bridge serves the Fathom Glass components script (/ui/components.js)", async () => {
+  const dir = makeTempScenesDir();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/ui/components.js`);
+    assert.equal(res.status, 200, "/ui/components.js must be served");
+    assert.equal(
+      res.headers.get("content-type"),
+      "text/javascript; charset=utf-8",
+      "/ui/components.js must be served as text/javascript",
+    );
+    const text = await res.text();
+    assert.ok(text.length > 0, "/ui/components.js must not be empty");
+    // The served script must be the glass components the viewer wires the
+    // prompt -> propose -> decide loop against (fg-palette / fg-review-bar).
+    assert.ok(text.includes("fg-palette"), "the served script must define fg-palette");
+    assert.ok(text.includes("fg-review-bar"), "the served script must define fg-review-bar");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("unknown /ui/* paths are 404 (only the whitelisted assets are served)", async () => {
   const dir = makeTempScenesDir();
   const bridge = await startBridge(dir, core);
   try {

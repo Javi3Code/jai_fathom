@@ -138,6 +138,61 @@
       display: none; color: var(--proposal-pending); padding: 24px;
       font: var(--type-meta); white-space: pre-wrap;
     }
+    /* --- T3 (fathom-probabilistic-workflows): the embedded prompt bar and the
+       anchored review bar over the canvas (design/fathom-prompt-flow). The
+       prompt bar is the single voice·hand·prompt entry (ADR 0015); the review
+       bar is the decision point (ADR 0005) and reuses the fg-review-bar
+       structure/classes/material from ui/components.js. Both are glass
+       surfaces; the viewer stays read-only outside the proposal flow. */
+    #palette { margin-left: auto; }
+    #prompt-bar {
+      position: absolute; left: 50%; transform: translateX(-50%); bottom: 70px;
+      z-index: 6;
+      display: flex; align-items: center; gap: var(--space-2);
+      width: min(680px, calc(100% - 24px));
+      padding: 8px 10px 8px 12px;
+      border-radius: 18px;
+    }
+    #prompt-bar .pb-ico {
+      width: 34px; height: 34px; flex: none;
+      display: grid; place-items: center;
+      border-radius: 10px; padding: 0;
+      color: var(--fg-muted);
+      background: none; border: none;
+    }
+    #prompt-bar .pb-ico:hover:not(:disabled) { background: var(--glass-tint-strong); color: var(--fg-ink); }
+    #prompt-bar .pb-ico[aria-pressed="true"] { color: var(--proposal-pending); }
+    #prompt-bar .pb-ico svg { width: 18px; height: 18px; }
+    #prompt-bar .pb-sep { width: 1px; height: 24px; flex: none; background: var(--fg-hairline); }
+    #prompt-bar .pb-input {
+      flex: 1; min-width: 0;
+      font: var(--type-body); color: var(--fg-ink);
+      background: none; border: none; padding: 6px 2px;
+    }
+    #prompt-bar .pb-input:focus { outline: none; }
+    #prompt-bar .pb-send {
+      width: 34px; height: 34px; flex: none;
+      display: grid; place-items: center;
+      border-radius: 10px; padding: 0;
+      background: var(--fg-accent); border-color: var(--fg-accent); color: var(--fg-surface);
+    }
+    #prompt-bar .pb-send:hover:not(:disabled) { filter: brightness(1.08); }
+    #prompt-bar .pb-send svg { width: 16px; height: 16px; }
+    #prompt-bar .pb-hint {
+      position: absolute; left: 16px; top: -22px;
+      font: var(--type-meta); color: var(--fg-faint);
+      white-space: nowrap; pointer-events: none;
+    }
+    .chip.scope { color: var(--fg-accent); border-color: var(--fg-accent); }
+    #review-bar {
+      position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px;
+      z-index: 7;
+      max-width: calc(100% - 24px);
+    }
+    #review-bar[hidden] { display: none; }
+    #review-bar .fg-review__meta {
+      max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
     /* Motion: transitions exist only when the user allows motion
        (glass.css also flattens .fg-glass transitions under reduced motion). */
     @media (prefers-reduced-motion: no-preference) {
@@ -171,6 +226,11 @@
     <button id="btn-undo" type="button" aria-label="Undo the last navigation or selection" disabled>Undo</button>
     <button id="btn-redo" type="button" aria-label="Redo the last undone navigation or selection" disabled>Redo</button>
     <button id="btn-clear" type="button" aria-label="Clear the selection" disabled>Clear selection</button>
+    <!-- T3: the ⌘K command palette (fg-palette, ui/components.js) — the single
+         keyboard door of the prompt -> propose -> decide flow. Commands are
+         wired in app.js (propose from the prompt bar, decide the pending
+         candidate, plus the read-only view commands). -->
+    <fg-palette id="palette" label="Buscar o proponer…" dialog-label="Paleta de comandos"></fg-palette>
   </header>
 
   <main>
@@ -178,6 +238,47 @@
       <canvas id="stage" tabindex="0" role="application"
               aria-label="FATHOM scene canvas. Drag to pan, scroll to zoom, click a node to select it. Arrow keys move between nodes, Enter selects, Escape clears the selection, plus and minus zoom, Control or Command with Z undoes and with shift redoes."></canvas>
       <div id="status" class="fg-glass fg-glass--soft" role="status" aria-live="polite">Connecting to the workspace bridge…</div>
+      <!-- T3: the embedded prompt bar — the single voice·hand·prompt entry
+           (ADR 0015, design/fathom-prompt-flow). Submitting a prompt POSTs
+           /api/proposals (the ADR 0005 write path): a PENDING candidate, never
+           a scene mutation. Voice is not wired in the viewer (the mic entry is
+           disabled); the hand entry anchors the current selection as scope. -->
+      <div id="prompt-bar" class="fg-glass fg-glass--soft" role="search"
+           aria-label="Barra de prompt embebida en el lienzo">
+        <button id="pb-voice" type="button" class="pb-ico" disabled
+                aria-label="Hablar al agente (voz) — la entrada por voz no está disponible en el viewer">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6.5" y="2" width="5" height="9" rx="2.5"/><path d="M4 8.5 a5 5 0 0 0 10 0 M9 13.5 V16 M6.5 16 h5"/></svg>
+        </button>
+        <button id="pb-hand" type="button" class="pb-ico" disabled aria-pressed="false"
+                aria-label="Mano: anclar la selección del lienzo como alcance del prompt">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 9 V4.5 a1.4 1.4 0 0 1 2.8 0 V8 M8.8 8 V3.4 a1.4 1.4 0 0 1 2.8 0 V8.4 M11.6 8.4 V5 a1.4 1.4 0 0 1 2.8 0 v6 a5 5 0 0 1 -5 5 H8.6 a4 4 0 0 1 -3.2 -1.6 L3 10.6 a1.5 1.5 0 0 1 2.4 -1.8 L6 9.6"/></svg>
+        </button>
+        <span class="pb-sep" aria-hidden="true"></span>
+        <input id="pb-input" type="text" class="pb-input fg-focus" autocomplete="off" disabled
+               placeholder="Prompt para el agente — ⏎ propone una variante candidata"
+               aria-label="Prompt para el agente (Enter propone)">
+        <span id="pb-scope" class="chip">sin alcance</span>
+        <button id="pb-send" type="button" class="pb-send" disabled aria-label="Proponer la variante candidata (⏎)">
+          <svg viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 8.5 L14 3 L10.5 14.5 L8.5 9.5 Z"/></svg>
+        </button>
+        <span class="pb-hint" aria-hidden="true">⏎ proponer · voz · mano · prompt — una sola entrada (ADR 0015)</span>
+      </div>
+      <!-- T3: the anchored review bar — the decision point of the proposal
+           flow (ADR 0005). Reuses the fg-review-bar structure/classes/material
+           (ui/components.js) with the required Aceptar/Deshacer/Rechazar
+           actions (the component's native labels are Deshacer/Conservar/
+           Revisar). Aceptar/Rechazar POST /api/proposals/:id/decide; Deshacer
+           dismisses the preview (the proposal stays pending in the bridge
+           ledger; nothing is written). Hidden until a candidate exists. -->
+      <nav id="review-bar" class="fg-review fg-glass" aria-label="Barra de decisión de la propuesta pendiente" hidden>
+        <span id="rb-state" class="chip gate">pendiente</span>
+        <span id="rb-meta" class="fg-review__meta"></span>
+        <div class="fg-review__actions">
+          <fg-button id="rb-accept" variant="primary" label="✓ Aceptar  ⌘⏎"></fg-button>
+          <fg-button id="rb-undo" variant="secondary" label="↩ Deshacer  U"></fg-button>
+          <fg-button id="rb-reject" variant="secondary" label="✕ Rechazar  R"></fg-button>
+        </div>
+      </nav>
     </div>
     <aside id="inspector" class="fg-glass" aria-label="Semantic inspector">
       <h2>Inspector</h2>
@@ -192,10 +293,15 @@
        layout/render/interaction logic). The bridge serves them read-only;
        open this viewer through the bridge (workspace/server.mjs), not from
        disk. All behaviour lives in the pure DOM-free halves; this shell only
-       wires events and the bridge reads. READ-ONLY v1: no control mutates the
-       scene or the store. -->
+       wires events and the bridge reads. The Fathom Glass web-components
+       (ui/components.js: fg-palette / fg-review-bar / fg-button) are served
+       by the bridge the same way and load BEFORE app.js, which wires the
+       prompt -> propose -> decide loop against them. READ-ONLY v1: no control
+       mutates the scene or the store — the only write path is the proposal ->
+       human-decision discipline (ADR 0005) through the bridge write endpoints. -->
   <script src="../renderer/render.js"></script>
   <script src="../renderer/interact.js"></script>
+  <script src="/ui/components.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

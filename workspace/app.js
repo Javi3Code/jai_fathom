@@ -14,6 +14,14 @@
  * the only write path in the product stays the proposal -> human-decision
  * discipline (ADR 0005) through the MCP server.
  *
+ * T3 (fathom-probabilistic-workflows, S1-S2): the prompt -> candidates ->
+ * decision loop is the ONE explicit write surface of the viewer. Submitting
+ * the embedded prompt POSTs /api/proposals (a PENDING candidate through the
+ * core proposeAction — record-only); the review bar's Aceptar/Rechazar POST
+ * /api/proposals/:id/decide (the human decision through the core
+ * decideProposal). Neither ever mutates the scene or the store: everything
+ * outside this loop stays read-only.
+ *
  * Classic script on purpose (like demo.html): the page works when served by
  * the bridge; render.js/interact.js attach window.FathomRender /
  * window.FathomInteract as dual-loadable globals.
@@ -35,6 +43,17 @@
   var btnUndo = document.getElementById("btn-undo");
   var btnRedo = document.getElementById("btn-redo");
   var btnClear = document.getElementById("btn-clear");
+  // T3 proposal-flow controls (the only write surface of the viewer).
+  var pbInput = document.getElementById("pb-input");
+  var pbSend = document.getElementById("pb-send");
+  var pbHand = document.getElementById("pb-hand");
+  var pbScope = document.getElementById("pb-scope");
+  var reviewBar = document.getElementById("review-bar");
+  var rbMeta = document.getElementById("rb-meta");
+  var rbAccept = document.getElementById("rb-accept");
+  var rbUndo = document.getElementById("rb-undo");
+  var rbReject = document.getElementById("rb-reject");
+  var palette = document.getElementById("palette");
 
   if (!window.FathomRender) {
     showError("render.js did not load (open the viewer through the workspace bridge).");
@@ -56,6 +75,17 @@
   var drag = null; // { pre, moved, lastX, lastY, additive }
   var zoomPre = null; // pre-state of the in-flight wheel-zoom gesture
   var zoomTimer = null;
+
+  // --- T3 proposal-flow state (the ONLY write surface of the viewer) --------
+  // The prompt -> candidates -> decision loop talks exclusively to the bridge
+  // write path (ADR 0005): POST /api/proposals creates a PENDING candidate and
+  // POST /api/proposals/:id/decide records the human decision. Nothing here
+  // mutates the scene or the store; the viewer stays read-only outside this
+  // explicit flow.
+  var currentSpaceId = null; // the loaded space — the proposal target
+  var pendingCandidate = null; // { proposal_id, preview } — the candidate under review
+  var proposalBusy = false; // a propose/decide request is in flight
+  var scopePinned = null; // { id, title } — hand-anchored prompt scope (or null)
 
   function state() { return history.state; }
   function setStatus(text) { statusEl.textContent = text; }
@@ -79,6 +109,11 @@
     btnClear.disabled = !enabled;
     btnUndo.disabled = !enabled || !I.canUndo(history);
     btnRedo.disabled = !enabled || !I.canRedo(history);
+    // T3: the prompt bar follows the scene-readiness of the other controls
+    // (the voice entry stays disabled forever — voice is not wired here).
+    pbInput.disabled = !enabled;
+    pbSend.disabled = !enabled;
+    pbHand.disabled = !enabled;
   }
 
   // --- history plumbing (view-state only; never scene state) ------------------
@@ -322,6 +357,7 @@
     draw();
     renderInspector();
     renderButtons();
+    updateScopeChip();
   }
 
   // --- pointer: pan (drag background) + click select ---------------------------
@@ -501,6 +537,322 @@
     setStatus("Selection cleared.");
   });
 
+  // --- T3: the prompt -> candidates -> decision loop (the write path) --------
+  //
+  // The ONLY write surface of the viewer (ADR 0005): submitting the embedded
+  // prompt POSTs /api/proposals — the bridge creates a PENDING candidate
+  // through the core proposeAction (record-only; the scene file is never
+  // written) — and the review bar's Aceptar/Rechazar POST
+  // /api/proposals/:id/decide to record the human decision through the core
+  // decideProposal. Deshacer dismisses the preview without deciding (the
+  // proposal stays pending in the bridge ledger). Two-keystroke accept: ⏎
+  // proposes (the Aceptar button takes focus), ⏎/⌘⏎ accepts; R rejects and U
+  // dismisses from anywhere outside a text field.
+
+  function setFgButtonDisabled(btn, disabled) {
+    // fg-button syncs its inner <button> from the host `disabled` attribute
+    // (ui/components.js); the attribute is the component's public surface.
+    if (disabled) btn.setAttribute("disabled", "");
+    else btn.removeAttribute("disabled");
+  }
+
+  function setProposalBusy(busy) {
+    proposalBusy = busy;
+    var sceneReady = !!model;
+    pbInput.disabled = busy || !sceneReady;
+    pbSend.disabled = busy || !sceneReady;
+    setFgButtonDisabled(rbAccept, busy || !pendingCandidate);
+    setFgButtonDisabled(rbUndo, busy || !pendingCandidate);
+    setFgButtonDisabled(rbReject, busy || !pendingCandidate);
+  }
+
+  function postJson(url, body) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(function (res) {
+      return res.json().then(function (parsed) {
+        return { ok: res.ok, status: res.status, body: parsed };
+      });
+    });
+  }
+
+  function errorInfo(result) {
+    var code = (result.body && result.body.error && result.body.error.code) || ("http_" + result.status);
+    var message = (result.body && result.body.error && result.body.error.message) || "request failed";
+    return code + ": " + message;
+  }
+
+  // The next stable key for a proposed node: the highest existing
+  // <letters><digits> key + 1 (the core KEY_PATTERN is /^[A-Z]{1,2}[0-9]{1,4}$/),
+  // or A1 when the scene carries none. Proposal payloads are record-only here,
+  // so uniqueness against the loaded scene is the only constraint that matters.
+  function nextKey() {
+    var best = 0;
+    var prefix = "A";
+    var nodes = (model && model.nodes) || [];
+    for (var i = 0; i < nodes.length; i += 1) {
+      var m = /^[A-Z]{1,2}([0-9]{1,4})$/.exec(nodes[i].key || "");
+      if (m) {
+        var n = parseInt(m[1], 10);
+        if (n > best) {
+          best = n;
+          prefix = m[0].slice(0, m[0].length - m[1].length);
+        }
+      }
+    }
+    return prefix + (best + 1);
+  }
+
+  function renderReviewBar() {
+    if (!pendingCandidate) {
+      reviewBar.hidden = true;
+      rbMeta.textContent = "";
+      return;
+    }
+    reviewBar.hidden = false;
+    rbMeta.textContent = "pendiente · " + pendingCandidate.preview;
+  }
+
+  function clearPendingCandidate() {
+    pendingCandidate = null;
+    renderReviewBar();
+  }
+
+  // A scene load (success or failure) resets the proposal flow: the pending
+  // candidate and the hand-anchored scope belong to the previous scene.
+  function resetProposalFlow() {
+    currentSpaceId = null;
+    pendingCandidate = null;
+    scopePinned = null;
+    renderReviewBar();
+    setProposalBusy(false);
+    updateScopeChip();
+  }
+
+  function submitPrompt() {
+    if (!model || !currentSpaceId || proposalBusy) return;
+    var text = pbInput.value.trim();
+    if (text === "") {
+      setStatus("Escribe un prompt primero — ⏎ propone una variante candidata.");
+      pbInput.focus();
+      return;
+    }
+    setProposalBusy(true);
+    setStatus("Prompt enviado al write path — creando la candidata pendiente…");
+    postJson("/api/proposals", {
+      space_id: currentSpaceId,
+      actor: "agent:workspace-viewer",
+      change_kind: "create",
+      preview: text,
+      payload: {
+        category: "nodes",
+        input: {
+          semantic_type: "concept",
+          title: text,
+          provenance: { kind: "agent", origin: "workspace-viewer" },
+          key: nextKey(),
+        },
+      },
+    })
+      .then(function (result) {
+        if (!result.ok) {
+          setProposalBusy(false);
+          setStatus("Propuesta fallida — " + errorInfo(result) + ". La escena no se ha tocado.");
+          return;
+        }
+        pendingCandidate = { proposal_id: result.body.proposal_id, preview: text };
+        pbInput.value = "";
+        setProposalBusy(false);
+        renderReviewBar();
+        // Two-keystroke accept: the Aceptar button takes focus, so the next ⏎
+        // (or ⌘⏎ from anywhere) records the decision. Nothing is written to
+        // the scene — the decision goes through the bridge write path only.
+        setStatus("Candidata pendiente " + result.body.proposal_id +
+          " — ⏎ o ⌘⏎ registra la decisión; nada se escribe en la escena (ADR 0005).");
+        rbAccept.focus();
+      })
+      .catch(function (e) {
+        setProposalBusy(false);
+        setStatus("Propuesta fallida — " + e.message + ". ¿Sigue el bridge en marcha?");
+      });
+  }
+
+  function decidePending(outcome) {
+    if (!pendingCandidate || proposalBusy) return;
+    setProposalBusy(true);
+    setStatus("Registrando la decisión (" + outcome + ") en el write path…");
+    postJson("/api/proposals/" + encodeURIComponent(pendingCandidate.proposal_id) + "/decide", {
+      outcome: outcome,
+      actor: "human:viewer",
+    })
+      .then(function (result) {
+        if (!result.ok) {
+          setProposalBusy(false);
+          setStatus("Decisión fallida — " + errorInfo(result));
+          return;
+        }
+        var label = outcome === "accepted" ? "aceptada" : "rechazada";
+        setStatus("Propuesta " + label + " — decisión registrada en el bridge; la escena no se muta (ADR 0005).");
+        clearPendingCandidate();
+        setProposalBusy(false);
+      })
+      .catch(function (e) {
+        setProposalBusy(false);
+        setStatus("Decisión fallida — " + e.message + ".");
+      });
+  }
+
+  // Deshacer: dismiss the preview WITHOUT deciding — the proposal stays
+  // pending in the bridge ledger (record-only); nothing is written.
+  function dismissPending() {
+    if (!pendingCandidate || proposalBusy) return;
+    clearPendingCandidate();
+    setStatus("Preview descartado — la propuesta sigue pendiente en el ledger del bridge; nada se ha escrito (ADR 0005).");
+  }
+
+  // The prompt scope chip: the hand-anchored node when pinned, otherwise the
+  // live canvas selection (the canvas-to-agent context of the artboards).
+  function updateScopeChip() {
+    if (scopePinned) {
+      pbScope.textContent = "→ " + scopePinned.title;
+      pbScope.className = "chip scope";
+      pbHand.setAttribute("aria-pressed", "true");
+      return;
+    }
+    pbHand.setAttribute("aria-pressed", "false");
+    var s = state();
+    if (!model || s.selection.length === 0) {
+      pbScope.textContent = "sin alcance";
+      pbScope.className = "chip";
+      return;
+    }
+    pbScope.textContent = s.selection.length === 1
+      ? "→ " + byIdSafe(s.selection[s.selection.length - 1]).title
+      : "→ " + s.selection.length + " nodos";
+    pbScope.className = "chip scope";
+  }
+
+  pbInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      submitPrompt();
+    }
+  });
+  pbSend.addEventListener("click", submitPrompt);
+
+  pbHand.addEventListener("click", function () {
+    if (!model) return;
+    if (scopePinned) {
+      scopePinned = null;
+      setStatus("Alcance desanclado — el prompt sigue la selección del lienzo.");
+    } else {
+      var s = state();
+      if (s.selection.length === 0) {
+        setStatus("Selecciona un nodo en el lienzo para anclarlo como alcance del prompt.");
+        return;
+      }
+      scopePinned = byIdSafe(s.selection[s.selection.length - 1]);
+      setStatus("Alcance anclado: " + scopePinned.title + " — vuelve a pulsar la mano para desanclar.");
+    }
+    updateScopeChip();
+  });
+
+  rbAccept.addEventListener("click", function () { decidePending("accepted"); });
+  rbReject.addEventListener("click", function () { decidePending("rejected"); });
+  rbUndo.addEventListener("click", dismissPending);
+
+  // Two-keystroke decision shortcuts (design/fathom-prompt-flow/03). ⌘⏎/
+  // Ctrl+⏎ accepts in the CAPTURE phase: the canvas handler treats a bare
+  // Enter as "select the focused node", so the accept shortcut must win before
+  // it reaches the canvas (plain Enter on the canvas keeps its existing
+  // select behavior). R rejects / U dismisses in the bubble phase (the canvas
+  // does not bind those keys). Both are guarded against typing and the palette.
+  function shortcutTargetIsField(e) {
+    var t = e.target;
+    var tag = t && t.tagName ? t.tagName.toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select" || (t && t.isContentEditable)) return true;
+    return !!(palette && palette.hasAttribute("open"));
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (!(e.metaKey || e.ctrlKey) || e.key !== "Enter") return;
+    if (proposalBusy || !pendingCandidate) return;
+    if (shortcutTargetIsField(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    decidePending("accepted");
+  }, true);
+
+  document.addEventListener("keydown", function (e) {
+    if (proposalBusy || !pendingCandidate) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (shortcutTargetIsField(e)) return;
+    if (e.key === "r" || e.key === "R") {
+      e.preventDefault();
+      decidePending("rejected");
+    } else if (e.key === "u" || e.key === "U") {
+      e.preventDefault();
+      dismissPending();
+    }
+  });
+
+  // The ⌘K command palette (fg-palette, ui/components.js): the single keyboard
+  // door of the flow — propose from the prompt bar, decide the pending
+  // candidate, plus the existing read-only view commands.
+  if (palette) {
+    palette.commands = [
+      {
+        id: "prompt", label: "Escribir un prompt (barra embebida)",
+        keywords: "prompt proponer agente voz mano",
+        run: function () {
+          if (!model) { setStatus("Carga un espacio primero — la paleta propone sobre la escena cargada."); return; }
+          pbInput.focus();
+        },
+      },
+      {
+        id: "accept", label: "Aceptar la propuesta pendiente", shortcut: "⌘⏎",
+        keywords: "aceptar decidir propuesta",
+        run: function () {
+          if (!pendingCandidate) { setStatus("No hay propuesta pendiente que aceptar."); return; }
+          decidePending("accepted");
+        },
+      },
+      {
+        id: "reject", label: "Rechazar la propuesta pendiente", shortcut: "R",
+        keywords: "rechazar decidir propuesta",
+        run: function () {
+          if (!pendingCandidate) { setStatus("No hay propuesta pendiente que rechazar."); return; }
+          decidePending("rejected");
+        },
+      },
+      {
+        id: "dismiss", label: "Deshacer el preview pendiente", shortcut: "U",
+        keywords: "deshacer preview descartar",
+        run: function () {
+          if (!pendingCandidate) { setStatus("No hay preview pendiente que deshacer."); return; }
+          dismissPending();
+        },
+      },
+      {
+        id: "fit", label: "Ajustar la escena a la vista",
+        keywords: "fit ajustar vista zoom",
+        run: function () { btnFit.click(); },
+      },
+      {
+        id: "semantic", label: "Alternar la capa semántica",
+        keywords: "semantic capa relaciones",
+        run: function () { btnSemantic.click(); },
+      },
+      {
+        id: "clear", label: "Limpiar la selección",
+        keywords: "clear limpiar selección",
+        run: function () { btnClear.click(); },
+      },
+    ];
+  }
+
   // --- bridge: spaces picker + scene loading (read-only fetches) ---------------
 
   function loadScene(spaceId) {
@@ -514,12 +866,17 @@
           var message = (result.body && result.body.error && result.body.error.message) || "scene fetch failed";
           model = null;
           setControlsEnabled(false);
+          resetProposalFlow();
           showError(code + ": " + message);
           return;
         }
         clearError();
         // The contract: scene JSON -> pure layout -> RenderModel -> paint.
         model = R.layoutScene(result.body);
+        // A fresh scene resets the proposal flow (the pending candidate and
+        // the hand-anchored scope belong to the previous scene).
+        resetProposalFlow();
+        currentSpaceId = spaceId;
         history = I.createHistory(I.createState());
         viewSize = { width: Math.max(1, wrap.clientWidth), height: Math.max(1, wrap.clientHeight) };
         focusIndex = -1;
@@ -539,6 +896,7 @@
       .catch(function (e) {
         model = null;
         setControlsEnabled(false);
+        resetProposalFlow();
         showError("scene fetch failed for '" + spaceId + "' (" + e.message + "). Is the bridge running?");
       });
   }
