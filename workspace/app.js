@@ -116,6 +116,9 @@
     return vis[focusIndex];
   }
 
+  // The ONE node-by-id lookup helper (S8): the inspector and the status line
+  // share it. Total by design — when the id is not in the model (or no model
+  // is loaded) it returns a fallback object instead of undefined.
   function byIdSafe(id) {
     if (!model) return { id: id, kind: "node", title: id, key: "", tags: [] };
     for (var i = 0; i < model.nodes.length; i += 1) {
@@ -233,10 +236,11 @@
     if (s.selection.length > 1) {
       inspectorBody.appendChild(el("p", "count", s.selection.length + " nodes selected"));
     }
-    var byId = {};
-    for (var i = 0; i < model.nodes.length; i += 1) byId[model.nodes[i].id] = model.nodes[i];
-    var node = byId[s.selection[s.selection.length - 1]];
-    if (!node) return;
+    // S8: the inspector uses the same byIdSafe() lookup as the rest of the
+    // viewer — no second by-id map. The fallback object keeps the readout
+    // total (selection ids always come from model nodes, so the fallback is
+    // the unreachable-but-safe branch).
+    var node = byIdSafe(s.selection[s.selection.length - 1]);
 
     inspectorBody.appendChild(el("h3", null, node.title));
     var dl = el("dl");
@@ -270,14 +274,14 @@
       if (edge.source !== node.id && edge.target !== node.id) continue;
       touched += 1;
       var otherId = edge.source === node.id ? edge.target : edge.source;
-      var other = byId[otherId];
+      var other = byIdSafe(otherId);
       var dir = edge.source === node.id ? "→" : "←";
       var div = el("div", edge.tone === "amber" ? "rel crystal" : "rel");
       div.appendChild(el("span", "kind",
         edge.label + " · " + (edge.kind === "relation" ? "typed relation" : "edge") +
         " · " + (edge.tone === "amber" ? "crystallized" : edge.stroke === "dashed" ? "draft" : "free-form")));
       div.appendChild(document.createTextNode(
-        dir + " " + (other ? other.title : otherId)));
+        dir + " " + other.title));
       inspectorBody.appendChild(div);
     }
     if (touched === 0) {

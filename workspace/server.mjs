@@ -40,6 +40,9 @@
  *                                 served read-only from a fixed whitelist.
  *
  * Bind: 127.0.0.1 only. Port: FATHOM_WORKSPACE_PORT (default 4173).
+ * Every request is Host/Origin-checked before routing (S3, the DNS-rebinding
+ * guard): a non-loopback Host, or a non-loopback Origin when one is present,
+ * is rejected with 403 `forbidden_host` and no scene data.
  *
  * Run (no build step — tsx resolves the TypeScript sources):
  *
@@ -101,9 +104,9 @@ export async function loadCore() {
   }
 }
 
-/** Resolve the scenes directory: FATHOM_SCENES_DIR env, then ./scenes (the MCP server's order). */
+/** Resolve the scenes directory: FATHOM_SCENES_DIR env, then ./scenes (the MCP server's order). An explicitly empty env value falls back to the default (S6: the truthy check, not `??`). */
 export function resolveScenesDir(env = process.env) {
-  return env.FATHOM_SCENES_DIR ?? "./scenes";
+  return env.FATHOM_SCENES_DIR || "./scenes";
 }
 
 // --- JSON helpers -------------------------------------------------------------
@@ -124,10 +127,42 @@ function sendError(res, status, code, message) {
 
 /**
  * Scrub host paths out of an error message (the MCP v0.7c discipline): the
- * scenes dir never leaks to the client.
+ * scenes dir never leaks to the client. Hardened (S4) to strip ANY absolute
+ * host path shape, not just the exact resolved scenes-dir string: the
+ * resolved scenes dir and its parent verbatim, file:// URLs, Windows drive
+ * paths, and POSIX absolute paths that look like filesystem paths (under a
+ * well-known root, or with a filename-like final segment). Conservative by
+ * design: JSON instance paths (/semantic_layer/nodes/0/key — no dot segment,
+ * not a filesystem root) are legitimate message text and stay intact.
  */
+const POSIX_FILESYSTEM_ROOTS = "Users|home|tmp|var|etc|private|opt|usr|root|mnt|media|srv|Volumes";
+
 function scrub(message, scenesDir) {
-  return String(message).split(resolve(scenesDir)).join("<scenes dir>");
+  let out = String(message);
+  const resolved = resolve(scenesDir);
+  const parent = dirname(resolved);
+  for (const needle of new Set([resolved, parent])) {
+    if (needle && needle !== ".") {
+      out = out.split(needle).join("<scenes dir>");
+    }
+  }
+  // file:// URLs and Windows drive paths, in any shape.
+  out = out.replace(/file:\/\/[^\s'"<>]*/g, "<path>");
+  out = out.replace(/\b[A-Za-z]:[\\/][^\s'"<>]*/g, "<path>");
+  // POSIX absolute paths under a well-known filesystem root (the whole path,
+  // segment-boundary checked so /home2 stays intact).
+  out = out.replace(
+    new RegExp(`/(?:${POSIX_FILESYSTEM_ROOTS})(?:/[^\\s'"<>]*)*(?![A-Za-z0-9_-])`, "g"),
+    "<path>",
+  );
+  // Any other absolute path with a filename-like final segment (a dot in the
+  // last segment) — e.g. /whatever/secret.json. Paths without a dot segment
+  // (JSON instance paths) are left alone.
+  out = out.replace(
+    /\/(?:[^\s'"<>]*\/)*[^\s'"<>]*\.[A-Za-z0-9]{1,10}(?=[\s'"<>,;:.)\]]|$)/g,
+    "<path>",
+  );
+  return out;
 }
 
 /** Map a typed domain error code to its HTTP status (the T1 contract). */
@@ -175,7 +210,11 @@ function listSceneFiles(scenesDir, core) {
     }
     if (!core.SPACE_ID_PATTERN.test(spaceId)) continue;
     const entry = { space_id: spaceId };
-    // kind mirrors the board's Space.kind vocabulary (primary | exploration).
+    // ASSUMPTION (id-prefix -> kind coupling, S9): the fallback listing has
+    // no board, so it derives each space's kind purely from the id prefix
+    // (xspace: -> exploration, otherwise primary). This mirrors the board's
+    // Space.kind vocabulary; when a board exists its Space.kind is the
+    // authoritative source (handleSpaces serves it instead).
     entry.kind = spaceId.startsWith("xspace:") ? "exploration" : "primary";
     // title: the scene's own title field when it carries one (scenes have no
     // required title; the board's Space.title is the primary source).
@@ -210,7 +249,10 @@ function handleSpaces(res, scenesDir, core) {
     });
     return;
   } catch {
-    // board_not_found / invalid_json / invalid_board / integrity: degrade.
+    // ANY failure of the board read degrades to the scene-file listing
+    // (S7): a missing board (board_not_found), invalid JSON, schema or
+    // integrity violations, or an unreadable scenes dir — the listing never
+    // crashes, whatever the failure mode.
   }
   sendJson(res, 200, { spaces: listSceneFiles(scenesDir, core) });
 }
@@ -302,6 +344,48 @@ function handleStatic(res, pathname) {
 
 // --- the server ------------------------------------------------------------------------
 
+/** The loopback hostnames the bridge accepts in Host/Origin (S3). */
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
+
+/**
+ * True when a Host header value is a loopback host (127.0.0.1, [::1] or
+ * localhost, optionally with a port). Anything else — including a missing or
+ * malformed header — is not loopback.
+ */
+function isLoopbackHost(value) {
+  if (typeof value !== "string") return false;
+  let host = value.trim().toLowerCase();
+  if (host.startsWith("[")) {
+    const close = host.indexOf("]");
+    if (close === -1) return false;
+    const address = host.slice(1, close);
+    const port = host.slice(close + 1);
+    if (port !== "" && !/^:\d{1,5}$/.test(port)) return false;
+    return LOOPBACK_HOSTNAMES.has(address);
+  }
+  const colon = host.lastIndexOf(":");
+  if (colon !== -1) {
+    const port = host.slice(colon);
+    if (!/^:\d{1,5}$/.test(port)) return false;
+    host = host.slice(0, colon);
+  }
+  return LOOPBACK_HOSTNAMES.has(host);
+}
+
+/** True when an Origin header value is a loopback http(s) origin. */
+function isLoopbackOrigin(value) {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    // URL.hostname keeps the brackets on IPv6 literals; normalize them away.
+    const hostname = url.hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+    return LOOPBACK_HOSTNAMES.has(hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Build the bridge's http.Server. Exported for the endpoint tests
  * (workspace/test/server.test.mjs): they start it on an ephemeral port
@@ -310,6 +394,24 @@ function handleStatic(res, pathname) {
  */
 export function createServer({ scenesDir, core }) {
   return createHttpServer((req, res) => {
+    // DNS-rebinding guard (S3): the bridge binds 127.0.0.1 and is a local-only
+    // surface. A rebinding page reaches it through the victim's browser with a
+    // Host (and possibly Origin) the bridge does not own; anything that is not
+    // loopback is rejected BEFORE routing, so no route and no scene data is
+    // ever served to it.
+    if (
+      !isLoopbackHost(req.headers.host) ||
+      (req.headers.origin !== undefined && !isLoopbackOrigin(req.headers.origin))
+    ) {
+      sendError(
+        res,
+        403,
+        "forbidden_host",
+        "the workspace bridge is a loopback-only local surface; this request's Host/Origin is not loopback",
+      );
+      return;
+    }
+
     let url;
     try {
       url = new URL(req.url ?? "/", "http://127.0.0.1");

@@ -16,7 +16,8 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { request as nodeHttpRequest } from "node:http";
 
 import { loadCore, createServer, resolveScenesDir } from "../server.mjs";
 
@@ -39,11 +40,34 @@ async function startBridge(scenesDir, core) {
   const { port } = server.address();
   return {
     base: `http://127.0.0.1:${port}`,
+    port,
     close: () =>
       new Promise((resolve) => {
         server.close(resolve);
       }),
   };
+}
+
+/**
+ * Raw HTTP GET over node:http so a test can set the Host/Origin headers
+ * (the fetch API forbids setting them). Returns { status, body }.
+ */
+function rawGet(port, path, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = nodeHttpRequest(
+      { host: "127.0.0.1", port, path, method: "GET", headers },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          body += chunk;
+        });
+        res.on("end", () => resolve({ status: res.statusCode, body }));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 /** Build a stored scene (with one node) through the core public API. */
@@ -86,6 +110,15 @@ after(() => {
 test("resolveScenesDir: FATHOM_SCENES_DIR env wins, then ./scenes fallback", () => {
   assert.equal(resolveScenesDir({ FATHOM_SCENES_DIR: "/tmp/custom" }), "/tmp/custom");
   assert.equal(resolveScenesDir({}), "./scenes");
+});
+
+test("resolveScenesDir: an explicitly empty FATHOM_SCENES_DIR falls back to ./scenes (no throw)", () => {
+  // S6: the empty-string boundary must not diverge from the documented default.
+  let result;
+  assert.doesNotThrow(() => {
+    result = resolveScenesDir({ FATHOM_SCENES_DIR: "" });
+  });
+  assert.equal(result, "./scenes");
 });
 
 // --- /api/health -------------------------------------------------------------
@@ -231,6 +264,189 @@ test("error bodies never leak a stack trace or an absolute host path", async () 
     assert.ok(!text.includes("stack"), "body must not contain a stack field");
     assert.ok(!/\n\s+at /.test(text), "body must not contain stack frames");
     assert.ok(!text.includes(dir), "body must not leak the absolute scenes dir");
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- S3: Host/Origin validation (the DNS-rebinding guard) ---------------------
+
+test("GET with a non-loopback Host header is rejected with 403 forbidden_host and no data", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "secret scene content");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const host of ["evil.example", "evil.example:8080", "attacker.localhost"] ) {
+      const res = await rawGet(bridge.port, "/api/health", { Host: host });
+      assert.equal(res.status, 403, `Host '${host}' must be rejected, got ${res.status}`);
+      const body = JSON.parse(res.body);
+      assert.equal(body.error.code, "forbidden_host", `Host '${host}' must carry the typed code`);
+      assert.ok(!res.body.includes("secret scene content"), `Host '${host}': no scene data may leak`);
+    }
+    // The scene endpoint is equally protected: no scene JSON for a rebinding Host.
+    const res = await rawGet(bridge.port, `/api/scenes/${encodeURIComponent("page:alpha")}`, {
+      Host: "evil.example",
+    });
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.ok(!res.body.includes("secret scene content"));
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET with a non-loopback Origin is rejected with 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const origin of ["http://evil.example", "http://evil.example:8080", "null", "https://localhost.evil.example"]) {
+      const res = await rawGet(bridge.port, "/api/spaces", { Origin: origin });
+      assert.equal(res.status, 403, `Origin '${origin}' must be rejected, got ${res.status}`);
+      assert.equal(JSON.parse(res.body).error.code, "forbidden_host", `Origin '${origin}'`);
+      assert.ok(!res.body.includes("page:alpha"), `Origin '${origin}': no scene data may leak`);
+    }
+    // A normal loopback request (no Origin header, loopback Host) still works.
+    const res = await fetch(`${bridge.base}/api/spaces`);
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes("page:alpha"));
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET with a loopback Host and loopback Origin is accepted", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const host of [
+      `127.0.0.1:${bridge.port}`,
+      `localhost:${bridge.port}`,
+      "127.0.0.1",
+      "localhost",
+      "[::1]:80",
+    ]) {
+      const res = await rawGet(bridge.port, "/api/health", { Host: host });
+      assert.equal(res.status, 200, `Host '${host}' must be accepted, got ${res.status}`);
+    }
+    for (const origin of [
+      `http://127.0.0.1:${bridge.port}`,
+      "http://localhost:1234",
+      "http://[::1]:4173",
+    ]) {
+      const res = await rawGet(bridge.port, "/api/health", { Origin: origin });
+      assert.equal(res.status, 200, `Origin '${origin}' must be accepted, got ${res.status}`);
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- S5: the 422/500 typed-error mapping (driven through the public endpoint) --
+
+test("GET /api/scenes/:id typed domain failure (integrity) -> 422 with the typed code, no stack, no host path", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  // Tamper the stored scene: a schema-valid edge whose target does not exist.
+  // The core's referential integrity rejects it with the typed code
+  // dangling_reference — a typed NON-grammar domain failure (S5).
+  const stored = JSON.parse(readFileSync(sceneFile, "utf8"));
+  stored.semantic_layer.edges.push({
+    id: "el:dangling-edge",
+    category: "edges",
+    semantic_type: "relation",
+    title: "dangling edge",
+    provenance: { kind: "human", origin: "test" },
+    created_at: new Date().toISOString(),
+    source: stored.semantic_layer.nodes[0].id,
+    target: "el:does-not-exist",
+  });
+  writeFileSync(sceneFile, JSON.stringify(stored, null, 2));
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/scenes/${encodeURIComponent("page:alpha")}`);
+    const text = await res.text();
+    assert.equal(res.status, 422, `expected 422 for a typed domain failure, got ${res.status}`);
+    const body = JSON.parse(text);
+    assert.equal(body.error.code, "dangling_reference");
+    assert.ok(!text.includes("stack"), "body must not contain a stack field");
+    assert.ok(!/\n\s+at /.test(text), "body must not contain stack frames");
+    assert.ok(!text.includes(dir), "body must not leak the absolute scenes dir");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("typed domain failure messages are scrubbed of ANY absolute host path shape (S4)", async () => {
+  const dir = makeTempScenesDir();
+  const bridge = await startBridge(dir, core);
+  try {
+    // Every real core failure path through getScene is typed, so the scrub on
+    // the 422 path is driven with a controlled core whose typed failure
+    // message carries host-path shapes the exact scenes-dir replacement
+    // would miss: another absolute path, a file:// URL, and the scenes
+    // dir's parent.
+    const otherPath = "/Users/someone/private/scenes/secret.json";
+    const fakeCore = {
+      ...core,
+      getScene: () => {
+        throw new core.FathomError(
+          `cannot read ${otherPath} (see file://${otherPath}) near ${dirname(dir)}`,
+          "integrity",
+        );
+      },
+    };
+    const fakeBridge = await startBridge(dir, fakeCore);
+    try {
+      const res = await fetch(`${fakeBridge.base}/api/scenes/${encodeURIComponent("page:alpha")}`);
+      const text = await res.text();
+      assert.equal(res.status, 422);
+      const body = JSON.parse(text);
+      assert.equal(body.error.code, "integrity");
+      assert.ok(!text.includes(otherPath), "a foreign absolute path must be scrubbed");
+      assert.ok(!text.includes("file://"), "a file:// URL must be scrubbed");
+      assert.ok(!text.includes(dir), "the scenes dir must be scrubbed");
+      assert.ok(!text.includes(dirname(dir)), "the scenes dir parent must be scrubbed");
+      assert.ok(body.error.message.includes("cannot read"), "legitimate message text must survive");
+      assert.ok(!/\n\s+at /.test(text), "body must not contain stack frames");
+    } finally {
+      await fakeBridge.close();
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("unknown (non-typed) failure -> 500 internal with no stack trace or host path", async () => {
+  const dir = makeTempScenesDir();
+  const bridge = await startBridge(dir, core);
+  try {
+    // Every real core failure path through getScene is typed (FathomError),
+    // so the 500 mapping is driven with a controlled core that throws a
+    // plain Error — the bridge's unknown-failure branch (S5).
+    const fakeCore = {
+      ...core,
+      getScene: () => {
+        throw new Error("unexpected TypeError reading /Users/someone/private/thing.json");
+      },
+    };
+    const fakeBridge = await startBridge(dir, fakeCore);
+    try {
+      const res = await fetch(`${fakeBridge.base}/api/scenes/${encodeURIComponent("page:alpha")}`);
+      const text = await res.text();
+      assert.equal(res.status, 500);
+      const body = JSON.parse(text);
+      assert.equal(body.error.code, "internal");
+      assert.ok(!text.includes("stack"), "body must not contain a stack field");
+      assert.ok(!/\n\s+at /.test(text), "body must not contain stack frames");
+      assert.ok(!text.includes("/Users/someone"), "body must not leak a host path");
+      assert.ok(!text.includes(dir), "body must not leak the scenes dir");
+      assert.ok(!text.includes("TypeError"), "body must not leak the underlying error message");
+    } finally {
+      await fakeBridge.close();
+    }
   } finally {
     await bridge.close();
   }
