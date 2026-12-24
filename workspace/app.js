@@ -250,9 +250,15 @@
     // The fallback object keeps the readout total and is identical to what
     // byIdSafe() returns for a missing id (selection ids always come from
     // model nodes, so the fallback is the unreachable-but-safe branch).
+    // R3-NULL-MODEL: derive the lists null-safely (missing model -> empty
+    // lists) so a null model renders the fallback readout instead of throwing.
+    // R3-DUPLICATE-ID-ORDER: first-wins on duplicate ids, matching the
+    // baseline byIdSafe() linear scan.
+    var nodes = (model && model.nodes) || [];
+    var edges = (model && model.edges) || [];
     var nodeById = new Map();
-    for (var m = 0; m < model.nodes.length; m += 1) {
-      nodeById.set(model.nodes[m].id, model.nodes[m]);
+    for (var m = 0; m < nodes.length; m += 1) {
+      if (!nodeById.has(nodes[m].id)) nodeById.set(nodes[m].id, nodes[m]);
     }
     var node = nodeById.get(s.selection[s.selection.length - 1]) ||
       fallbackNode(s.selection[s.selection.length - 1]);
@@ -284,8 +290,8 @@
     // Relations / edges touching this node, straight from the model.
     inspectorBody.appendChild(el("p", "count", "relations"));
     var touched = 0;
-    for (var e2 = 0; e2 < model.edges.length; e2 += 1) {
-      var edge = model.edges[e2];
+    for (var e2 = 0; e2 < edges.length; e2 += 1) {
+      var edge = edges[e2];
       if (edge.source !== node.id && edge.target !== node.id) continue;
       touched += 1;
       var otherId = edge.source === node.id ? edge.target : edge.source;
