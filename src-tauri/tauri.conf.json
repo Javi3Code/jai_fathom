@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "fathom-glass-spike",
+  "version": "0.1.0",
+  "identifier": "com.fathom.glass-spike",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Fathom Glass (spike)",
+        "width": 1200,
+        "height": 800,
+        "url": "components-demo.html"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}
