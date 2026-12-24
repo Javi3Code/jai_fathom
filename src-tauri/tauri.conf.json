@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "fathom-glass-spike",
+  "productName": "Fathom Glass",
   "version": "0.1.0",
-  "identifier": "com.fathom.glass-spike",
+  "identifier": "com.fathom.glass",
   "build": {
     "frontendDist": "../ui"
   },
@@ -20,6 +20,16 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon-128.png",
+      "icons/icon-256.png"
+    ],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis"
+    ]
   }
 }
