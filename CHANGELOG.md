@@ -16,8 +16,10 @@ tests and design records can cite the iteration that introduced a change.
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-25
+
 Backlog sweep (`odd/tasks/fathom-backlog-sweep.md`, T1–T4): product improvements and
-backlog liquidation. No version bump and no release date yet.
+backlog liquidation.
 
 ### Added
 
