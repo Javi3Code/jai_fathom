@@ -29,7 +29,7 @@
  *   `version_snapshot_unavailable` path — never a crash, never a silent
  *   no-op (S2).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -53,6 +53,36 @@ import {
   versionSnapshotsFilePath,
   type Scene,
 } from "../../src/index.js";
+
+/**
+ * The report-fault probe (TEST-ONLY seam, the v022 R4-003 / v024 pattern):
+ * when `failRecord` is armed, `recordCommand` throws a PLAIN Error (NOT a
+ * FathomStoreError) — the R4-COMPACT-LOG-COMMIT-GAP case: the durable
+ * `cmd:snapshots-compacted` report is written OUTSIDE the lock, AFTER the
+ * removals commit, so any error it throws would surface an exception AFTER
+ * the compaction already succeeded. The report is advisory; the removals are
+ * the durable effect.
+ */
+const reportProbe = vi.hoisted(() => ({
+  /** Armed: recordCommand throws a plain (non-typed) Error. */
+  failRecord: false,
+  /** Unique marker in the injected error message (identifies the fault). */
+  marker: "FAULT-INJECTION-v029-report",
+}));
+
+vi.mock("../../src/command-log.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../src/command-log.js")>();
+  type RecordArgs = Parameters<typeof original.recordCommand>;
+  return {
+    ...original,
+    recordCommand(scenesDir: RecordArgs[0], input: RecordArgs[1]) {
+      if (reportProbe.failRecord) {
+        throw new Error(`${reportProbe.marker} simulated command-log record failure`);
+      }
+      return original.recordCommand(scenesDir, input);
+    },
+  };
+});
 
 const HUMAN = { kind: "human", origin: "operator" } as const;
 const ACTOR = "operator";
@@ -613,6 +643,51 @@ describe("v0.29 T2 (A2): compactVersionSnapshots (explicit-only, reported remova
     const quiet = compactVersionSnapshots(scenesDir, { keep_per_space: 1, actor: ACTOR });
     expect(quiet.removed).toEqual([]);
     expect(listCommands(scenesDir, { kind: "cmd:snapshots-compacted" }).entries).toHaveLength(1);
+  });
+
+  it("a report write failure never throws after the removals commit (the report is advisory — R4-COMPACT-LOG-COMMIT-GAP)", () => {
+    const spaceId = "page:v029-report-fault";
+    let scene = seedScene(spaceId);
+    seedBoard(spaceId);
+    for (let i = 0; i < 3; i++) {
+      saveVersionSnapshot(scenesDir, { version_id: `ver:v029-rf${i + 1}`, space_id: spaceId, scene });
+      scene = evolve(scene, `A${i + 2}`);
+    }
+
+    // Arm the fault: the durable cmd:snapshots-compacted report write throws a
+    // PLAIN Error (not a FathomStoreError) — the case the old catch re-threw.
+    reportProbe.failRecord = true;
+    let thrown: unknown;
+    let result: ReturnType<typeof compactVersionSnapshots> | undefined;
+    try {
+      result = compactVersionSnapshots(scenesDir, { keep_per_space: 1, actor: ACTOR });
+    } catch (error) {
+      thrown = error;
+    } finally {
+      reportProbe.failRecord = false;
+    }
+
+    // NO exception propagates: the removals are the durable effect, the report
+    // is advisory — the compaction succeeded and the caller sees the result.
+    expect(thrown).toBeUndefined();
+    expect(result).toEqual({
+      removed: ["ver:v029-rf1", "ver:v029-rf2"],
+      kept: 1,
+      total_before: 3,
+      total_after: 1,
+    });
+    // The removals are durable: the store holds only the kept entry.
+    expect(rawSnapshotDoc().snapshots.map((s) => s.version_id)).toEqual(["ver:v029-rf3"]);
+    // No command recorded (the report write failed) — reported, never silent.
+    expect(listCommands(scenesDir, { kind: "cmd:snapshots-compacted" }).entries).toHaveLength(0);
+    // The fault is disarmed: a later compaction that DOES remove records its
+    // report again (the advisory path still works).
+    saveVersionSnapshot(scenesDir, { version_id: "ver:v029-rf4", space_id: spaceId, scene: evolve(scene, "A5") });
+    const later = compactVersionSnapshots(scenesDir, { keep_per_space: 1, actor: ACTOR });
+    expect(later.removed).toEqual(["ver:v029-rf3"]);
+    const log = listCommands(scenesDir, { kind: "cmd:snapshots-compacted" });
+    expect(log.entries).toHaveLength(1);
+    expect(log.entries[0].payload).toMatchObject({ removed: ["ver:v029-rf3"] });
   });
 
   it("there is NO automatic sweep on write (saveVersionSnapshot never compacts)", () => {
