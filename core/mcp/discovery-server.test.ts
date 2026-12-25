@@ -322,6 +322,19 @@ describe("fathom_element (additive discovery read — the context dimension)", (
   });
 });
 
+describe("fathom_invoke contract annotations (advisory R2-invoke-destructive-hint)", () => {
+  it("advertises destructiveHint: true — it can forward arbitrary real-surface mutators", async () => {
+    // The hint is what a host uses to gate auto-execution/confirmation.
+    // fathom_invoke forwards ANY real-surface tool, including mutators and
+    // scene/board writers, so a destructive-capable pass-through must not be
+    // advertised as non-destructive (R2-invoke-destructive-hint / R3-1).
+    const { tools } = await discoveryClient.listTools();
+    const invokeTool = tools.find((t) => t.name === "fathom_invoke");
+    expect(invokeTool, "fathom_invoke is listed").toBeDefined();
+    expect(invokeTool?.annotations).toMatchObject({ destructiveHint: true });
+  });
+});
+
 describe("fathom_invoke parity (structural: the hosted real server)", () => {
   it("_scene_get through invoke equals the direct call on the real server (byte-identical stores)", async () => {
     const invoked = await invoke("_scene_get", { space_id: DISCOVERY_SPACE });

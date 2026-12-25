@@ -50,9 +50,13 @@ const DISCOVERY_SERVER_VERSION = "0.0.0";
 /**
  * Contract hints (ADR 0012 annotations, the same discipline as the real
  * server): the discovery reads are read-only; `fathom_invoke` executes an
- * arbitrary real-surface tool — read or write — so it carries the mutating
- * hints. The proposal → human-decision discipline (ADR 0005) stays the real
- * gate inside the hosted server; the hints are hints.
+ * arbitrary real-surface tool — read or write, INCLUDING mutators and
+ * scene/board writers — so it carries the mutating hints AND
+ * `destructiveHint: true`: the pass-through can perform destructive updates,
+ * so a host that gates auto-execution or confirmation on the hint must see
+ * it as destructive-capable (advisory R2-invoke-destructive-hint / R3-1).
+ * The proposal → human-decision discipline (ADR 0005) stays the real gate
+ * inside the hosted server; the hints are hints.
  */
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
@@ -61,7 +65,7 @@ const READ_ONLY_ANNOTATIONS = {
 } as const;
 const MUTATING_ANNOTATIONS = {
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
   openWorldHint: false,
 } as const;
 
