@@ -6,7 +6,7 @@
  * Instead of mounting all 41 fathom tools in the agent context, mount this
  * tiny discovery surface — at most 4 tools:
  *
- * - `fathom_discover` { query? } — matching tools (name, description,
+ * - `fathom_discover` { query? } — matching tools (name, title, description,
  *   inputSchema); an absent or empty query lists all;
  * - `fathom_invoke` { tool, args } — forwards the call to the real fathom
  *   server and returns its result verbatim;
@@ -71,22 +71,28 @@ const MUTATING_ANNOTATIONS = {
 
 /**
  * The tool summary carried by `fathom_discover` / `fathom_tools`: name,
- * description and inputSchema — the schema an agent needs to decide whether
- * to load and invoke a tool, without mounting the full surface.
+ * title (when the tool declares one), description and inputSchema — the
+ * schema an agent needs to decide whether to load and invoke a tool, without
+ * mounting the full surface. The summary carries every field the query
+ * filter matches on (advisory R3-3), so a matched query is always visible
+ * in the returned payload.
  */
 interface ToolSummary {
   name: string;
+  title?: string;
   description?: string;
   inputSchema?: unknown;
 }
 
 function toSummary(tool: {
   name: string;
+  title?: string;
   description?: string;
   inputSchema?: unknown;
 }): ToolSummary {
   return {
     name: tool.name,
+    ...(tool.title !== undefined ? { title: tool.title } : {}),
     ...(tool.description !== undefined ? { description: tool.description } : {}),
     ...(tool.inputSchema !== undefined ? { inputSchema: tool.inputSchema } : {}),
   };
@@ -152,7 +158,7 @@ export async function createDiscoveryMcpServer(
     {
       title: "Discover fathom tools",
       description:
-        "List the fathom tools available through this discovery surface. With no query (or an empty one), returns all tools; with a query, returns only the tools whose name, title or description contains the query (case-insensitive). Each entry carries name, description and inputSchema — load a tool's schema on demand instead of mounting the full surface in the agent context.",
+        "List the fathom tools available through this discovery surface. With no query (or an empty one), returns all tools; with a query, returns only the tools whose name, title or description contains the query (case-insensitive). Each entry carries name, title (when the tool declares one), description and inputSchema — load a tool's schema on demand instead of mounting the full surface in the agent context.",
       inputSchema: {
         query: z
           .string()
@@ -181,7 +187,7 @@ export async function createDiscoveryMcpServer(
     {
       title: "List all fathom tools",
       description:
-        "Cheap full listing of the fathom tools available through this discovery surface (name, description, inputSchema) — the same payload fathom_discover returns with no query.",
+        "Cheap full listing of the fathom tools available through this discovery surface (name, title, description, inputSchema) — the same payload fathom_discover returns with no query.",
       inputSchema: {},
       annotations: READ_ONLY_ANNOTATIONS,
     },

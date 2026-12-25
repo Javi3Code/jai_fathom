@@ -14,12 +14,16 @@
  * - `fathom_invoke` parity: for representative calls across domains (reads
  *   `_scene_get` / `_board_get`, the mutator `_scene_propose`, the human
  *   decision `_proposal_decide`) the invoke result equals the result of
- *   calling the tool directly on a separately created real server (same
- *   fixtures, isolated temp scenes dirs). Generated ids (`prp:`/`dec:`/...)
- *   and wall-clock timestamps are the only legitimate differences between two
+ *   calling the tool directly on a separately created real server. Each
+ *   parity test seeds its own fresh temp scenes dirs (advisory R3-4), so the
+ *   proof is order-independent. Generated ids (`prp:`/`dec:`/...) and
+ *   wall-clock timestamps are the only legitimate differences between two
  *   server instances and are normalized before comparison; the stored scene
  *   state after each mutator pair is compared too, proving the forwarded call
  *   produced the identical domain effect.
+ * - `fathom_invoke` with `args` omitted forwards a no-arg tool unchanged —
+ *   the documented "omit or pass {} for tools that take none" path
+ *   (advisory R3-2).
  * - unknown tool name and malformed args surface exactly as the real server's
  *   SDK validation does (the invoke error result equals the direct call's).
  *
@@ -27,7 +31,15 @@
  * run confirms they still pass (the discovery surface is additive).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -49,14 +61,34 @@ import {
 
 const HUMAN = { kind: "human", origin: "operator" } as const;
 
+// R2-space-constants: both servers intentionally use the SAME space id. The
+// parity proof compares the same logical space served from two separate temp
+// scenes dirs; isolation comes from the separate directories, NOT from
+// distinct space ids. Do not "fix" these into different ids — the mirrored
+// stores (copyStore + byte-identical reads) require both to carry the same
+// space.
 const DISCOVERY_SPACE = "page:discovery-parity";
 const DIRECT_SPACE = "page:discovery-parity";
 
+/**
+ * A parity pair: a discovery server (hosting the real server internally) and
+ * a separately created real server, each on its own fresh temp scenes dir,
+ * seeded from identical fixture content (advisory R3-4: one pair per test,
+ * so mutator effects never leak across tests).
+ */
+interface ParityPair {
+  scenesDirDiscovery: string;
+  scenesDirDirect: string;
+  discovery: DiscoveryServerHandle;
+  discoveryClient: Client;
+  directServer: ReturnType<typeof createFathomMcpServer>;
+  directClient: Client;
+}
+
+/** The shared pair for the read-only discover/element/annotation tests. */
+let globalPair: ParityPair;
 let scenesDirDiscovery: string;
-let scenesDirDirect: string;
-let discovery: DiscoveryServerHandle;
 let discoveryClient: Client;
-let directServer: ReturnType<typeof createFathomMcpServer>;
 let directClient: Client;
 
 function textOf(result: CallToolResult): string {
@@ -105,52 +137,94 @@ function comparable(result: CallToolResult): { isError: boolean; body: unknown }
   return { isError: result.isError === true, body: normalize(body) };
 }
 
-/** Invoke a real-surface tool through the discovery server. */
-async function invoke(
+/**
+ * Invoke a real-surface tool through the pair's discovery server. `args`
+ * omitted exercises the documented "omit or pass {} for tools that take
+ * none" path of fathom_invoke (advisory R3-2).
+ */
+async function invokeVia(
+  pair: ParityPair,
   tool: string,
-  args: Record<string, unknown>,
+  args?: Record<string, unknown>,
 ): Promise<CallToolResult> {
-  return (await discoveryClient.callTool({
+  return (await pair.discoveryClient.callTool({
     name: "fathom_invoke",
-    arguments: { tool, args },
+    arguments: args === undefined ? { tool } : { tool, args },
   })) as CallToolResult;
 }
 
-/** Call a real-surface tool directly on the separately created real server. */
-async function directCall(
+/** Call a real-surface tool directly on the pair's separately created real server. */
+async function directCallVia(
+  pair: ParityPair,
   tool: string,
   args: Record<string, unknown>,
 ): Promise<CallToolResult> {
-  return (await directClient.callTool({ name: tool, arguments: args })) as CallToolResult;
+  return (await pair.directClient.callTool({ name: tool, arguments: args })) as CallToolResult;
 }
 
-/** Copy every JSON document from one scenes dir into another (byte-identical stores). */
+/**
+ * Recursively mirror one scenes dir into another (byte-identical stores):
+ * every file at every depth, preserving the directory layout (advisory
+ * R3-5). The old top-level-`*.json`-only mirror would silently diverge the
+ * two stores if the layout ever nested documents.
+ */
 function copyStore(from: string, to: string): void {
-  for (const entry of readdirSync(from)) {
-    if (entry.endsWith(".json")) {
-      copyFileSync(join(from, entry), join(to, entry));
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const src = join(from, entry.name);
+    const dest = join(to, entry.name);
+    if (entry.isDirectory()) {
+      mkdirSync(dest, { recursive: true });
+      copyStore(src, dest);
+    } else if (entry.isFile()) {
+      copyFileSync(src, dest);
     }
   }
 }
 
-beforeAll(async () => {
-  scenesDirDiscovery = mkdtempSync(join(tmpdir(), "fathom-mcp-discovery-"));
-  scenesDirDirect = mkdtempSync(join(tmpdir(), "fathom-mcp-discovery-direct-"));
+/** Seed the fixture scene + board into a scenes dir. */
+function seedFixture(scenesDir: string): void {
+  let scene = createScene(DISCOVERY_SPACE);
+  scene = addElement(scene, "nodes", {
+    semantic_type: "concept",
+    title: "Captura de contexto",
+    provenance: HUMAN,
+    key: "A1",
+  });
+  saveScene(scenesDir, scene);
+  const board = createBoard();
+  board.spaces.push({
+    space_id: DISCOVERY_SPACE,
+    kind: "primary",
+    title: "Discovery parity workspace",
+    status: "open",
+  });
+  saveBoard(scenesDir, board);
+}
+
+/**
+ * Create a fresh parity pair: two isolated temp scenes dirs, the discovery
+ * server + the direct real server connected over SDK in-memory transports,
+ * the fixture seeded in the discovery store and mirrored byte-for-byte into
+ * the direct store (identical starting content).
+ */
+async function createParityPair(): Promise<ParityPair> {
+  const scenesDirDiscovery = mkdtempSync(join(tmpdir(), "fathom-mcp-discovery-"));
+  const scenesDirDirect = mkdtempSync(join(tmpdir(), "fathom-mcp-discovery-direct-"));
 
   // The discovery server hosts the real server internally over the SDK
   // in-memory transport; the direct server is a separate instance on a
   // separate temp scenes dir (isolated fixtures, identical content).
-  discovery = await createDiscoveryMcpServer({ scenesDir: scenesDirDiscovery });
+  const discovery = await createDiscoveryMcpServer({ scenesDir: scenesDirDiscovery });
   const [discoveryTransport, discoveryServerTransport] = InMemoryTransport.createLinkedPair();
-  discoveryClient = new Client({ name: "fathom-mcp-discovery-test", version: "0.0.0" });
+  const discoveryClient = new Client({ name: "fathom-mcp-discovery-test", version: "0.0.0" });
   await Promise.all([
     discoveryClient.connect(discoveryTransport),
     discovery.server.connect(discoveryServerTransport),
   ]);
 
-  directServer = createFathomMcpServer({ scenesDir: scenesDirDirect });
+  const directServer = createFathomMcpServer({ scenesDir: scenesDirDirect });
   const [directTransport, directServerTransport] = InMemoryTransport.createLinkedPair();
-  directClient = new Client({ name: "fathom-mcp-discovery-direct-test", version: "0.0.0" });
+  const directClient = new Client({ name: "fathom-mcp-discovery-direct-test", version: "0.0.0" });
   await Promise.all([
     directClient.connect(directTransport),
     directServer.connect(directServerTransport),
@@ -160,32 +234,41 @@ beforeAll(async () => {
   // document byte-for-byte into the direct store: both servers start from
   // identical content, so reads must match exactly and mutator effects must
   // match modulo generated ids and timestamps.
-  let scene = createScene(DISCOVERY_SPACE);
-  scene = addElement(scene, "nodes", {
-    semantic_type: "concept",
-    title: "Captura de contexto",
-    provenance: HUMAN,
-    key: "A1",
-  });
-  saveScene(scenesDirDiscovery, scene);
-  const board = createBoard();
-  board.spaces.push({
-    space_id: DISCOVERY_SPACE,
-    kind: "primary",
-    title: "Discovery parity workspace",
-    status: "open",
-  });
-  saveBoard(scenesDirDiscovery, board);
+  seedFixture(scenesDirDiscovery);
   copyStore(scenesDirDiscovery, scenesDirDirect);
+
+  return {
+    scenesDirDiscovery,
+    scenesDirDirect,
+    discovery,
+    discoveryClient,
+    directServer,
+    directClient,
+  };
+}
+
+/** Close a parity pair and remove its temp scenes dirs. */
+async function closeParityPair(pair: ParityPair): Promise<void> {
+  await pair.discoveryClient.close();
+  await pair.discovery.close();
+  await pair.directClient.close();
+  await pair.directServer.close();
+  rmSync(pair.scenesDirDiscovery, { recursive: true, force: true });
+  rmSync(pair.scenesDirDirect, { recursive: true, force: true });
+}
+
+beforeAll(async () => {
+  // The shared pair serves the read-only discover/element/annotation tests;
+  // it is never mutated — the parity mutator tests create and close their
+  // own fresh pairs (R3-4).
+  globalPair = await createParityPair();
+  scenesDirDiscovery = globalPair.scenesDirDiscovery;
+  discoveryClient = globalPair.discoveryClient;
+  directClient = globalPair.directClient;
 });
 
 afterAll(async () => {
-  await discoveryClient.close();
-  await discovery.close();
-  await directClient.close();
-  await directServer.close();
-  rmSync(scenesDirDiscovery, { recursive: true, force: true });
-  rmSync(scenesDirDirect, { recursive: true, force: true });
+  await closeParityPair(globalPair);
 });
 
 describe("fathom_discover", () => {
@@ -239,6 +322,23 @@ describe("fathom_discover", () => {
     for (const name of names) {
       expect(liveNames.has(name), `${name} must be a real-surface tool`).toBe(true);
     }
+  });
+
+  it("a title-only match returns a payload where the query is visible (R3-3: the summary carries title)", async () => {
+    // "get scene" appears ONLY in _scene_get's title ("Get scene") — not in
+    // its name ("_scene_get") nor its description. The filter matches on
+    // title, so the returned entry must expose it; otherwise the query would
+    // appear nowhere in the payload (reads as a broken filter).
+    const result = (await discoveryClient.callTool({
+      name: "fathom_discover",
+      arguments: { query: "get scene" },
+    })) as CallToolResult;
+    expect(result.isError).toBeFalsy();
+    const { tools } = jsonOf<{ tools: Array<{ name: string; title?: string }> }>(result);
+    expect(tools.map((t) => t.name)).toEqual(["_scene_get"]);
+    expect(tools[0].title).toBe("Get scene");
+    // The matched query is visible in the returned payload.
+    expect(textOf(result).toLowerCase()).toContain("get scene");
   });
 
   it("with a query that matches nothing returns an empty list", async () => {
@@ -336,123 +436,197 @@ describe("fathom_invoke contract annotations (advisory R2-invoke-destructive-hin
 });
 
 describe("fathom_invoke parity (structural: the hosted real server)", () => {
+  // Each test creates and closes its own fresh parity pair (fresh temp
+  // scenes dirs, fixture re-seeded per test — advisory R3-4), so the parity
+  // proof is order-independent: mutator effects land only in that test's
+  // dirs, and a single-test retry or shuffled/isolated run starts from
+  // identical content.
   it("_scene_get through invoke equals the direct call on the real server (byte-identical stores)", async () => {
-    const invoked = await invoke("_scene_get", { space_id: DISCOVERY_SPACE });
-    const direct = await directCall("_scene_get", { space_id: DIRECT_SPACE });
-    expect(invoked).toEqual(direct);
-    expect(invoked.isError).toBeFalsy();
-    // Sanity: the payload is the fixture scene.
-    const body = jsonOf<Scene>(invoked);
-    expect(body.semantic_layer.nodes[0].key).toBe("A1");
+    const pair = await createParityPair();
+    try {
+      const invoked = await invokeVia(pair, "_scene_get", { space_id: DISCOVERY_SPACE });
+      const direct = await directCallVia(pair, "_scene_get", { space_id: DIRECT_SPACE });
+      expect(invoked).toEqual(direct);
+      expect(invoked.isError).toBeFalsy();
+      // Sanity: the payload is the fixture scene.
+      const body = jsonOf<Scene>(invoked);
+      expect(body.semantic_layer.nodes[0].key).toBe("A1");
+    } finally {
+      await closeParityPair(pair);
+    }
   });
 
   it("_board_get through invoke equals the direct call on the real server", async () => {
-    const invoked = await invoke("_board_get", {});
-    const direct = await directCall("_board_get", {});
-    expect(invoked).toEqual(direct);
-    expect(invoked.isError).toBeFalsy();
+    const pair = await createParityPair();
+    try {
+      const invoked = await invokeVia(pair, "_board_get", {});
+      const direct = await directCallVia(pair, "_board_get", {});
+      expect(invoked).toEqual(direct);
+      expect(invoked.isError).toBeFalsy();
+    } finally {
+      await closeParityPair(pair);
+    }
+  });
+
+  it("forwards a no-arg tool with args omitted — the documented omit-or-{} path (R3-2)", async () => {
+    // fathom_invoke's schema documents "omit or pass {} for tools that take
+    // none": the args.args ?? {} default must forward the call unchanged.
+    // _board_get takes no arguments (inputSchema: z.object({})).
+    const pair = await createParityPair();
+    try {
+      const invoked = await invokeVia(pair, "_board_get");
+      const direct = await directCallVia(pair, "_board_get", {});
+      expect(invoked).toEqual(direct);
+      expect(invoked.isError).toBeFalsy();
+      const body = jsonOf<{ spaces: unknown[] }>(invoked);
+      expect(body.spaces).toHaveLength(1);
+    } finally {
+      await closeParityPair(pair);
+    }
   });
 
   it("_scene_propose through invoke equals the direct call (generated ids normalized), and the stored scenes stay identical", async () => {
-    const before = getScene(scenesDirDiscovery, DISCOVERY_SPACE);
-    const nodeId = before.semantic_layer.nodes[0].id;
-    const args = {
-      space_id: DISCOVERY_SPACE,
-      change_kind: "modify" as const,
-      target: "A1",
-      preview: "Retitle A1 through the discovery surface",
-      origin: "agent:architect",
-      payload: { element_id: nodeId, patch: { title: "Retitled A1" } },
-    };
-    const invoked = await invoke("_scene_propose", args);
-    const direct = await directCall("_scene_propose", args);
-    expect(comparable(invoked)).toEqual(comparable(direct));
-    expect(invoked.isError).toBeFalsy();
-    const invokedBody = jsonOf<{ proposal_id: string; state: string }>(invoked);
-    expect(invokedBody.state).toBe("pending");
-    expect(invokedBody.proposal_id).toMatch(/^prp:/);
+    const pair = await createParityPair();
+    try {
+      const before = getScene(pair.scenesDirDiscovery, DISCOVERY_SPACE);
+      const nodeId = before.semantic_layer.nodes[0].id;
+      const args = {
+        space_id: DISCOVERY_SPACE,
+        change_kind: "modify" as const,
+        target: "A1",
+        preview: "Retitle A1 through the discovery surface",
+        origin: "agent:architect",
+        payload: { element_id: nodeId, patch: { title: "Retitled A1" } },
+      };
+      const invoked = await invokeVia(pair, "_scene_propose", args);
+      const direct = await directCallVia(pair, "_scene_propose", args);
+      expect(comparable(invoked)).toEqual(comparable(direct));
+      expect(invoked.isError).toBeFalsy();
+      const invokedBody = jsonOf<{ proposal_id: string; state: string }>(invoked);
+      expect(invokedBody.state).toBe("pending");
+      expect(invokedBody.proposal_id).toMatch(/^prp:/);
 
-    // The forwarded mutator produced the identical domain effect: both
-    // stored scenes carry exactly one new pending proposal (modulo generated
-    // ids and timestamps).
-    const sceneA = getScene(scenesDirDiscovery, DISCOVERY_SPACE);
-    const sceneB = getScene(scenesDirDirect, DIRECT_SPACE);
-    expect(normalize(sceneA)).toEqual(normalize(sceneB));
-    expect(sceneA.semantic_layer.agent_actions).toHaveLength(1);
-    expect(sceneB.semantic_layer.agent_actions).toHaveLength(1);
+      // The forwarded mutator produced the identical domain effect: both
+      // stored scenes carry exactly one new pending proposal (modulo generated
+      // ids and timestamps).
+      const sceneA = getScene(pair.scenesDirDiscovery, DISCOVERY_SPACE);
+      const sceneB = getScene(pair.scenesDirDirect, DIRECT_SPACE);
+      expect(normalize(sceneA)).toEqual(normalize(sceneB));
+      expect(sceneA.semantic_layer.agent_actions).toHaveLength(1);
+      expect(sceneB.semantic_layer.agent_actions).toHaveLength(1);
+    } finally {
+      await closeParityPair(pair);
+    }
   });
 
   it("_proposal_decide through invoke equals the direct call (generated ids normalized), and the stored scenes stay identical", async () => {
-    // Each path decides its own proposal (the ids are per-instance random);
-    // the logical operation is identical.
-    const before = getScene(scenesDirDiscovery, DISCOVERY_SPACE);
-    const nodeId = before.semantic_layer.nodes[0].id;
-    const proposeArgs = {
-      space_id: DISCOVERY_SPACE,
-      change_kind: "modify" as const,
-      target: "A1",
-      preview: "Retitle A1 for the decision parity check",
-      origin: "agent:architect",
-      payload: { element_id: nodeId, patch: { title: "Retitled A1 (decided)" } },
-    };
-    const invokedPropose = jsonOf<{ proposal_id: string }>(
-      await invoke("_scene_propose", proposeArgs),
-    );
-    const directPropose = jsonOf<{ proposal_id: string }>(
-      await directCall("_scene_propose", proposeArgs),
-    );
+    const pair = await createParityPair();
+    try {
+      // Each path decides its own proposal (the ids are per-instance random);
+      // the logical operation is identical.
+      const before = getScene(pair.scenesDirDiscovery, DISCOVERY_SPACE);
+      const nodeId = before.semantic_layer.nodes[0].id;
+      const proposeArgs = {
+        space_id: DISCOVERY_SPACE,
+        change_kind: "modify" as const,
+        target: "A1",
+        preview: "Retitle A1 for the decision parity check",
+        origin: "agent:architect",
+        payload: { element_id: nodeId, patch: { title: "Retitled A1 (decided)" } },
+      };
+      const invokedPropose = jsonOf<{ proposal_id: string }>(
+        await invokeVia(pair, "_scene_propose", proposeArgs),
+      );
+      const directPropose = jsonOf<{ proposal_id: string }>(
+        await directCallVia(pair, "_scene_propose", proposeArgs),
+      );
 
-    const invokedDecide = await invoke("_proposal_decide", {
-      space_id: DISCOVERY_SPACE,
-      proposal_id: invokedPropose.proposal_id,
-      outcome: "accepted",
-      actor: "operator",
-      rationale: "parity check",
-    });
-    const directDecide = await directCall("_proposal_decide", {
-      space_id: DIRECT_SPACE,
-      proposal_id: directPropose.proposal_id,
-      outcome: "accepted",
-      actor: "operator",
-      rationale: "parity check",
-    });
-    expect(comparable(invokedDecide)).toEqual(comparable(directDecide));
-    expect(invokedDecide.isError).toBeFalsy();
-    const invokedBody = jsonOf<{ state: string }>(invokedDecide);
-    expect(invokedBody.state).toBe("accepted");
+      const invokedDecide = await invokeVia(pair, "_proposal_decide", {
+        space_id: DISCOVERY_SPACE,
+        proposal_id: invokedPropose.proposal_id,
+        outcome: "accepted",
+        actor: "operator",
+        rationale: "parity check",
+      });
+      const directDecide = await directCallVia(pair, "_proposal_decide", {
+        space_id: DIRECT_SPACE,
+        proposal_id: directPropose.proposal_id,
+        outcome: "accepted",
+        actor: "operator",
+        rationale: "parity check",
+      });
+      expect(comparable(invokedDecide)).toEqual(comparable(directDecide));
+      expect(invokedDecide.isError).toBeFalsy();
+      const invokedBody = jsonOf<{ state: string }>(invokedDecide);
+      expect(invokedBody.state).toBe("accepted");
 
-    // Both stored scenes carry the applied decision (modulo generated ids and
-    // timestamps): the forwarded decision produced the identical domain effect.
-    const sceneA = getScene(scenesDirDiscovery, DISCOVERY_SPACE);
-    const sceneB = getScene(scenesDirDirect, DIRECT_SPACE);
-    expect(normalize(sceneA)).toEqual(normalize(sceneB));
-    const actionA = sceneA.semantic_layer.agent_actions.find(
-      (a) => a.proposal_id === invokedPropose.proposal_id,
-    );
-    expect(actionA?.state).toBe("accepted");
-    expect(sceneA.semantic_layer.nodes[0].title).toBe("Retitled A1 (decided)");
+      // Both stored scenes carry the applied decision (modulo generated ids and
+      // timestamps): the forwarded decision produced the identical domain effect.
+      const sceneA = getScene(pair.scenesDirDiscovery, DISCOVERY_SPACE);
+      const sceneB = getScene(pair.scenesDirDirect, DIRECT_SPACE);
+      expect(normalize(sceneA)).toEqual(normalize(sceneB));
+      const actionA = sceneA.semantic_layer.agent_actions.find(
+        (a) => a.proposal_id === invokedPropose.proposal_id,
+      );
+      expect(actionA?.state).toBe("accepted");
+      expect(sceneA.semantic_layer.nodes[0].title).toBe("Retitled A1 (decided)");
+    } finally {
+      await closeParityPair(pair);
+    }
   });
 
   it("an unknown tool name returns the same typed error as the real server", async () => {
-    const invoked = await invoke("_nonexistent_tool", {});
-    const direct = await directCall("_nonexistent_tool", {});
-    expect(invoked).toEqual(direct);
-    expect(invoked.isError).toBe(true);
-    const text = textOf(invoked);
-    expect(text).toContain("-32602");
-    expect(text).toContain("not found");
+    const pair = await createParityPair();
+    try {
+      const invoked = await invokeVia(pair, "_nonexistent_tool", {});
+      const direct = await directCallVia(pair, "_nonexistent_tool", {});
+      expect(invoked).toEqual(direct);
+      expect(invoked.isError).toBe(true);
+      const text = textOf(invoked);
+      expect(text).toContain("-32602");
+      expect(text).toContain("not found");
+    } finally {
+      await closeParityPair(pair);
+    }
   });
 
   it("malformed args surface exactly as the real server's SDK validation", async () => {
-    // `_scene_search` limit must be an integer: the real server's zod
-    // boundary rejects "10" with the -32602 Input validation error envelope.
-    const args = { space_id: DISCOVERY_SPACE, query: "a", limit: "10" };
-    const invoked = await invoke("_scene_search", args);
-    const direct = await directCall("_scene_search", args);
-    expect(invoked).toEqual(direct);
-    expect(invoked.isError).toBe(true);
-    const text = textOf(invoked);
-    expect(text).toContain("-32602");
-    expect(text).toContain("Input validation error");
+    const pair = await createParityPair();
+    try {
+      // `_scene_search` limit must be an integer: the real server's zod
+      // boundary rejects "10" with the -32602 Input validation error envelope.
+      const args = { space_id: DISCOVERY_SPACE, query: "a", limit: "10" };
+      const invoked = await invokeVia(pair, "_scene_search", args);
+      const direct = await directCallVia(pair, "_scene_search", args);
+      expect(invoked).toEqual(direct);
+      expect(invoked.isError).toBe(true);
+      const text = textOf(invoked);
+      expect(text).toContain("-32602");
+      expect(text).toContain("Input validation error");
+    } finally {
+      await closeParityPair(pair);
+    }
+  });
+});
+
+describe("copyStore (parity fixture mirroring — R3-5)", () => {
+  it("mirrors the full directory layout recursively, not just top-level JSON entries", () => {
+    // The "byte-identical stores" contract must hold even if the store layout
+    // ever nests documents: copyStore mirrors every file at every depth.
+    const from = mkdtempSync(join(tmpdir(), "fathom-copy-store-from-"));
+    const to = mkdtempSync(join(tmpdir(), "fathom-copy-store-to-"));
+    try {
+      mkdirSync(join(from, "nested", "deeper"), { recursive: true });
+      writeFileSync(join(from, "board.json"), '{"board":true}');
+      writeFileSync(join(from, "nested", "scene.json"), '{"scene":"nested"}');
+      writeFileSync(join(from, "nested", "deeper", "deep.json"), '"deep"');
+      copyStore(from, to);
+      expect(readFileSync(join(to, "board.json"), "utf8")).toBe('{"board":true}');
+      expect(readFileSync(join(to, "nested", "scene.json"), "utf8")).toBe('{"scene":"nested"}');
+      expect(readFileSync(join(to, "nested", "deeper", "deep.json"), "utf8")).toBe('"deep"');
+    } finally {
+      rmSync(from, { recursive: true, force: true });
+      rmSync(to, { recursive: true, force: true });
+    }
   });
 });
