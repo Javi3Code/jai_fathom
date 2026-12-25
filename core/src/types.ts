@@ -222,6 +222,15 @@ export interface DecisionRecord {
    * the variant_id that was selected and applied.
    */
   selected_variant?: string;
+  /**
+   * Lluvia delivery (Gap 2, additive optional field within scene schema
+   * 0.6.0): the considered-but-rejected candidates of a selected-variant
+   * decision, as ids+labels only — the applied payload already travels on the
+   * action and full candidate payloads would bloat every decided scene.
+   * Absence = the decision predates the field or carried no selected variant
+   * (no backfill, no upgrade-on-read; the v0.10 `prompt` precedent).
+   */
+  rejected_variants?: { variant_id: string; label: string }[];
 }
 
 export interface ProposalPayloadCreate {

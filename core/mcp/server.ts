@@ -568,6 +568,65 @@ function requireStoredBatchId(action: AgentActionElement, requestedBatchId: stri
 }
 
 /**
+ * Lluvia delivery (Gap 4, additive review output — output-only): the
+ * candidate-set review fields of one `_batch_list` summary. Actions without
+ * candidate history keep the frozen summary shape exactly (no additive keys);
+ * summaries NEVER expose payloads — variants carry ids+labels only.
+ *
+ * - pending/rejected actions carrying `variants`: every candidate as
+ *   {variant_id, label} (nothing selected yet; a rejected decision reports
+ *   {outcome, actor} — no candidate was selected).
+ * - decided actions whose decision recorded `selected_variant` (the candidate
+ *   set was discarded with the decision): reconstructed from the decision
+ *   record — the selected candidate {variant_id, selected: true} (its label
+ *   was display-only and is not recoverable after the discard) plus every
+ *   considered-but-rejected candidate {variant_id, label, selected: false}
+ *   from `decision.rejected_variants` (Gap 2; absence = pre-field state, so a
+ *   pre-field decision reconstructs the selected candidate alone).
+ */
+function batchReviewExtras(action: AgentActionElement): {
+  variants?: { variant_id: string; label?: string; selected?: boolean }[];
+  decision?: {
+    outcome: string;
+    actor: string;
+    selected_variant?: string;
+    rejected_variant_ids?: string[];
+  };
+} {
+  if (action.variants !== undefined) {
+    const extras: {
+      variants: { variant_id: string; label: string }[];
+      decision?: { outcome: string; actor: string };
+    } = {
+      variants: action.variants.map(({ variant_id, label }) => ({ variant_id, label })),
+    };
+    if (action.decision !== undefined) {
+      extras.decision = { outcome: action.decision.outcome, actor: action.decision.actor };
+    }
+    return extras;
+  }
+  const decision = action.decision;
+  if (decision !== undefined && decision.selected_variant !== undefined) {
+    const rejected = decision.rejected_variants ?? [];
+    return {
+      variants: [
+        { variant_id: decision.selected_variant, selected: true },
+        ...rejected.map(({ variant_id, label }) => ({ variant_id, label, selected: false })),
+      ],
+      decision: {
+        outcome: decision.outcome,
+        actor: decision.actor,
+        selected_variant: decision.selected_variant,
+        ...(rejected.length > 0
+          ? { rejected_variant_ids: rejected.map(({ variant_id }) => variant_id) }
+          : {}),
+      },
+    };
+  }
+  return {};
+}
+
+/**
  * v0.9 T1 (odd/tasks/fathom-core-v0.9.md): stamp the provenance trace of a
  * freshly appended proposal record from the acting context — a session
  * origin (`ses:<slug>`) makes the session the source; any other origin
@@ -2184,7 +2243,7 @@ export function createFathomMcpServer(
     {
       title: "List a proposal batch",
       description:
-        "Read-only listing of one proposal batch (ADR 0013): every agent_action carrying the batch_id, across states (pending, accepted, modified, rejected), as summaries { id, change_kind, state, target, preview, origin, batch_id }. Never mutates anything.",
+        "Read-only listing of one proposal batch (ADR 0013): every agent_action carrying the batch_id, across states (pending, accepted, modified, rejected), as summaries { id, change_kind, state, target, preview, origin, batch_id }. Lluvia delivery (additive, output-only): candidate-set actions additionally report `variants` (every candidate {variant_id, label} while pending or rejected; on decided actions reconstructed from the decision record as the selected candidate {variant_id, selected: true} plus the considered-but-rejected {variant_id, label, selected: false}) and `decision` ({outcome, actor, selected_variant?, rejected_variant_ids?}); summaries never expose payloads. Never mutates anything.",
       inputSchema: {
         space_id: z.string().describe("Scene space id."),
         batch_id: z
@@ -2215,6 +2274,9 @@ export function createFathomMcpServer(
             // requested one — listBatch filters by batch_id — and narrows it
             // to string, so no cast can silently emit undefined.
             batch_id: requireStoredBatchId(action, args.batch_id),
+            // Lluvia delivery (Gap 4, additive): candidate-set review fields
+            // for actions with candidate history; no additive keys otherwise.
+            ...batchReviewExtras(action),
           })),
         });
       } catch (error) {

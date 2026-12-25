@@ -556,6 +556,17 @@ export function decideProposal(scene: Scene, decision: DecideProposalInput): Sce
       "unknown_proposal",
     );
   }
+  // Lluvia delivery (Gap 2, additive within scene schema 0.6.0): record the
+  // considered-but-rejected candidates as ids+labels only BEFORE the candidate
+  // set is discarded with the decision below — the applied payload already
+  // travels on the action, and full candidate payloads would bloat every
+  // decided scene.
+  const rejectedVariants =
+    selectedVariant !== undefined && proposal.variants !== undefined
+      ? proposal.variants
+          .filter((variant) => variant.variant_id !== selectedVariant.variant_id)
+          .map(({ variant_id, label }) => ({ variant_id, label }))
+      : undefined;
   const record: DecisionRecord = {
     decision_id: `dec:${randomUUID()}`,
     proposal_id: decision.proposal_id,
@@ -564,6 +575,7 @@ export function decideProposal(scene: Scene, decision: DecideProposalInput): Sce
     timestamp: new Date().toISOString(),
     ...(decision.rationale !== undefined ? { rationale: decision.rationale } : {}),
     ...(selectedVariant !== undefined ? { selected_variant: selectedVariant.variant_id } : {}),
+    ...(rejectedVariants !== undefined ? { rejected_variants: rejectedVariants } : {}),
   };
   decided.state = decision.outcome;
   decided.decision = record;
