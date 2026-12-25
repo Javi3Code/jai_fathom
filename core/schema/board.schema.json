@@ -279,7 +279,7 @@
       }
     },
     "variant_request": {
-      "description": "Candidate-variant set request (v0.6 T3 crazy 8s, odd/tasks/fathom-core-v0.6.md): the semantic scope and count a running session was asked to spin into candidate variations. A record, never a design write (S4, ADR 0005/0014): candidate content reaches a scene only through a proposal and a human decision. Additive board field (S3): optional on work_session, so stored 0.3.0 documents stay valid; a re-request replaces it (latest wins).",
+      "description": "Candidate-variant set request (v0.6 T3 crazy 8s, odd/tasks/fathom-core-v0.6.md): the semantic scope and count a running session was asked to spin into candidate variations. A record, never a design write (S4, ADR 0005/0014): candidate content reaches a scene only through a proposal and a human decision. Additive board field (S3): optional on work_session, so stored 0.3.0 documents stay valid; a re-request replaces it (latest wins). Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the additive optional proposal_ids ledger records which proposals the request delivered — stamped best-effort by _scene_propose when the proposal's origin matches the session (the documented origin-matching convention in core/mcp/server.ts); absence = nothing delivered yet (no backfill).",
       "type": "object",
       "additionalProperties": false,
       "required": ["scope_keys", "count", "requested_at"],
@@ -291,7 +291,14 @@
           "items": { "$ref": "#/$defs/element_key" }
         },
         "count": { "type": "integer", "minimum": 2, "maximum": 8 },
-        "requested_at": { "$ref": "#/$defs/date_time" }
+        "requested_at": { "$ref": "#/$defs/date_time" },
+        "proposal_ids": {
+          "description": "Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the additive OPTIONAL ledger of the prp: proposal ids this request delivered — stamped best-effort by _scene_propose when the proposal's origin matches the session. Deduped and bounded at 8 entries (VARIANTS_COUNT_MAX, most-recent-wins at the cap). Absence = nothing delivered yet (no backfill). Additive within board 0.3.0 (S3): no version bump, no upgrade step (the steer_queue/variant_request precedent).",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/proposal_id" }
+        }
       }
     },
     "work_session": {

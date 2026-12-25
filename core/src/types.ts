@@ -1183,6 +1183,20 @@ export interface SessionVariantRequest {
   count: number;
   /** ISO date-time the request was registered. */
   requested_at: string;
+  /**
+   * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the
+   * additive OPTIONAL ledger of the `prp:` proposal ids this request
+   * DELIVERED — stamped best-effort by the `_scene_propose` handler when the
+   * proposal's origin matches the session (the documented origin-matching
+   * convention lives in core/mcp/server.ts). Deduped and bounded at
+   * VARIANTS_COUNT_MAX (8) entries, most-recent-wins at the cap (the
+   * trimAgentContexts convention). Absence = nothing delivered yet (or the
+   * request predates the field — no backfill, the v0.10 `prompt` precedent).
+   * Additive board field within board schema 0.3.0 (S3): requests without
+   * the field stay valid — no version bump, no upgrade step (the
+   * steer_queue/variant_request precedent).
+   */
+  proposal_ids?: string[];
 }
 
 /**

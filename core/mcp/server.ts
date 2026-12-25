@@ -428,7 +428,12 @@ import {
   type SemanticElement,
   type Space,
   type WorkResult,
+  type WorkSession,
 } from "../src/index.js";
+// Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the
+// variant_request delivery-ledger mutator is imported from the module
+// directly — core/src/index.ts is outside this task's allowed edit surfaces.
+import { markVariantRequestDelivered } from "../src/sessions.js";
 
 // v0.5: the prefixed space-id grammars come straight from the single-source
 // pattern factory in types.ts (the public index re-exports only the combined
@@ -640,6 +645,29 @@ function stampProposalRecordTrace(action: AgentActionElement): void {
   action.provenance_trace = SESSION_ID_PATTERN.test(action.origin)
     ? sessionProvenanceTrace(action.origin)
     : proposalProvenanceTrace(action.proposal_id);
+}
+
+/**
+ * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the
+ * DOCUMENTED origin-matching convention — a `_scene_propose` origin links to
+ * a board session when it EXACTLY equals one of three forms of the session's
+ * id (`ses:<slug>`):
+ *
+ * 1. `ses:<slug>` — the session id itself (the provenance session-origin
+ *    convention, SESSION_ID_PATTERN);
+ * 2. `session:ses:<slug>` — the session-prefixed form (the openSession
+ *    context-provenance convention `session:<id>`);
+ * 3. `<slug>` — the bare slug body (the session id without its prefix).
+ *
+ * Exact match only — no substring/contains heuristic: a heuristic match
+ * could link the wrong session, while the three forms cover the origin
+ * conventions the codebase already produces. Best-effort: a miss links
+ * nothing and never fails the propose (the routine-observation precedent).
+ */
+function originMatchesSession(origin: string, session: WorkSession): boolean {
+  const sessionId = session.session_id; // ses:<slug>
+  const slug = sessionId.slice("ses:".length);
+  return origin === sessionId || origin === `session:${sessionId}` || origin === slug;
 }
 
 // --- Boundary validation schemas (T1 hardening) ------------------------------
@@ -1514,6 +1542,32 @@ export function createFathomMcpServer(
     }
   }
 
+  /**
+   * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the
+   * best-effort variant_request delivery linkage — when a committed
+   * proposal's origin matches a board session that carries a variant_request
+   * (the documented origin-matching convention, originMatchesSession), the
+   * proposal id is appended to the request's additive proposal_ids ledger
+   * (`markVariantRequestDelivered`). Best-effort side effect (the
+   * observeRoutineForDecidedProposal precedent): the proposal has already
+   * committed, so ANY miss or failure here is isolated and NEVER fails the
+   * propose. A cheap board read short-circuits the common case (no matching
+   * session -> no board write at all).
+   */
+  async function linkProposalToVariantRequest(origin: string, proposalId: string): Promise<void> {
+    try {
+      const board = getBoard(scenesDir);
+      const session = board.work_sessions.find((s) => originMatchesSession(origin, s));
+      if (!session) return; // no matching session: nothing to link, no board write
+      await updateBoard(scenesDir, (current) =>
+        markVariantRequestDelivered(current, session.session_id, [proposalId]),
+      );
+    } catch {
+      // Best-effort: the linkage is a delivery ledger, never a gate — the
+      // proposal commit is never failed or undone by it.
+    }
+  }
+
   // Resource: fathom://scene/{space_id}
   server.registerResource(
     "scene",
@@ -1765,6 +1819,13 @@ export function createFathomMcpServer(
           createdState = created.state;
           return next;
         });
+        // Lluvia delivery (Gap 1): best-effort variant_request linkage — if
+        // the proposal's origin matches a board session that carries a
+        // variant_request, record the delivered proposal id on the request
+        // (the documented origin-matching convention, originMatchesSession).
+        // Best-effort (the routine-observation precedent): the proposal has
+        // already committed, so any miss or failure never fails the propose.
+        await linkProposalToVariantRequest(args.origin, createdProposalId);
         return ok({
           proposal_id: createdProposalId,
           state: createdState,

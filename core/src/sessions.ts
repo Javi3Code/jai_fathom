@@ -1152,6 +1152,64 @@ export function requestSessionVariants(board: Board, input: RequestSessionVarian
   return next;
 }
 
+/**
+ * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): record
+ * that a session's variant_request DELIVERED the given proposals — appends
+ * the `prp:` ids to the additive `session.variant_request.proposal_ids`
+ * ledger (deduped, bounded at VARIANTS_COUNT_MAX (8) entries,
+ * most-recent-wins at the cap — the trimAgentContexts convention). Pure:
+ * returns a NEW board and never mutates its input.
+ *
+ * Best-effort semantics (the v0.9 T4 routine-ledger precedent): the ledger
+ * is a delivery record, never a gate — this mutator NEVER throws:
+ * - a missing session is a no-op (the board is returned unchanged);
+ * - a session without a variant_request is a no-op (nothing to link);
+ * - ids that are not non-empty strings are ignored, and ids already recorded
+ *   are never appended again (an all-duplicate delivery is a no-op too).
+ * The caller (`_scene_propose` via updateBoard) isolates ANY failure: the
+ * proposal commit is never failed or undone by the linkage.
+ *
+ * The session state is never changed by the linkage — the session keeps
+ * running while its deliveries are recorded.
+ */
+export function markVariantRequestDelivered(
+  board: Board,
+  sessionId: string,
+  proposalIds: string[],
+): Board {
+  const session = board.work_sessions.find((s) => s.session_id === sessionId);
+  if (!session || session.variant_request === undefined) {
+    // Best-effort no-op: missing session or no request — nothing to link.
+    return board;
+  }
+  const existing = session.variant_request.proposal_ids ?? [];
+  const seen = new Set(existing);
+  const additions: string[] = [];
+  for (const id of Array.isArray(proposalIds) ? proposalIds : []) {
+    // Defensive: the mutator never throws and never stores a malformed
+    // ledger entry (blank/non-string ids are ignored).
+    if (typeof id !== "string" || id.trim() === "") continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    additions.push(id);
+  }
+  if (additions.length === 0) {
+    // Nothing new to record — the board is unchanged (no-op, no clone).
+    return board;
+  }
+  const next = structuredClone(board);
+  const target = next.work_sessions.find((s) => s.session_id === sessionId)!;
+  const request = target.variant_request!;
+  const merged = [...(request.proposal_ids ?? []), ...additions];
+  // Bounded ledger: at most VARIANTS_COUNT_MAX (8) ids, most-recent-wins at
+  // the cap (the trimAgentContexts convention — the oldest deliveries fall
+  // off first).
+  request.proposal_ids =
+    merged.length > VARIANTS_COUNT_MAX ? merged.slice(-VARIANTS_COUNT_MAX) : merged;
+  target.updated_at = new Date().toISOString();
+  return next;
+}
+
 export interface RecordResultInput {
   session_id: string;
   kind: ResultKind;
