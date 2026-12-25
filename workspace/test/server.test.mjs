@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { request as nodeHttpRequest } from "node:http";
 
-import { loadCore, createServer, resolveScenesDir } from "../server.mjs";
+import { loadCore, createServer, resolveScenesDir, resolveLedgerPath } from "../server.mjs";
 
 /** Temp dirs created by this suite (removed in after()). */
 const tempDirs = [];
@@ -30,9 +30,16 @@ function makeTempScenesDir() {
   return dir;
 }
 
-/** Start the bridge on an ephemeral port against scenesDir; return { base, close }. */
-async function startBridge(scenesDir, core) {
-  const server = createServer({ scenesDir, core });
+/**
+ * Start the bridge on an ephemeral port against scenesDir; return { base, close }.
+ * Every bridge gets an ISOLATED ledger file (a fresh temp dir) unless the test
+ * passes an explicit `ledgerPath` (the durability tests reuse one path across
+ * two server instances to simulate a restart) — the ledger never lands in the
+ * scenes dir, so the record-only listings stay unaffected.
+ */
+async function startBridge(scenesDir, core, options = {}) {
+  const { ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json"), ...rest } = options;
+  const server = createServer({ scenesDir, core, ledgerPath, ...rest });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -153,6 +160,13 @@ test("resolveScenesDir: an explicitly empty FATHOM_SCENES_DIR falls back to ./sc
     result = resolveScenesDir({ FATHOM_SCENES_DIR: "" });
   });
   assert.equal(result, "./scenes");
+});
+
+test("resolveLedgerPath: FATHOM_LEDGER_PATH env wins, then the ./workspace default (same order as scenesDir)", () => {
+  assert.equal(resolveLedgerPath({ FATHOM_LEDGER_PATH: "/tmp/custom-ledger.json" }), "/tmp/custom-ledger.json");
+  assert.equal(resolveLedgerPath({}), "./workspace/proposal-ledger.json");
+  // The empty-string boundary falls back to the default (the truthy check).
+  assert.equal(resolveLedgerPath({ FATHOM_LEDGER_PATH: "" }), "./workspace/proposal-ledger.json");
 });
 
 // --- /api/health -------------------------------------------------------------
@@ -1374,6 +1388,188 @@ test("POST /api/proposals editing kinds with an unknown element_id -> 400 invali
     assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
   } finally {
     await bridge.close();
+  }
+});
+
+// --- UX increment 4 (fathom-ux-workspace T1 inc 4): the DURABLE proposal ledger ---
+//
+// The bridge ledger persists to a JSON file (the `ledgerPath` option on the
+// server factory) so proposals and recorded decisions survive a bridge
+// restart. The record-only discipline stays (ADR 0005): the scene file is
+// byte-identical and the scenes dir gains no document — the ledger file is the
+// only written artifact. A missing or corrupt ledger file degrades to an empty
+// ledger; it never crashes the bridge.
+
+test("durability: a pending proposal survives a bridge restart (same ledgerPath)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json");
+
+  const first = await startBridge(dir, core, { ledgerPath });
+  let proposalId;
+  try {
+    const created = await rawPost(first.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      payload: { category: "nodes", input: { semantic_type: "concept", title: "durable node" } },
+      preview: "Add a 'durable node' concept",
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    proposalId = JSON.parse(created.body).proposal_id;
+    // The ledger file is written on the mutation and holds the entry.
+    assert.ok(existsSync(ledgerPath), "the ledger file must be written on propose");
+  } finally {
+    await first.close();
+  }
+
+  // A NEW server instance (a restart) with the same ledgerPath lists it.
+  const second = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${second.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1, "the persisted proposal must survive the restart");
+    const entry = body.proposals[0];
+    assert.equal(entry.proposal_id, proposalId);
+    assert.equal(entry.state, "pending");
+    assert.equal(entry.change_kind, "create");
+    assert.equal(entry.preview, "Add a 'durable node' concept");
+    assert.deepEqual(entry.payload, {
+      category: "nodes",
+      input: { semantic_type: "concept", title: "durable node" },
+    });
+    // Record-only (ADR 0005): the scene file is byte-identical and the scenes
+    // dir gained no document — the ledger file is the only written artifact.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear in the scenes dir");
+  } finally {
+    await second.close();
+  }
+});
+
+test("durability: a recorded decision survives a bridge restart", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json");
+
+  const first = await startBridge(dir, core, { ledgerPath });
+  let proposalId;
+  try {
+    const created = await rawPost(first.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "decision durability",
+    });
+    assert.equal(created.status, 201);
+    proposalId = JSON.parse(created.body).proposal_id;
+    const decided = await rawPost(
+      first.port,
+      `/api/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { outcome: "rejected", actor: "human:javi" },
+    );
+    assert.equal(decided.status, 200, `expected 200, got ${decided.status}: ${decided.body}`);
+  } finally {
+    await first.close();
+  }
+
+  // After the restart the proposal lists as decided, and a second decide is
+  // still rejected (409 already_decided): the decision record was loaded.
+  const second = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${second.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1);
+    assert.equal(body.proposals[0].proposal_id, proposalId);
+    assert.equal(body.proposals[0].state, "rejected", "the persisted decision must survive the restart");
+    const again = await rawPost(
+      second.port,
+      `/api/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { outcome: "accepted", actor: "human:javi" },
+    );
+    assert.equal(again.status, 409);
+    assert.equal(JSON.parse(again.body).error.code, "already_decided");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after decide + restart");
+  } finally {
+    await second.close();
+  }
+});
+
+test("durability: a corrupt or missing ledger file starts the bridge empty, never crashes", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json");
+  const listPath = `${"/api/proposals"}?space_id=${encodeURIComponent("page:alpha")}`;
+
+  // Missing file -> empty ledger, no crash.
+  const missing = await startBridge(dir, core, { ledgerPath });
+  try {
+    const health = await fetch(`${missing.base}/api/health`);
+    assert.equal(health.status, 200);
+    const res = await fetch(`${missing.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, []);
+  } finally {
+    await missing.close();
+  }
+
+  // Corrupt JSON -> empty ledger; the bridge still serves and a new proposal
+  // persists over the corrupt file.
+  writeFileSync(ledgerPath, "{ this is not json");
+  const corrupt = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${corrupt.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, []);
+    const created = await rawPost(corrupt.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:x",
+      change_kind: "create",
+      preview: "p",
+    });
+    assert.equal(created.status, 201);
+    const listed = await fetch(`${corrupt.base}${listPath}`);
+    assert.equal((await listed.json()).proposals.length, 1);
+  } finally {
+    await corrupt.close();
+  }
+
+  // Valid JSON, wrong shape -> empty ledger.
+  writeFileSync(ledgerPath, JSON.stringify({ entries: "not-an-array" }));
+  const wrongShape = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${wrongShape.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, []);
+  } finally {
+    await wrongShape.close();
+  }
+
+  // Malformed entries are skipped; well-formed ones load.
+  writeFileSync(
+    ledgerPath,
+    JSON.stringify({
+      entries: [
+        { proposal_id: 42, space_id: "page:alpha", record: {} },
+        { proposal_id: "prp:00000000-0000-4000-8000-000000000001", space_id: "page:alpha" },
+        "not-an-object",
+      ],
+    }),
+  );
+  const malformed = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${malformed.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, [], "malformed entries must be skipped, never crash");
+  } finally {
+    await malformed.close();
   }
 });
 
