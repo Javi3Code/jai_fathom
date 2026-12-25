@@ -393,4 +393,63 @@ describe("v0.15 lease verifier probes: FINAL renewal behavior (a57c40e + c247095
     expect(record?.expires).toBeGreaterThan(Date.now());
     releaseLockSync(lock, lease);
   });
+
+  // R3-renew-fence-null-branch (advisory review, WARNING): the fencing
+  // re-check in renewLockSync adds a `fence === null` branch (missing/damaged
+  // sidecar) whose documented behavior — "the renewal proceeds" — was not
+  // asserted by any test. The existing pins only cover a sidecar token ABOVE
+  // the holder (steal race -> lock_lost) and EQUAL to the holder (identical
+  // success path). If readFenceTokenRaw ever threw or returned a non-null
+  // sentinel on a missing/corrupt sidecar instead of null, renewal would
+  // regress from the baseline's unconditional success to a thrown error and
+  // nothing would prove otherwise. These probes pin the null branch: the
+  // owner record is the authority, a null sidecar is NEVER a staleness
+  // signal, and the renewal PROCEEDS (no lock_lost).
+  it("P8 fence===null branch (MISSING sidecar): renewal PROCEEDS — no lock_lost, owner record extended, sidecar not re-seeded", () => {
+    const lock = lockFor("verifier-p8-fence-null-missing");
+    const lease = acquireLockSync(lock);
+    expireLease(lock); // the renewal must push the expiry back into the future
+
+    // The fencing sidecar goes MISSING: readFenceTokenRaw returns null (the
+    // recoverable R3-001 case). The renewal's fencing re-check must treat a
+    // null sidecar as "never a staleness signal" and PROCEED.
+    rmSync(`${lock}.fence`, { force: true });
+    expect(existsSync(`${lock}.fence`)).toBe(false);
+
+    // The renewal PROCEEDS: no lock_lost, the owner record is extended.
+    expect(() => renewLockSync(lock, lease)).not.toThrow();
+
+    const record = readLease(lock);
+    expect(record?.owner).toBe(lease.owner);
+    expect(record?.fencing).toBe(lease.fencing);
+    expect(record?.expires).toBeGreaterThan(Date.now());
+    expect(lease.expires).toBe(record?.expires);
+
+    // The renewal never re-seeds the sidecar (P7 discipline): it stays missing.
+    expect(existsSync(`${lock}.fence`)).toBe(false);
+
+    releaseLockSync(lock, lease);
+  });
+
+  it("P8 fence===null branch (DAMAGED sidecar): renewal PROCEEDS — no lock_lost, damaged sidecar left untouched", () => {
+    const lock = lockFor("verifier-p8-fence-null-damaged");
+    const lease = acquireLockSync(lock);
+    expireLease(lock);
+
+    // The fencing sidecar is DAMAGED (non-numeric garbage): readFenceTokenRaw
+    // returns null (recoverable). The renewal must PROCEED, not abort.
+    writeFileSync(`${lock}.fence`, "not-a-number", "utf8");
+
+    expect(() => renewLockSync(lock, lease)).not.toThrow();
+
+    const record = readLease(lock);
+    expect(record?.owner).toBe(lease.owner);
+    expect(record?.fencing).toBe(lease.fencing);
+    expect(record?.expires).toBeGreaterThan(Date.now());
+
+    // The damaged sidecar is left untouched by the renewal (never re-seeded).
+    expect(readFileSync(`${lock}.fence`, "utf8")).toBe("not-a-number");
+
+    releaseLockSync(lock, lease);
+  });
 });
