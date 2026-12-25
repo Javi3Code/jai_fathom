@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { request as nodeHttpRequest } from "node:http";
 
-import { loadCore, createServer, resolveScenesDir } from "../server.mjs";
+import { loadCore, createServer, resolveScenesDir, resolveLedgerPath } from "../server.mjs";
 
 /** Temp dirs created by this suite (removed in after()). */
 const tempDirs = [];
@@ -30,9 +30,16 @@ function makeTempScenesDir() {
   return dir;
 }
 
-/** Start the bridge on an ephemeral port against scenesDir; return { base, close }. */
-async function startBridge(scenesDir, core) {
-  const server = createServer({ scenesDir, core });
+/**
+ * Start the bridge on an ephemeral port against scenesDir; return { base, close }.
+ * Every bridge gets an ISOLATED ledger file (a fresh temp dir) unless the test
+ * passes an explicit `ledgerPath` (the durability tests reuse one path across
+ * two server instances to simulate a restart) — the ledger never lands in the
+ * scenes dir, so the record-only listings stay unaffected.
+ */
+async function startBridge(scenesDir, core, options = {}) {
+  const { ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json"), ...rest } = options;
+  const server = createServer({ scenesDir, core, ledgerPath, ...rest });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -153,6 +160,13 @@ test("resolveScenesDir: an explicitly empty FATHOM_SCENES_DIR falls back to ./sc
     result = resolveScenesDir({ FATHOM_SCENES_DIR: "" });
   });
   assert.equal(result, "./scenes");
+});
+
+test("resolveLedgerPath: FATHOM_LEDGER_PATH env wins, then the ./workspace default (same order as scenesDir)", () => {
+  assert.equal(resolveLedgerPath({ FATHOM_LEDGER_PATH: "/tmp/custom-ledger.json" }), "/tmp/custom-ledger.json");
+  assert.equal(resolveLedgerPath({}), "./workspace/proposal-ledger.json");
+  // The empty-string boundary falls back to the default (the truthy check).
+  assert.equal(resolveLedgerPath({ FATHOM_LEDGER_PATH: "" }), "./workspace/proposal-ledger.json");
 });
 
 // --- /api/health -------------------------------------------------------------
@@ -1372,6 +1386,442 @@ test("POST /api/proposals editing kinds with an unknown element_id -> 400 invali
       assert.equal(JSON.parse(res.body).error.code, "invalid_input", `${kind} unknown element`);
     }
     assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- UX increment 4 (fathom-ux-workspace T1 inc 4): the DURABLE proposal ledger ---
+//
+// The bridge ledger persists to a JSON file (the `ledgerPath` option on the
+// server factory) so proposals and recorded decisions survive a bridge
+// restart. The record-only discipline stays (ADR 0005): the scene file is
+// byte-identical and the scenes dir gains no document — the ledger file is the
+// only written artifact. A missing or corrupt ledger file degrades to an empty
+// ledger; it never crashes the bridge.
+
+test("durability: a pending proposal survives a bridge restart (same ledgerPath)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json");
+
+  const first = await startBridge(dir, core, { ledgerPath });
+  let proposalId;
+  try {
+    const created = await rawPost(first.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      payload: { category: "nodes", input: { semantic_type: "concept", title: "durable node" } },
+      preview: "Add a 'durable node' concept",
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    proposalId = JSON.parse(created.body).proposal_id;
+    // The ledger file is written on the mutation and holds the entry.
+    assert.ok(existsSync(ledgerPath), "the ledger file must be written on propose");
+  } finally {
+    await first.close();
+  }
+
+  // A NEW server instance (a restart) with the same ledgerPath lists it.
+  const second = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${second.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1, "the persisted proposal must survive the restart");
+    const entry = body.proposals[0];
+    assert.equal(entry.proposal_id, proposalId);
+    assert.equal(entry.state, "pending");
+    assert.equal(entry.change_kind, "create");
+    assert.equal(entry.preview, "Add a 'durable node' concept");
+    assert.deepEqual(entry.payload, {
+      category: "nodes",
+      input: { semantic_type: "concept", title: "durable node" },
+    });
+    // Record-only (ADR 0005): the scene file is byte-identical and the scenes
+    // dir gained no document — the ledger file is the only written artifact.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear in the scenes dir");
+  } finally {
+    await second.close();
+  }
+});
+
+test("durability: a recorded decision survives a bridge restart", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json");
+
+  const first = await startBridge(dir, core, { ledgerPath });
+  let proposalId;
+  try {
+    const created = await rawPost(first.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "decision durability",
+    });
+    assert.equal(created.status, 201);
+    proposalId = JSON.parse(created.body).proposal_id;
+    const decided = await rawPost(
+      first.port,
+      `/api/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { outcome: "rejected", actor: "human:javi" },
+    );
+    assert.equal(decided.status, 200, `expected 200, got ${decided.status}: ${decided.body}`);
+  } finally {
+    await first.close();
+  }
+
+  // After the restart the proposal lists as decided, and a second decide is
+  // still rejected (409 already_decided): the decision record was loaded.
+  const second = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${second.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1);
+    assert.equal(body.proposals[0].proposal_id, proposalId);
+    assert.equal(body.proposals[0].state, "rejected", "the persisted decision must survive the restart");
+    const again = await rawPost(
+      second.port,
+      `/api/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { outcome: "accepted", actor: "human:javi" },
+    );
+    assert.equal(again.status, 409);
+    assert.equal(JSON.parse(again.body).error.code, "already_decided");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after decide + restart");
+  } finally {
+    await second.close();
+  }
+});
+
+test("durability: a corrupt or missing ledger file starts the bridge empty, never crashes", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const ledgerPath = join(makeTempScenesDir(), "proposal-ledger.json");
+  const listPath = `${"/api/proposals"}?space_id=${encodeURIComponent("page:alpha")}`;
+
+  // Missing file -> empty ledger, no crash.
+  const missing = await startBridge(dir, core, { ledgerPath });
+  try {
+    const health = await fetch(`${missing.base}/api/health`);
+    assert.equal(health.status, 200);
+    const res = await fetch(`${missing.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, []);
+  } finally {
+    await missing.close();
+  }
+
+  // Corrupt JSON -> empty ledger; the bridge still serves and a new proposal
+  // persists over the corrupt file.
+  writeFileSync(ledgerPath, "{ this is not json");
+  const corrupt = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${corrupt.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, []);
+    const created = await rawPost(corrupt.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:x",
+      change_kind: "create",
+      preview: "p",
+    });
+    assert.equal(created.status, 201);
+    const listed = await fetch(`${corrupt.base}${listPath}`);
+    assert.equal((await listed.json()).proposals.length, 1);
+  } finally {
+    await corrupt.close();
+  }
+
+  // Valid JSON, wrong shape -> empty ledger.
+  writeFileSync(ledgerPath, JSON.stringify({ entries: "not-an-array" }));
+  const wrongShape = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${wrongShape.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, []);
+  } finally {
+    await wrongShape.close();
+  }
+
+  // Malformed entries are skipped; well-formed ones load.
+  writeFileSync(
+    ledgerPath,
+    JSON.stringify({
+      entries: [
+        { proposal_id: 42, space_id: "page:alpha", record: {} },
+        { proposal_id: "prp:00000000-0000-4000-8000-000000000001", space_id: "page:alpha" },
+        "not-an-object",
+      ],
+    }),
+  );
+  const malformed = await startBridge(dir, core, { ledgerPath });
+  try {
+    const res = await fetch(`${malformed.base}${listPath}`);
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).proposals, [], "malformed entries must be skipped, never crash");
+  } finally {
+    await malformed.close();
+  }
+});
+
+// --- UX increment 4 slice 2 (fathom-ux-workspace T1): collaboration visibility ---
+//
+// GET /api/sessions and GET /api/inbox expose the core's session/inbox read
+// surface READ-ONLY (ADR 0005): the board and the scenes are never written,
+// the scene file stays byte-identical and the scenes dir gains no document.
+// Sessions come from the board document (getBoard + originating_space_id
+// filter — the core has no dedicated session-list function); the inbox comes
+// from the core listInbox aggregation. A missing board degrades to an empty
+// listing, never a crash.
+
+/** Seed a board with an adapter, a space and one work session (requested). */
+function seedBoardWithSession(core, scenesDir, spaceId) {
+  storeScene(core, scenesDir, spaceId);
+  const board = existsSync(join(scenesDir, "board.json"))
+    ? core.getBoard(scenesDir)
+    : core.createBoard();
+  const withAdapter = core.addAdapter(board, {
+    adapter_id: "adp:test-harness",
+    kind: "cli",
+    endpoint: "http://127.0.0.1:9",
+    owner: "test",
+  });
+  const withSpace = core.createPrimarySpace(withAdapter, { space_id: spaceId, title: "Alpha space" });
+  const opened = core.openSession(withSpace, {
+    adapter_id: "adp:test-harness",
+    originating_space_id: spaceId,
+    scope_keys: ["A1"],
+    goal: "seeded collaboration goal",
+  });
+  core.saveBoard(scenesDir, opened.board);
+  return opened.session;
+}
+
+test("GET /api/sessions lists the seeded work session for a space; scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  const session = seedBoardWithSession(core, dir, "page:alpha");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/sessions?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.ok(Array.isArray(body.sessions), "sessions must be an array");
+    assert.equal(body.sessions.length, 1);
+    const listed = body.sessions[0];
+    assert.equal(listed.session_id, session.session_id);
+    assert.equal(listed.state, "requested");
+    assert.equal(listed.goal, "seeded collaboration goal");
+    assert.equal(listed.harness_adapter_id, "adp:test-harness");
+    assert.equal(listed.originating_space_id, "page:alpha");
+    // READ-ONLY (ADR 0005): the scene file is byte-identical and the scenes
+    // dir gained no document — the GET never touches the board or the store.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after the GET");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/sessions: a space without sessions and a missing board list empty (never crash)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha"); // scene, no board
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/sessions?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.deepEqual(body.sessions, []);
+  } finally {
+    await bridge.close();
+  }
+  const missing = await startBridge(join(makeTempScenesDir(), "does-not-exist"), core);
+  try {
+    const res = await fetch(`${missing.base}/api/sessions?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200 for a missing scenes dir, got ${res.status}`);
+    assert.deepEqual((await res.json()).sessions, []);
+  } finally {
+    await missing.close();
+  }
+});
+
+test("GET /api/sessions: missing/bad space_id -> 400 invalid_input; POST -> 405 method_not_allowed", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const path of [
+      "/api/sessions",
+      "/api/sessions?space_id=not-valid",
+      "/api/sessions?space_id=",
+    ]) {
+      const res = await fetch(`${bridge.base}${path}`);
+      assert.equal(res.status, 400, `${path}: expected 400, got ${res.status}`);
+      const parsed = JSON.parse(await res.text());
+      assert.equal(parsed.error.code, "invalid_input", path);
+    }
+    const post = await rawPost(bridge.port, "/api/sessions", {});
+    assert.equal(post.status, 405, `POST /api/sessions: expected 405, got ${post.status}`);
+    assert.equal(JSON.parse(post.body).error.code, "method_not_allowed");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/sessions stays behind the loopback guard: non-loopback Host -> 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  seedBoardWithSession(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawGet(
+      bridge.port,
+      `/api/sessions?space_id=${encodeURIComponent("page:alpha")}`,
+      { Host: "evil.example" },
+    );
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.ok(!res.body.includes("seeded collaboration goal"), "no session data may leak to a rebinding Host");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/inbox lists seeded proposals and questions; the space filter narrows; scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  const session = seedBoardWithSession(core, dir, "page:alpha");
+  // A pending proposal in the alpha scene (the inbox's proposal source).
+  let alphaScene = core.getScene(dir, "page:alpha");
+  alphaScene = core.proposeAction(alphaScene, {
+    change_kind: "create",
+    target: "page:alpha",
+    preview: "pending proposal alpha",
+    origin: "agent:test",
+  });
+  core.saveScene(dir, alphaScene);
+  // A pending proposal in a SECOND space (the filter must exclude it).
+  storeScene(core, dir, "page:beta");
+  let betaScene = core.getScene(dir, "page:beta");
+  betaScene = core.proposeAction(betaScene, {
+    change_kind: "create",
+    target: "page:beta",
+    preview: "pending proposal beta",
+    origin: "agent:test",
+  });
+  core.saveScene(dir, betaScene);
+  // The alpha session moves to awaiting_input with an open question.
+  let board = core.getBoard(dir);
+  board = core.transitionSession(board, session.session_id, "running");
+  board = core.questionSession(board, { session_id: session.session_id, prompt: "¿cómo continúo?" });
+  core.saveBoard(dir, board);
+
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/inbox?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.ok(Array.isArray(body.items), "items must be an array");
+    const kinds = body.items.map((item) => item.kind).sort();
+    assert.deepEqual(kinds, ["proposal", "question"], "alpha lists its proposal + its question, never beta's");
+    const proposal = body.items.find((item) => item.kind === "proposal");
+    assert.equal(proposal.preview, "pending proposal alpha");
+    assert.equal(proposal.origin, "agent:test");
+    assert.equal(proposal.space_id, "page:alpha");
+    assert.match(proposal.id, /^prp:/);
+    const question = body.items.find((item) => item.kind === "question");
+    assert.equal(question.session_id, session.session_id);
+    assert.equal(question.preview, "¿cómo continúo?");
+    assert.equal(question.origin, "adp:test-harness");
+    assert.deepEqual(body.totals, { proposals: 1, questions: 1, results: 0, events: 0, total: 2 });
+    // The filter narrows: beta lists only its own proposal.
+    const beta = await fetch(`${bridge.base}/api/inbox?space_id=${encodeURIComponent("page:beta")}`);
+    assert.equal(beta.status, 200);
+    const betaBody = await beta.json();
+    assert.deepEqual(betaBody.items.map((item) => item.preview), ["pending proposal beta"]);
+    assert.deepEqual(betaBody.totals, { proposals: 1, questions: 0, results: 0, events: 0, total: 1 });
+    // READ-ONLY (ADR 0005): the scene file is byte-identical, no new document.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after the GET");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/inbox: a missing board lists empty items + zero totals; bad space_id -> 400; POST -> 405", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha"); // scene, no board
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/inbox?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.deepEqual(body.items, []);
+    assert.deepEqual(body.totals, { proposals: 0, questions: 0, results: 0, events: 0, total: 0 });
+    for (const path of [
+      "/api/inbox",
+      "/api/inbox?space_id=not-valid",
+      "/api/inbox?space_id=",
+    ]) {
+      const bad = await fetch(`${bridge.base}${path}`);
+      assert.equal(bad.status, 400, `${path}: expected 400, got ${bad.status}`);
+      assert.equal(JSON.parse(await bad.text()).error.code, "invalid_input", path);
+    }
+    const post = await rawPost(bridge.port, "/api/inbox", {});
+    assert.equal(post.status, 405, `POST /api/inbox: expected 405, got ${post.status}`);
+    assert.equal(JSON.parse(post.body).error.code, "method_not_allowed");
+  } finally {
+    await bridge.close();
+  }
+  const missing = await startBridge(join(makeTempScenesDir(), "does-not-exist"), core);
+  try {
+    const res = await fetch(`${missing.base}/api/inbox?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200 for a missing scenes dir, got ${res.status}`);
+    const body = await res.json();
+    assert.deepEqual(body.items, []);
+    assert.deepEqual(body.totals, { proposals: 0, questions: 0, results: 0, events: 0, total: 0 });
+  } finally {
+    await missing.close();
+  }
+});
+
+test("GET /api/inbox stays behind the loopback guard: non-loopback Host -> 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  let scene = core.getScene(dir, "page:alpha");
+  scene = core.proposeAction(scene, {
+    change_kind: "create",
+    target: "page:alpha",
+    preview: "secret inbox preview",
+    origin: "agent:test",
+  });
+  core.saveScene(dir, scene);
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawGet(
+      bridge.port,
+      `/api/inbox?space_id=${encodeURIComponent("page:alpha")}`,
+      { Host: "evil.example" },
+    );
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.ok(!res.body.includes("secret inbox preview"), "no inbox data may leak to a rebinding Host");
   } finally {
     await bridge.close();
   }

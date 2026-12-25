@@ -251,6 +251,13 @@
       resize: vertical;
     }
     .edit-form-buttons { display: flex; gap: 6px; margin-top: 4px; }
+    /* --- UX increment 4 slice 2 (fathom-ux-workspace T1): the collaboration
+       panel — a second section of the inspector aside (agent sessions +
+       decision-queue items, GET /api/sessions + GET /api/inbox, read-only).
+       Existing tokens only: the section heading reuses the aside h2 style;
+       the spacing rule below separates the two sections. Nothing here writes
+       the board or the scenes (ADR 0005). */
+    aside h2:not(:first-child) { margin-top: 20px; }
     /* --- UX increment 1 (fathom-ux-workspace T1): the pending-proposal ghosts.
        DOM-only overlay over the canvas (the renderer contract is untouched):
        each pending ledger proposal is a dashed amber ghost (--proposal-pending,
@@ -384,6 +391,14 @@
       <h2>Inspector</h2>
       <div id="inspector-body"><p class="hint">Pick a space, then click a node — or focus the
         canvas and use arrow keys + Enter. Shift-click adds to the selection.</p></div>
+      <!-- UX increment 4 slice 2 (fathom-ux-workspace T1): the read-only
+           collaboration panel — the loaded space's agent sessions
+           (GET /api/sessions) and decision-queue items (GET /api/inbox),
+           fetched on space load. Pure listing of the core's board/inbox read
+           surface: nothing here writes the board or the scenes (ADR 0005). -->
+      <h2>Colaboración</h2>
+      <div id="collab-body"><p class="hint">Carga un espacio para ver el estado de colaboración:
+        sesiones de agentes y cola de decisión (solo lectura).</p></div>
     </aside>
   </main>
   <pre id="err"></pre>

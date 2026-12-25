@@ -11,3 +11,8 @@ build/
 .env.*
 .DS_Store
 .agents/
+
+# Workspace bridge artifacts (local-only): the durable proposal ledger of
+# workspace/server.mjs (UX increment 4 — the default ledger path; running the
+# bridge from the repo root must not create an untracked file).
+workspace/proposal-ledger.json

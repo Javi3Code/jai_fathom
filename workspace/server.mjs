@@ -16,8 +16,12 @@
  * core proposeAction (record-only) and POST /api/proposals/:id/decide
  * records a human decision through the core decideProposal. Neither endpoint
  * ever mutates the scene or the store: the pending proposal and the recorded
- * decision live in the bridge's in-memory proposal ledger, the scene file
- * stays byte-identical, and no document is written from an HTTP request.
+ * decision live in the bridge's DURABLE proposal ledger (UX increment 4 — a
+ * JSON file at the `ledgerPath` option, FATHOM_LEDGER_PATH env, default
+ * ./workspace/proposal-ledger.json; written atomically on every mutation and
+ * loaded on startup, a missing/corrupt file degrades to an empty ledger),
+ * the scene file stays byte-identical, and the ledger file is the only
+ * document written from an HTTP request.
  * Every other non-GET method is rejected with 405 `method_not_allowed`.
  *
  * Endpoints:
@@ -36,7 +40,7 @@
  *                                 for that space (proposal_id, state, preview,
  *                                 payload, variants — the records the write
  *                                 path already holds). READ-ONLY: a pure
- *                                 listing of the in-memory ledger, no scene
+ *                                 listing of the bridge ledger, no scene
  *                                 read, no write; the scene file stays
  *                                 byte-identical (ADR 0005). 400
  *                                 invalid_input for a missing/bad space_id;
@@ -44,6 +48,28 @@
  *                                 the only record). Decisions still flow
  *                                 exclusively through POST /api/proposals/:id/
  *                                 decide.
+ *   GET /api/sessions          -> ?space_id=… lists the work sessions of that
+ *                                 space (UX increment 4 slice 2 —
+ *                                 collaboration visibility). READ-ONLY over
+ *                                 the core board reader (getBoard + the
+ *                                 originating_space_id filter — the core has
+ *                                 no dedicated session-list function): the
+ *                                 board and the scenes are never written.
+ *                                 A missing board (or scenes dir) degrades to
+ *                                 an empty list, never a crash; 400
+ *                                 invalid_input for a missing/bad space_id.
+ *   GET /api/inbox             -> ?space_id=… (optional &limit=1..500) lists
+ *                                 the decision-queue items of that space
+ *                                 through the core listInbox aggregation
+ *                                 (pending proposals, awaiting_input
+ *                                 questions, returned results, open events —
+ *                                 oldest first, with per-kind totals). The
+ *                                 core owns the limit grammar (an invalid
+ *                                 limit is its typed invalid_input -> 400).
+ *                                 READ-ONLY: a missing board (or scenes dir)
+ *                                 degrades to an empty list + zero totals,
+ *                                 never a crash; 400 invalid_input for a
+ *                                 missing/bad space_id.
  *   GET /api/scenes/:id        -> the validated, upgrade-on-read scene JSON
  *                                 via the core getScene. Typed error -> JSON
  *                                 error body: 404 scene_not_found, 400
@@ -102,8 +128,8 @@
  *   FATHOM_SCENES_DIR=/path/to/scenes core/node_modules/.bin/tsx workspace/server.mjs
  */
 import { createServer as createHttpServer } from "node:http";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const WORKSPACE_DIR = dirname(fileURLToPath(import.meta.url));
@@ -124,6 +150,9 @@ const REQUIRED_EXPORTS = [
   "decideProposal",
   "CHANGE_KINDS",
   "PROPOSAL_ID_PATTERN",
+  // Collaboration visibility (UX increment 4 slice 2): the core inbox
+  // aggregation (the session listing reads through getBoard above).
+  "listInbox",
 ];
 
 /**
@@ -164,6 +193,11 @@ export async function loadCore() {
 /** Resolve the scenes directory: FATHOM_SCENES_DIR env, then ./scenes (the MCP server's order). An explicitly empty env value falls back to the default (S6: the truthy check, not `??`). */
 export function resolveScenesDir(env = process.env) {
   return env.FATHOM_SCENES_DIR || "./scenes";
+}
+
+/** Resolve the proposal ledger path: FATHOM_LEDGER_PATH env, then ./workspace/proposal-ledger.json (the scenesDir resolution order — an explicitly empty env value falls back to the default). */
+export function resolveLedgerPath(env = process.env) {
+  return env.FATHOM_LEDGER_PATH || "./workspace/proposal-ledger.json";
 }
 
 // --- JSON helpers -------------------------------------------------------------
@@ -308,9 +342,10 @@ function readJsonBody(req) {
  * to the space_id — and payload.element_id REQUIRED for the modify/discard
  * editing kinds). The scene is read through the core getScene (404
  * scene_not_found for an unknown space), and the resulting pending
- * agent_action is recorded in the bridge's in-memory proposal ledger. The
- * write path NEVER mutates the scene or the store: no document is written,
- * the scene file stays byte-identical.
+ * agent_action is recorded in the bridge's durable proposal ledger. The
+ * write path NEVER mutates the scene or the store: no scene document is
+ * written, the scene file stays byte-identical (the ledger file is the only
+ * written artifact).
  */
 function handlePropose(res, scenesDir, core, ledger, body) {
   const spaceId = body.space_id;
@@ -625,6 +660,124 @@ function handleProposalList(res, core, ledger, searchParams) {
   sendJson(res, 200, { space_id: spaceId, proposals });
 }
 
+// --- /api/sessions + /api/inbox (read-only collaboration visibility, UX increment 4 slice 2) ---
+
+/**
+ * True when a typed core failure means the board (or the scenes dir) is
+ * MISSING: the collaboration listings degrade to an EMPTY list for it (the
+ * bridge never crashes on a missing board — the /api/spaces discipline),
+ * while every other typed failure keeps its typed error mapping.
+ */
+function isMissingBoardError(core, error) {
+  return (
+    error instanceof core.FathomError &&
+    (error.code === "board_not_found" || error.code === "scenes_dir_unreadable")
+  );
+}
+
+/**
+ * GET /api/sessions?space_id=… (UX increment 4 slice 2): the READ-ONLY
+ * listing of the space's agent work sessions, so the viewer can surface the
+ * collaboration state. The core has NO dedicated session-list function — the
+ * clean read is the core board reader (getBoard, the same reader /api/spaces
+ * uses) filtered by originating_space_id; no core change, no re-implemented
+ * validation. A missing board (or scenes dir) degrades to an empty list;
+ * every other typed failure maps through sendCoreError. The board and the
+ * scenes are never written (ADR 0005).
+ */
+function handleSessionList(res, scenesDir, core, searchParams) {
+  const spaceId = searchParams.get("space_id");
+  if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
+    sendError(
+      res,
+      400,
+      "invalid_input",
+      `invalid space_id '${String(spaceId)}' (expected page:<slug> or xspace:<slug>)`,
+    );
+    return;
+  }
+  let board;
+  try {
+    board = core.getBoard(scenesDir);
+  } catch (error) {
+    if (isMissingBoardError(core, error)) {
+      sendJson(res, 200, { space_id: spaceId, sessions: [] });
+      return;
+    }
+    sendCoreError(res, scenesDir, core, error, "internal error while reading the board for the session listing");
+    return;
+  }
+  // Board order (the board document's own work_sessions order): deterministic.
+  const sessions = [];
+  for (const session of board.work_sessions) {
+    if (session.originating_space_id !== spaceId) continue;
+    sessions.push({
+      session_id: session.session_id,
+      state: session.state,
+      goal: session.goal,
+      harness_adapter_id: session.harness_adapter_id,
+      originating_space_id: session.originating_space_id,
+      created_at: session.created_at,
+      updated_at: session.updated_at,
+      steer_queue_depth: session.steer_queue?.length ?? 0,
+      ...(session.question !== undefined
+        ? { open_question: { prompt: session.question.prompt, asked_at: session.question.asked_at } }
+        : {}),
+    });
+  }
+  sendJson(res, 200, { space_id: spaceId, sessions });
+}
+
+/**
+ * GET /api/inbox?space_id=… (&limit=1..500) (UX increment 4 slice 2): the
+ * READ-ONLY decision-queue listing for one space through the core listInbox
+ * aggregation (pending proposals, awaiting_input questions, returned results,
+ * open high events — oldest first, with per-kind totals). The core owns the
+ * limit grammar and the aggregation; the bridge only forwards. A missing
+ * board (or scenes dir) degrades to an empty list + zero totals; every other
+ * typed failure maps through sendCoreError. Nothing is ever written (ADR
+ * 0005).
+ */
+function handleInboxList(res, scenesDir, core, searchParams) {
+  const spaceId = searchParams.get("space_id");
+  if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
+    sendError(
+      res,
+      400,
+      "invalid_input",
+      `invalid space_id '${String(spaceId)}' (expected page:<slug> or xspace:<slug>)`,
+    );
+    return;
+  }
+  // Optional limit passthrough: the core owns the grammar (integer 1..500,
+  // default 100 — an invalid limit is its typed invalid_input -> 400 below).
+  const input = { space_id: spaceId };
+  if (searchParams.has("limit")) {
+    input.limit = Number(searchParams.get("limit"));
+  }
+  let result;
+  try {
+    result = core.listInbox(scenesDir, input);
+  } catch (error) {
+    if (isMissingBoardError(core, error)) {
+      sendJson(res, 200, {
+        space_id: spaceId,
+        items: [],
+        totals: { proposals: 0, questions: 0, results: 0, events: 0, total: 0 },
+      });
+      return;
+    }
+    sendCoreError(res, scenesDir, core, error, "internal error while reading the inbox");
+    return;
+  }
+  sendJson(res, 200, {
+    space_id: spaceId,
+    items: result.items,
+    totals: result.totals,
+    ...(result.truncated !== undefined ? { truncated: result.truncated } : {}),
+  });
+}
+
 // --- /api/spaces ----------------------------------------------------------------
 
 /**
@@ -802,6 +955,106 @@ function handleStatic(res, pathname) {
   res.end(body);
 }
 
+// --- durable proposal ledger (UX increment 4, fathom-ux-workspace T1) ---------------
+
+/**
+ * The on-disk ledger shape: { version: 1, entries: [{ proposal_id, space_id,
+ * record }] } — the insertion order of the ledger Map is preserved.
+ */
+function ledgerToDisk(entries) {
+  return {
+    version: 1,
+    entries: Array.from(entries, ([proposal_id, entry]) => ({
+      proposal_id,
+      space_id: entry.space_id,
+      record: entry.record,
+    })),
+  };
+}
+
+/**
+ * Load the ledger from disk. A missing (or unreadable) file starts EMPTY —
+ * never a crash; corrupt JSON, a wrong top-level shape or malformed entries
+ * degrade the same way (malformed entries are skipped, the well-formed rest
+ * load). The in-memory Map stays the working set; this is only the startup
+ * load.
+ */
+function loadLedger(ledgerPath) {
+  let text;
+  try {
+    text = readFileSync(ledgerPath, "utf8");
+  } catch {
+    return new Map(); // missing (or unreadable) -> start empty
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    console.warn("workspace: the proposal ledger file is corrupt; starting with an empty ledger");
+    return new Map();
+  }
+  const raw = Array.isArray(parsed)
+    ? parsed
+    : parsed !== null && typeof parsed === "object" && Array.isArray(parsed.entries)
+      ? parsed.entries
+      : null;
+  if (raw === null) {
+    console.warn("workspace: the proposal ledger file has an unexpected shape; starting with an empty ledger");
+    return new Map();
+  }
+  const entries = new Map();
+  for (const item of raw) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+    const { proposal_id, space_id, record } = item;
+    if (typeof proposal_id !== "string" || typeof space_id !== "string") continue;
+    if (record === null || typeof record !== "object" || Array.isArray(record)) continue;
+    if (record.proposal_id !== proposal_id) continue; // key/record mismatch: skip
+    entries.set(proposal_id, { space_id, record });
+  }
+  return entries;
+}
+
+/**
+ * Persist the ledger ATOMICALLY (write a temp file in the same directory, then
+ * rename over the target — a reader never sees a half-written ledger). A
+ * persistence failure degrades to a warning: the in-memory ledger stays the
+ * working set and the bridge keeps serving (the write path never crashes on a
+ * ledger I/O failure).
+ */
+function persistLedger(ledgerPath, entries) {
+  try {
+    const dir = dirname(ledgerPath);
+    mkdirSync(dir, { recursive: true });
+    const tmp = join(dir, `.${basename(ledgerPath)}.${process.pid}.tmp`);
+    writeFileSync(tmp, JSON.stringify(ledgerToDisk(entries), null, 2) + "\n", "utf8");
+    renameSync(tmp, ledgerPath);
+  } catch (error) {
+    console.warn(`workspace: could not persist the proposal ledger: ${error?.message ?? error}`);
+  }
+}
+
+/**
+ * The bridge proposal ledger (ADR 0005 write path): the in-memory Map is the
+ * working set; every mutation (propose/decide) is persisted atomically to
+ * ledgerPath, and the file is loaded on construction (missing/corrupt ->
+ * empty, never a crash). The handlers keep the Map interface (get/set/values).
+ */
+function createProposalLedger(ledgerPath) {
+  const entries = loadLedger(ledgerPath);
+  return {
+    get(proposalId) {
+      return entries.get(proposalId);
+    },
+    set(proposalId, entry) {
+      entries.set(proposalId, entry);
+      persistLedger(ledgerPath, entries);
+    },
+    values() {
+      return entries.values();
+    },
+  };
+}
+
 // --- the server ------------------------------------------------------------------------
 
 /** The loopback hostnames the bridge accepts in Host/Origin (S3). */
@@ -850,14 +1103,17 @@ function isLoopbackOrigin(value) {
  * Build the bridge's http.Server. Exported for the endpoint tests
  * (workspace/test/server.test.mjs): they start it on an ephemeral port
  * against temp scenes dirs. `core` is the loaded core module (loadCore);
- * `scenesDir` is the resolved scenes directory.
+ * `scenesDir` is the resolved scenes directory; `ledgerPath` is the resolved
+ * proposal ledger file (resolveLedgerPath).
  */
-export function createServer({ scenesDir, core }) {
+export function createServer({ scenesDir, core, ledgerPath = resolveLedgerPath() }) {
   // The bridge's proposal ledger (ADR 0005 write path): pending proposals and
-  // their recorded human decisions, keyed by proposal_id. In-memory per server
-  // instance — the write path never mutates the scene or the store (S2), so
-  // the ledger is the only record of a bridge proposal.
-  const proposalLedger = new Map();
+  // their recorded human decisions, keyed by proposal_id. DURABLE (UX
+  // increment 4): loaded from ledgerPath on construction and persisted
+  // atomically on every mutation, so proposals survive a bridge restart. The
+  // write path never mutates the scene or the store (S2) — the ledger file is
+  // the only written artifact.
+  const proposalLedger = createProposalLedger(ledgerPath);
 
   return createHttpServer(async (req, res) => {
     // DNS-rebinding guard (S3): the bridge binds 127.0.0.1 and is a local-only
@@ -933,6 +1189,18 @@ export function createServer({ scenesDir, core }) {
       handleProposalList(res, core, proposalLedger, url.searchParams);
       return;
     }
+    if (pathname === "/api/sessions") {
+      // READ-ONLY collaboration visibility (UX increment 4 slice 2): the
+      // space's agent work sessions through the core board reader.
+      handleSessionList(res, scenesDir, core, url.searchParams);
+      return;
+    }
+    if (pathname === "/api/inbox") {
+      // READ-ONLY collaboration visibility (UX increment 4 slice 2): the
+      // space's decision queue through the core listInbox aggregation.
+      handleInboxList(res, scenesDir, core, url.searchParams);
+      return;
+    }
     if (pathname.startsWith("/api/scenes/")) {
       const rawId = pathname.slice("/api/scenes/".length);
       if (rawId.length === 0 || rawId.includes("/")) {
@@ -960,16 +1228,17 @@ const isMain =
 if (isMain) {
   const core = await loadCore();
   const scenesDir = resolveScenesDir();
+  const ledgerPath = resolveLedgerPath();
   const port = Number(process.env.FATHOM_WORKSPACE_PORT ?? 4173);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     console.error(`workspace: invalid FATHOM_WORKSPACE_PORT '${process.env.FATHOM_WORKSPACE_PORT}'`);
     process.exit(2);
   }
-  const server = createServer({ scenesDir, core });
+  const server = createServer({ scenesDir, core, ledgerPath });
   // 127.0.0.1 only: the bridge is a local dev surface, never a network service.
   server.listen(port, "127.0.0.1", () => {
     console.log(
-      `FATHOM workspace bridge on http://127.0.0.1:${port} — scenes dir: ${scenesDir}`,
+      `FATHOM workspace bridge on http://127.0.0.1:${port} — scenes dir: ${scenesDir} — ledger: ${ledgerPath}`,
     );
   });
   server.on("error", (error) => {
