@@ -788,6 +788,138 @@ test("POST to GET-only routes is still 405 method_not_allowed", async () => {
   }
 });
 
+// --- read path: the proposal ledger listing (UX increment 1, fathom-ux-workspace T1) ---
+//
+// GET /api/proposals?space_id=… exposes the bridge ledger READ-ONLY so the
+// viewer can render pending proposals as ghosts on the canvas. It is a pure
+// listing of the in-memory records: no scene read, no write, the scene file
+// stays byte-identical (ADR 0005).
+
+test("GET /api/proposals lists the pending ledger entries for a space, scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      payload: { category: "nodes", input: { semantic_type: "concept", title: "proposed node" } },
+      preview: "Add a 'proposed node' concept",
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.ok(Array.isArray(body.proposals), "proposals must be an array");
+    assert.equal(body.proposals.length, 1);
+    const entry = body.proposals[0];
+    assert.equal(entry.proposal_id, proposal_id);
+    assert.equal(entry.state, "pending");
+    assert.equal(entry.change_kind, "create");
+    assert.equal(entry.preview, "Add a 'proposed node' concept");
+    assert.equal(entry.origin, "agent:test-harness");
+    assert.deepEqual(entry.payload, {
+      category: "nodes",
+      input: { semantic_type: "concept", title: "proposed node" },
+    });
+    // The listing is READ-ONLY: the scene file is byte-identical and no new
+    // document appeared (ADR 0005 — the GET never touches the scene or store).
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after the GET");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/proposals lists decided entries with their terminal state", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const first = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha", actor: "agent:x", change_kind: "create", preview: "first",
+    });
+    assert.equal(first.status, 201);
+    const second = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha", actor: "agent:x", change_kind: "create", preview: "second",
+    });
+    assert.equal(second.status, 201);
+    const decided = await rawPost(
+      bridge.port,
+      `/api/proposals/${encodeURIComponent(JSON.parse(first.body).proposal_id)}/decide`,
+      { outcome: "rejected", actor: "human:javi" },
+    );
+    assert.equal(decided.status, 200);
+
+    const res = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 2);
+    const byId = new Map(body.proposals.map((p) => [p.proposal_id, p]));
+    assert.equal(byId.get(JSON.parse(first.body).proposal_id).state, "rejected");
+    assert.equal(byId.get(JSON.parse(second.body).proposal_id).state, "pending");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/proposals: unknown space -> empty list; missing/bad space_id -> 400 invalid_input", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    // A valid space with no ledger entries lists empty (the ledger is the
+    // only record; an unknown space simply has none).
+    const empty = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("xspace:ghost")}`);
+    assert.equal(empty.status, 200);
+    const emptyBody = await empty.json();
+    assert.deepEqual(emptyBody.proposals, []);
+
+    // The space_id query parameter is required and grammar-checked.
+    for (const path of [
+      "/api/proposals",
+      "/api/proposals?space_id=not-valid",
+      "/api/proposals?space_id=",
+    ]) {
+      const res = await fetch(`${bridge.base}${path}`);
+      assert.equal(res.status, 400, `${path}: expected 400, got ${res.status}`);
+      const parsed = JSON.parse(await res.text());
+      assert.equal(parsed.error.code, "invalid_input", path);
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/proposals stays behind the loopback guard: non-loopback Host -> 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha", actor: "agent:x", change_kind: "create", preview: "secret preview",
+    });
+    assert.equal(created.status, 201);
+    const res = await rawGet(
+      bridge.port,
+      `/api/proposals?space_id=${encodeURIComponent("page:alpha")}`,
+      { Host: "evil.example" },
+    );
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.ok(!res.body.includes("secret preview"), "no ledger data may leak to a rebinding Host");
+  } finally {
+    await bridge.close();
+  }
+});
+
 // --- read-only guarantee: NO write endpoint exists ----------------------------
 
 test("no write endpoint exists: POST/PUT/PATCH/DELETE on /api/scenes/:id are rejected", async () => {

@@ -193,6 +193,35 @@
     #review-bar .fg-review__meta {
       max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    /* --- UX increment 1 (fathom-ux-workspace T1): the pending-proposal ghosts.
+       DOM-only overlay over the canvas (the renderer contract is untouched):
+       each pending ledger proposal is a dashed amber ghost (--proposal-pending,
+       the reserved human-gate family) with a PENDIENTE chip, stacked at a
+       deterministic position (ledger order, top-right column). Clicking a ghost
+       selects it: the review bar takes the candidate and the inspector shows
+       the record preview. Read-only — nothing here writes the scene (ADR 0005). */
+    #ghost-layer {
+      position: absolute; top: 12px; right: 12px; z-index: 5;
+      display: flex; flex-direction: column; gap: 8px;
+      max-width: 260px;
+      pointer-events: none; /* the layer never blocks the canvas; ghosts do */
+    }
+    .ghost {
+      pointer-events: auto; cursor: pointer;
+      display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+      padding: 8px 10px;
+      border: 1.5px dashed var(--proposal-pending);
+      border-radius: var(--radius-sm);
+      background: var(--proposal-pending-halo);
+      color: var(--fg-ink);
+      font: var(--type-meta);
+    }
+    .ghost:hover, .ghost:focus-visible { border-style: solid; }
+    .ghost.selected {
+      border-style: solid;
+      box-shadow: 0 0 0 2px var(--proposal-pending-halo);
+    }
+    .ghost .ghost-preview { overflow-wrap: anywhere; text-align: left; }
     /* Motion: transitions exist only when the user allows motion
        (glass.css also flattens .fg-glass transitions under reduced motion). */
     @media (prefers-reduced-motion: no-preference) {
@@ -238,6 +267,12 @@
       <canvas id="stage" tabindex="0" role="application"
               aria-label="FATHOM scene canvas. Drag to pan, scroll to zoom, click a node to select it. Arrow keys move between nodes, Enter selects, Escape clears the selection, plus and minus zoom, Control or Command with Z undoes and with shift redoes."></canvas>
       <div id="status" class="fg-glass fg-glass--soft" role="status" aria-live="polite">Connecting to the workspace bridge…</div>
+      <!-- UX increment 1 (fathom-ux-workspace T1): the DOM-only ghost overlay
+           layer — pending ledger proposals (GET /api/proposals, read-only) as
+           dashed amber ghosts with a PENDIENTE chip. Clicking a ghost selects
+           it (review bar + inspector preview). The renderer contract is
+           untouched: ghosts are shell DOM, never scene nodes (ADR 0005). -->
+      <div id="ghost-layer" aria-label="Propuestas pendientes en el ledger"></div>
       <!-- T3: the embedded prompt bar — the single voice·hand·prompt entry
            (ADR 0015, design/fathom-prompt-flow). Submitting a prompt POSTs
            /api/proposals (the ADR 0005 write path): a PENDING candidate, never

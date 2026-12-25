@@ -54,6 +54,10 @@
   var rbUndo = document.getElementById("rb-undo");
   var rbReject = document.getElementById("rb-reject");
   var palette = document.getElementById("palette");
+  // UX increment 1 (fathom-ux-workspace T1): the DOM-only ghost overlay layer
+  // over the canvas — pending ledger proposals rendered as ghosts (the
+  // renderer contract is untouched; ghosts are shell DOM, not scene nodes).
+  var ghostLayer = document.getElementById("ghost-layer");
 
   if (!window.FathomRender) {
     showError("render.js did not load (open the viewer through the workspace bridge).");
@@ -83,9 +87,14 @@
   // mutates the scene or the store; the viewer stays read-only outside this
   // explicit flow.
   var currentSpaceId = null; // the loaded space — the proposal target
-  var pendingCandidate = null; // { proposal_id, preview } — the candidate under review
+  var pendingCandidate = null; // { proposal_id, preview, record? } — the candidate under review
   var proposalBusy = false; // a propose/decide request is in flight
   var scopePinned = null; // { id, title } — hand-anchored prompt scope (or null)
+  // UX increment 1: the pending ledger records of the loaded space (GET
+  // /api/proposals — read-only listing) and the ghost whose preview the
+  // inspector shows (null when no ghost is selected).
+  var pendingProposals = [];
+  var ghostSelectedId = null;
 
   function state() { return history.state; }
   function setStatus(text) { statusEl.textContent = text; }
@@ -261,9 +270,139 @@
     dl.appendChild(el("dd", null, value));
   }
 
+  // --- UX increment 1: pending ghosts + the inspector preview panel ------------
+  //
+  // The bridge ledger listing (GET /api/proposals?space_id=…) is READ-ONLY
+  // (ADR 0005): ghosts render pending proposals on the canvas, clicking one
+  // populates the review bar (pendingCandidate) and shows the record preview
+  // in the inspector. Nothing here mutates the scene — decisions still flow
+  // exclusively through decidePending/dismissPending (POST /decide).
+
+  function pendingRecordById(id) {
+    for (var i = 0; i < pendingProposals.length; i += 1) {
+      if (pendingProposals[i].proposal_id === id) return pendingProposals[i];
+    }
+    return null;
+  }
+
+  function refreshPendingProposals() {
+    if (!currentSpaceId) {
+      pendingProposals = [];
+      renderGhosts();
+      return;
+    }
+    var spaceAtCall = currentSpaceId;
+    fetch("/api/proposals?space_id=" + encodeURIComponent(spaceAtCall))
+      .then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, status: res.status, body: body }; });
+      })
+      .then(function (result) {
+        if (spaceAtCall !== currentSpaceId) return; // the scene switched meanwhile
+        if (!result.ok) {
+          pendingProposals = [];
+          renderGhosts();
+          return;
+        }
+        var all = (result.body && result.body.proposals) || [];
+        pendingProposals = all.filter(function (p) { return p.state === "pending"; });
+        // Enrich the candidate under review with its ledger record (the
+        // inspector preview panel reads payload/variants from it).
+        if (pendingCandidate) {
+          var rec = pendingRecordById(pendingCandidate.proposal_id);
+          if (rec) pendingCandidate.record = rec;
+        }
+        if (ghostSelectedId && !pendingRecordById(ghostSelectedId)) ghostSelectedId = null;
+        renderGhosts();
+        renderInspector();
+      })
+      .catch(function () {
+        if (spaceAtCall !== currentSpaceId) return;
+        pendingProposals = [];
+        renderGhosts();
+      });
+  }
+
+  function selectGhost(proposalId) {
+    var rec = pendingRecordById(proposalId);
+    if (!rec) return;
+    pendingCandidate = { proposal_id: rec.proposal_id, preview: rec.preview, record: rec };
+    ghostSelectedId = rec.proposal_id;
+    renderReviewBar();
+    renderGhosts();
+    renderInspector();
+    setStatus("Propuesta pendiente " + rec.proposal_id +
+      " seleccionada — preview en el inspector; ⏎/⌘⏎ acepta, R rechaza, U descarta (ADR 0005).");
+  }
+
+  function renderGhosts() {
+    if (!ghostLayer) return;
+    ghostLayer.textContent = "";
+    for (var i = 0; i < pendingProposals.length; i += 1) {
+      var rec = pendingProposals[i];
+      var ghost = el("div", "ghost" + (rec.proposal_id === ghostSelectedId ? " selected" : ""));
+      ghost.setAttribute("role", "button");
+      ghost.setAttribute("tabindex", "0");
+      ghost.setAttribute("aria-label", "Propuesta pendiente: " + rec.preview);
+      ghost.appendChild(el("span", "chip gate", "PENDIENTE"));
+      ghost.appendChild(el("span", "ghost-preview", rec.preview));
+      ghost.addEventListener("click", (function (id) {
+        return function () { selectGhost(id); };
+      })(rec.proposal_id));
+      ghost.addEventListener("keydown", (function (id) {
+        return function (e) {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            selectGhost(id);
+          }
+        };
+      })(rec.proposal_id));
+      ghostLayer.appendChild(ghost);
+    }
+  }
+
+  // The inspector preview panel: the ledger RECORD only (preview text +
+  // payload summary + variant labels) — never a written scene (ADR 0005).
+  function renderProposalPreview(rec) {
+    inspectorBody.appendChild(el("h3", null, "Propuesta pendiente"));
+    var dl = el("dl");
+    row(dl, "proposal", rec.proposal_id);
+    row(dl, "change_kind", rec.change_kind);
+    row(dl, "origin", rec.origin);
+    row(dl, "state", String(rec.state).toUpperCase());
+    inspectorBody.appendChild(dl);
+    inspectorBody.appendChild(el("p", "count", "preview"));
+    inspectorBody.appendChild(el("p", "hint", rec.preview));
+    if (rec.payload !== undefined) {
+      inspectorBody.appendChild(el("p", "count", "payload"));
+      var text = JSON.stringify(rec.payload);
+      if (text.length > 240) text = text.slice(0, 240) + "…";
+      inspectorBody.appendChild(el("p", "rel", text));
+    }
+    if (rec.variants && rec.variants.length > 0) {
+      inspectorBody.appendChild(el("p", "count", "variantes"));
+      var chips = el("div", "chips");
+      for (var v = 0; v < rec.variants.length; v += 1) {
+        chips.appendChild(el("span", "chip", rec.variants[v].label + " · " + rec.variants[v].variant_id));
+      }
+      inspectorBody.appendChild(chips);
+    }
+    inspectorBody.appendChild(el("p", "hint",
+      "Preview de solo lectura (ADR 0005): la escena no se escribe. " +
+      "Aceptar/Rechazar registran la decisión en el bridge; Deshacer descarta el preview."));
+  }
+
   function renderInspector() {
     var s = state();
     inspectorBody.textContent = "";
+    // UX increment 1: a selected ghost owns the inspector until it is
+    // dismissed, decided, or a canvas node is selected.
+    if (ghostSelectedId) {
+      var ghostRec = pendingRecordById(ghostSelectedId);
+      if (ghostRec) {
+        renderProposalPreview(ghostRec);
+        return;
+      }
+    }
     if (!model) {
       inspectorBody.appendChild(el("p", "hint",
         "Pick a space to load a live scene. The viewer is read-only: " +
@@ -406,6 +545,10 @@
         e.clientX - rect.left, e.clientY - rect.top);
       var next = I.selectAt(state(), model, point, { additive: drag.additive });
       history = I.commit(history, next);
+      // UX increment 1: selecting a node hands the inspector back to the node
+      // readout (the ghost preview stays one click away; the review bar keeps
+      // the pending candidate until it is decided or dismissed).
+      if (next.selection.length > 0) ghostSelectedId = null;
       if (next.selection.length > 0) {
         var vis = currentVisible();
         focusIndex = vis.map(function (n) { return n.id; })
@@ -617,7 +760,9 @@
 
   function clearPendingCandidate() {
     pendingCandidate = null;
+    ghostSelectedId = null;
     renderReviewBar();
+    renderInspector();
   }
 
   // A scene load (success or failure) resets the proposal flow: the pending
@@ -626,7 +771,10 @@
     currentSpaceId = null;
     pendingCandidate = null;
     scopePinned = null;
+    pendingProposals = [];
+    ghostSelectedId = null;
     renderReviewBar();
+    renderGhosts();
     setProposalBusy(false);
     updateScopeChip();
   }
@@ -666,6 +814,9 @@
         pbInput.value = "";
         setProposalBusy(false);
         renderReviewBar();
+        // UX increment 1: the new pending proposal appears as a ghost on the
+        // canvas (the ledger listing is read-only; nothing is written).
+        refreshPendingProposals();
         // Two-keystroke accept: the Aceptar button takes focus, so the next ⏎
         // (or ⌘⏎ from anywhere) records the decision. Nothing is written to
         // the scene — the decision goes through the bridge write path only.
@@ -696,6 +847,8 @@
         var label = outcome === "accepted" ? "aceptada" : "rechazada";
         setStatus("Propuesta " + label + " — decisión registrada en el bridge; la escena no se muta (ADR 0005).");
         clearPendingCandidate();
+        // The decided proposal leaves the pending list: its ghost disappears.
+        refreshPendingProposals();
         setProposalBusy(false);
       })
       .catch(function (e) {
@@ -877,6 +1030,9 @@
         // the hand-anchored scope belong to the previous scene).
         resetProposalFlow();
         currentSpaceId = spaceId;
+        // UX increment 1: fetch the pending ledger listing so the space's
+        // pending proposals render as ghosts on the canvas (read-only).
+        refreshPendingProposals();
         history = I.createHistory(I.createState());
         viewSize = { width: Math.max(1, wrap.clientWidth), height: Math.max(1, wrap.clientHeight) };
         focusIndex = -1;

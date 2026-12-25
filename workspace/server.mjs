@@ -32,6 +32,18 @@
  *                                 filename). A missing/corrupt board never
  *                                 crashes the listing — it degrades to the
  *                                 file listing or an empty list.
+ *   GET /api/proposals         -> ?space_id=… lists the bridge ledger entries
+ *                                 for that space (proposal_id, state, preview,
+ *                                 payload, variants — the records the write
+ *                                 path already holds). READ-ONLY: a pure
+ *                                 listing of the in-memory ledger, no scene
+ *                                 read, no write; the scene file stays
+ *                                 byte-identical (ADR 0005). 400
+ *                                 invalid_input for a missing/bad space_id;
+ *                                 an unknown space lists empty (the ledger is
+ *                                 the only record). Decisions still flow
+ *                                 exclusively through POST /api/proposals/:id/
+ *                                 decide.
  *   GET /api/scenes/:id        -> the validated, upgrade-on-read scene JSON
  *                                 via the core getScene. Typed error -> JSON
  *                                 error body: 404 scene_not_found, 400
@@ -461,6 +473,50 @@ function handleDecide(res, scenesDir, core, ledger, rawId, body) {
   sendJson(res, 200, decided);
 }
 
+// --- /api/proposals (read-only ledger listing, UX increment 1) -------------------
+
+/**
+ * GET /api/proposals?space_id=… (ADR 0005, fathom-ux-workspace T1): the
+ * READ-ONLY listing of the bridge proposal ledger for one space, so the
+ * viewer can render pending proposals as ghosts on the canvas. A pure listing
+ * of the in-memory records the write path already holds — no scene read, no
+ * write, the scene file stays byte-identical. The space_id query parameter is
+ * grammar-checked against the single-source SPACE_ID_PATTERN (400
+ * invalid_input); an unknown space simply has no ledger entries (empty list).
+ * Decisions never flow through this route: they stay exclusive to POST
+ * /api/proposals/:id/decide.
+ */
+function handleProposalList(res, core, ledger, searchParams) {
+  const spaceId = searchParams.get("space_id");
+  if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
+    sendError(
+      res,
+      400,
+      "invalid_input",
+      `invalid space_id '${String(spaceId)}' (expected page:<slug> or xspace:<slug>)`,
+    );
+    return;
+  }
+  // Insertion order (the ledger Map preserves it): deterministic listing.
+  const proposals = [];
+  for (const entry of ledger.values()) {
+    if (entry.space_id !== spaceId) continue;
+    const record = entry.record;
+    proposals.push({
+      proposal_id: record.proposal_id,
+      state: record.state,
+      change_kind: record.change_kind,
+      target: record.target,
+      preview: record.preview,
+      origin: record.origin,
+      created_at: record.created_at,
+      ...(record.payload !== undefined ? { payload: record.payload } : {}),
+      ...(record.variants !== undefined ? { variants: record.variants } : {}),
+    });
+  }
+  sendJson(res, 200, { space_id: spaceId, proposals });
+}
+
 // --- /api/spaces ----------------------------------------------------------------
 
 /**
@@ -761,6 +817,12 @@ export function createServer({ scenesDir, core }) {
     }
     if (pathname === "/api/spaces") {
       handleSpaces(res, scenesDir, core);
+      return;
+    }
+    if (pathname === "/api/proposals") {
+      // READ-ONLY ledger listing (ADR 0005): the viewer's ghost overlays read
+      // the pending proposals through here; decisions stay POST-only.
+      handleProposalList(res, core, proposalLedger, url.searchParams);
       return;
     }
     if (pathname.startsWith("/api/scenes/")) {
