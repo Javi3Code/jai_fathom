@@ -47,10 +47,35 @@
  * and board.json gains no new field (the new version record is an existing
  * versions[] entry using the existing parent_version_id field; the snapshots
  * live in their own document).
+ *
+ * v0.29 (odd/tasks/fathom-snapshot-retention.md, S1 «Retención de snapshots
+ * (memoria)») bounds the store growth with the conservative domain-function
+ * delivery (NO new MCP tool; the frozen 41-tool surface is untouched):
+ *
+ * - A1 DEDUP (non-destructive): `saveVersionSnapshot` stores the additive
+ *   optional `scene_ref: { version_id }` (types.ts) instead of a duplicate
+ *   `scene` copy when the incoming scene is deep-equal to the last snapshot
+ *   of the same space; `getVersionSnapshot` resolves the ref so callers see
+ *   the identical scene. Additive-only: old entries (no scene_ref) read
+ *   unchanged; a dangling/cyclic ref is the typed `invalid_version_snapshot`
+ *   — never silent. Zero data loss: overwriting a referenced entry
+ *   materializes its referrers (the referrer keeps its ORIGINAL content).
+ * - A2 COMPACTION (explicit-only): `compactVersionSnapshots(scenesDir, opts)`
+ *   keeps the newest `keep_per_space` snapshots PER SPACE plus the protected
+ *   entries — the current live scene's latest version, pre-restore backups at
+ *   or newer than the cut line, the newest snapshot per parent_version_id
+ *   chain head, and every scene_ref target of a kept entry — and REMOVES the
+ *   rest, returning `{ removed, kept, total_before, total_after }` (removals
+ *   reported, never silent; the lifecycle is recorded as
+ *   `cmd:snapshots-compacted`, best-effort). There is NO automatic sweep on
+ *   write (the `_command_log_compact` discipline, S2). A pruned version
+ *   degrades through the ALREADY-EXISTING typed `version_snapshot_unavailable`
+ *   path — never a crash (S2).
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { FathomIntegrityError, FathomStoreError, FathomValidationError } from "./errors.js";
 import { assertBoardIntegrity, getBoard, updateBoard } from "./board.js";
@@ -60,7 +85,13 @@ import { assertSceneIntegrity, SPACE_ID_PATTERN } from "./scene.js";
 import { documentLockPath, getScene, lockHelpers, saveScene } from "./store.js";
 import { formatValidationErrors, validateScene } from "./schema.js";
 import { upgradeScene } from "./upgrade.js";
-import type { Board, Scene, SpaceVersion, VersionSnapshotEntry } from "./types.js";
+import type {
+  Board,
+  ResolvedVersionSnapshotEntry,
+  Scene,
+  SpaceVersion,
+  VersionSnapshotEntry,
+} from "./types.js";
 import { VERSION_ID_PATTERN } from "./types.js";
 
 /** Frozen snapshot-store file name (the command-log naming convention). */
@@ -113,8 +144,31 @@ function validateSnapshotDocument(parsed: unknown): VersionSnapshotDocument {
     if (typeof entry.space_id !== "string" || !SPACE_ID_PATTERN.test(entry.space_id)) {
       throw new FathomValidationError(`${path}.space_id must match the space-id grammar`, "invalid_version_snapshot");
     }
-    if (!isPlainObject(entry.scene)) {
+    // v0.29 A1 (additive): an entry carries EITHER an embedded scene OR a
+    // `scene_ref` content reference — never neither. Entries written before
+    // v0.29 carry a scene and no scene_ref (they validate unchanged);
+    // deduped entries carry a scene_ref and no scene copy. Ref RESOLUTION is
+    // lazy (getVersionSnapshot): a dangling ref is the typed error there,
+    // entry-scoped — never a store-wide read failure, never silent.
+    if (entry.scene !== undefined && !isPlainObject(entry.scene)) {
       throw new FathomValidationError(`${path}.scene must be an object`, "invalid_version_snapshot");
+    }
+    if (entry.scene_ref !== undefined) {
+      if (
+        !isPlainObject(entry.scene_ref) ||
+        typeof entry.scene_ref.version_id !== "string" ||
+        entry.scene_ref.version_id.trim() === ""
+      ) {
+        throw new FathomValidationError(
+          `${path}.scene_ref must be an object with a non-empty version_id`,
+          "invalid_version_snapshot",
+        );
+      }
+    } else if (entry.scene === undefined) {
+      throw new FathomValidationError(
+        `${path} must carry a scene or a scene_ref`,
+        "invalid_version_snapshot",
+      );
     }
     if (typeof entry.captured_at !== "string" || entry.captured_at.trim() === "") {
       throw new FathomValidationError(`${path}.captured_at must be a non-empty string`, "invalid_version_snapshot");
@@ -168,6 +222,16 @@ export interface SaveVersionSnapshotInput {
  * content (the recordCommand payload discipline). Upsert by version_id: a
  * second save for the same version replaces the entry, never duplicates it.
  * The write is atomic under the store's lock (the INV-13 discipline).
+ *
+ * v0.29 A1 dedup (additive, non-destructive): when the incoming scene is
+ * deep-equal to the last snapshot of the same space, the entry stores the
+ * `scene_ref` content reference instead of a duplicate scene copy (zero data
+ * loss — the dropped copy is byte-identical to the kept one). The ref always
+ * points at the entry HOLDING the content (chains are flattened at write
+ * time, so resolution is a single lookup). Overwriting an entry that other
+ * entries reference MATERIALIZES those referrers (they keep their ORIGINAL
+ * content), so an upsert can never silently rewrite a referrer's scene. An
+ * upsert of the entry itself never self-references.
  */
 export function saveVersionSnapshot(
   scenesDir: string,
@@ -236,14 +300,55 @@ export function saveVersionSnapshot(
     // paths. The heartbeat start lives INSIDE the guarded region (R3-003).
     stopHeartbeat = lockHelpers.startLeaseHeartbeat(lock, lease);
     const doc = readSnapshotStoreOrEmpty(file);
+    // --- v0.29 A1 dedup: an identical consecutive scene stores a content
+    // reference instead of a duplicate copy (non-destructive; the ref points
+    // at the HOLDER so resolution is a single lookup). A dangling/cyclic ref
+    // in the last entry never blocks the save: the fallback is the full copy.
+    let dedupRef: { version_id: string } | undefined;
+    for (let i = doc.snapshots.length - 1; i >= 0; i--) {
+      const last = doc.snapshots[i];
+      if (last.space_id !== spaceId) continue;
+      // Never self-reference (the upsert case: the last entry IS the incoming
+      // version).
+      if (last.version_id === versionId) break;
+      const holder = resolveSceneHolder(doc.snapshots, last);
+      if (
+        holder !== undefined &&
+        holder.version_id !== versionId &&
+        holder.scene !== undefined &&
+        isDeepStrictEqual(holder.scene, cloned)
+      ) {
+        dedupRef = { version_id: holder.version_id };
+      }
+      break;
+    }
     const entry: VersionSnapshotEntry = {
       version_id: versionId,
       space_id: spaceId,
-      scene: cloned,
+      ...(dedupRef !== undefined ? { scene_ref: dedupRef } : { scene: cloned }),
       captured_at: new Date().toISOString(),
     };
     const index = doc.snapshots.findIndex((s) => s.version_id === versionId);
     if (index >= 0) {
+      // --- v0.29 A1 zero-data-loss guard: materialize every entry that
+      // references the replaced one — the referrer keeps its ORIGINAL content
+      // (the old entry's scene, resolved when the old entry was itself a
+      // ref), never silently follows the overwrite.
+      const previous = doc.snapshots[index];
+      const previousContent =
+        previous.scene !== undefined
+          ? previous.scene
+          : previous.scene_ref !== undefined
+            ? resolveSceneHolder(doc.snapshots, previous)?.scene
+            : undefined;
+      if (previousContent !== undefined) {
+        for (const other of doc.snapshots) {
+          if (other !== previous && other.scene_ref !== undefined && other.scene_ref.version_id === versionId) {
+            other.scene = previousContent;
+            delete other.scene_ref;
+          }
+        }
+      }
       doc.snapshots[index] = entry;
     } else {
       doc.snapshots.push(entry);
@@ -257,17 +362,59 @@ export function saveVersionSnapshot(
 }
 
 /**
+ * Follow an entry's `scene_ref` chain to the entry that HOLDS the scene
+ * content (v0.29 A1). The writer flattens chains at write time (a ref always
+ * points at the holder), so the normal case is a single hop; the loop only
+ * guards hand-crafted chains. Returns `undefined` for a dangling or cyclic
+ * ref (the caller maps it to the typed `invalid_version_snapshot` or falls
+ * back to a full copy — never a crash, never silent corruption).
+ */
+function resolveSceneHolder(
+  snapshots: VersionSnapshotEntry[],
+  start: VersionSnapshotEntry,
+): VersionSnapshotEntry | undefined {
+  const visited = new Set<string>([start.version_id]);
+  let current = start;
+  while (current.scene === undefined && current.scene_ref !== undefined) {
+    const target = snapshots.find((s) => s.version_id === current.scene_ref!.version_id);
+    if (!target || visited.has(target.version_id)) {
+      return undefined;
+    }
+    visited.add(target.version_id);
+    current = target;
+  }
+  return current;
+}
+
+/**
  * Read the content snapshot of a version. A missing store (or a missing
  * entry) reads as `undefined` — never an error; a corrupt store surfaces its
  * typed error (`invalid_json` / `invalid_version_snapshot`) instead of
- * silently hiding the restore source.
+ * silently hiding the restore source. A v0.29 A1 deduped entry (scene_ref,
+ * no scene copy) is RESOLVED to the identical scene of the referenced entry;
+ * a dangling/cyclic ref is the typed `invalid_version_snapshot` — never a
+ * silent undefined.
  */
 export function getVersionSnapshot(
   scenesDir: string,
   versionId: string,
-): VersionSnapshotEntry | undefined {
+): ResolvedVersionSnapshotEntry | undefined {
   const doc = readSnapshotStoreOrEmpty(versionSnapshotsFilePath(scenesDir));
-  return doc.snapshots.find((s) => s.version_id === versionId);
+  const entry = doc.snapshots.find((s) => s.version_id === versionId);
+  if (!entry) {
+    return undefined;
+  }
+  if (entry.scene !== undefined) {
+    return { ...entry, scene: entry.scene };
+  }
+  const holder = resolveSceneHolder(doc.snapshots, entry);
+  if (!holder || holder.scene === undefined) {
+    throw new FathomIntegrityError(
+      `snapshot of version '${versionId}' carries a scene_ref that does not resolve to a stored scene (dangling or cyclic reference)`,
+      "invalid_version_snapshot",
+    );
+  }
+  return { ...entry, scene: holder.scene };
 }
 
 /** Input of `recordRestoredVersion`. */
@@ -670,4 +817,276 @@ export async function restoreVersion(
     ...(backupVersion !== undefined ? { pre_restore_version: backupVersion } : {}),
     ...(commandId !== undefined ? { command_id: commandId } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// v0.29 A2 — explicit-only compaction (odd/tasks/fathom-snapshot-retention.md)
+// ---------------------------------------------------------------------------
+
+/** Default snapshots kept per space (the cap is explicit-only, S2). */
+const DEFAULT_KEEP_PER_SPACE = 100;
+/** Inclusive bounds of `keep_per_space` (typed `invalid_input` outside). */
+const MIN_KEEP_PER_SPACE = 1;
+const MAX_KEEP_PER_SPACE = 1000;
+/**
+ * The label `restoreVersion` records on the pre-restore backup version
+ * (R4-002): the durable marker that identifies a failed-restore recovery
+ * anchor when the compaction protects it.
+ */
+const PRE_RESTORE_LABEL_PREFIX = "Pre-restore snapshot of ";
+
+/** Options of `compactVersionSnapshots`. */
+export interface CompactVersionSnapshotsOptions {
+  /**
+   * Snapshots kept per space (the newest ones); integer 1..1000, default
+   * 100. Outside the bounds: the typed `invalid_input` (BEFORE any filesystem
+   * access).
+   */
+  keep_per_space?: number;
+  /** Human actor performing the compaction (non-empty; recorded as author). */
+  actor: string;
+}
+
+/**
+ * Result of `compactVersionSnapshots`: the removals are REPORTED, never
+ * silent (S2) — the same contract as the durable `cmd:snapshots-compacted`
+ * command record (best-effort, the cmd:version-restored precedent).
+ */
+export interface CompactVersionSnapshotsResult {
+  /** Version ids removed (document order; empty when nothing was pruned). */
+  removed: string[];
+  /** Entries kept after the compaction. */
+  kept: number;
+  /** Entries before the compaction. */
+  total_before: number;
+  /** Entries after the compaction. */
+  total_after: number;
+}
+
+/** The newest version of a list (ties: the later record wins — stable order). */
+function newestVersion(versions: SpaceVersion[]): SpaceVersion | undefined {
+  let newest: SpaceVersion | undefined;
+  for (const version of versions) {
+    if (newest === undefined || version.timestamp >= newest.timestamp) {
+      newest = version;
+    }
+  }
+  return newest;
+}
+
+/**
+ * Compute the keep set of a compaction pass (pure: no filesystem writes).
+ *
+ * Per space, the cap keeps the newest `keepPerSpace` snapshots (captured_at
+ * descending; ties broken by document order — the later insertion wins, the
+ * upsert discipline). The following are ALWAYS protected on top of the cap:
+ *  (a) the snapshot of the current live scene's latest version (the board's
+ *      newest version record of the space, when it carries a snapshot);
+ *  (b) any pre_restore_version backup at or newer than the cut line (the
+ *      oldest kept entry's captured_at — the failed-restore recovery anchor;
+ *      `>=` keeps a same-millisecond tie protected);
+ *  (c) the newest snapshot per parent_version_id chain head (the newest
+ *      version of each parent's child list);
+ *  (d) every scene_ref target of a kept entry, transitively (compaction never
+ *      creates a dangling ref — the A1 zero-data-loss invariant).
+ *
+ * A missing board degrades the board-derived protections (a)-(c) to the cap
+ * plus (d): orphaned snapshots (the v0.24 failed-restore state) are still
+ * compacted, and the protection set only ever grows — never shrinks.
+ */
+function computeCompaction(
+  scenesDir: string,
+  doc: VersionSnapshotDocument,
+  keepPerSpace: number,
+): { keep: Set<string>; removed: string[] } {
+  let versions: SpaceVersion[] = [];
+  try {
+    versions = getBoard(scenesDir).versions;
+  } catch (error) {
+    if (!(error instanceof FathomStoreError) || error.code !== "board_not_found") {
+      throw error;
+    }
+    // No board: no version records to protect against (a)-(c); the cap and
+    // the ref-target protection (d) still apply.
+  }
+
+  const keep = new Set<string>();
+  const spaceIds = new Set(doc.snapshots.map((s) => s.space_id));
+  for (const spaceId of spaceIds) {
+    const indexed = doc.snapshots
+      .map((entry, index) => ({ entry, index }))
+      .filter((x) => x.entry.space_id === spaceId);
+    // Newest first: captured_at descending, ties broken by document order
+    // (the later insertion wins).
+    const ordered = [...indexed].sort((a, b) =>
+      a.entry.captured_at === b.entry.captured_at
+        ? b.index - a.index
+        : a.entry.captured_at < b.entry.captured_at
+          ? 1
+          : -1,
+    );
+    const capped = ordered.slice(0, Math.min(keepPerSpace, ordered.length));
+    for (const { entry } of capped) {
+      keep.add(entry.version_id);
+    }
+    const cutLine = capped.length > 0 ? capped[capped.length - 1].entry.captured_at : undefined;
+
+    const spaceVersions = versions.filter((v) => v.space_id === spaceId);
+    const snapshotOf = (versionId: string) =>
+      indexed.find((x) => x.entry.version_id === versionId)?.entry;
+
+    // (a) the current live scene's latest version, when it carries a snapshot.
+    const latest = newestVersion(spaceVersions);
+    if (latest !== undefined) {
+      const entry = snapshotOf(latest.version_id);
+      if (entry !== undefined) keep.add(entry.version_id);
+    }
+    // (b) pre-restore backups at or newer than the cut line (the recovery
+    // anchor of a failed restore; the label is the durable marker R4-002).
+    if (cutLine !== undefined) {
+      for (const version of spaceVersions) {
+        if (version.label === undefined || !version.label.startsWith(PRE_RESTORE_LABEL_PREFIX)) {
+          continue;
+        }
+        const entry = snapshotOf(version.version_id);
+        if (entry !== undefined && entry.captured_at >= cutLine) {
+          keep.add(entry.version_id);
+        }
+      }
+    }
+    // (c) the newest snapshot per parent_version_id chain head.
+    const parents = new Set(
+      spaceVersions
+        .map((v) => v.parent_version_id)
+        .filter((p): p is string => p !== undefined),
+    );
+    for (const parentId of parents) {
+      const head = newestVersion(spaceVersions.filter((v) => v.parent_version_id === parentId));
+      if (head !== undefined) {
+        const entry = snapshotOf(head.version_id);
+        if (entry !== undefined) keep.add(entry.version_id);
+      }
+    }
+  }
+
+  // (d) every scene_ref target of a kept entry stays (transitively): the
+  // compaction never creates a dangling ref.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const entry of doc.snapshots) {
+      if (
+        keep.has(entry.version_id) &&
+        entry.scene_ref !== undefined &&
+        !keep.has(entry.scene_ref.version_id)
+      ) {
+        keep.add(entry.scene_ref.version_id);
+        grew = true;
+      }
+    }
+  }
+
+  const removed = doc.snapshots.filter((s) => !keep.has(s.version_id)).map((s) => s.version_id);
+  return { keep, removed };
+}
+
+/**
+ * Compact the version-snapshot store (v0.29 A2, EXPLICIT-ONLY — there is no
+ * automatic sweep on write, the `_command_log_compact` discipline, S2): keeps
+ * the newest `keep_per_space` snapshots PER SPACE plus the protected entries
+ * (the current live scene's latest version, pre-restore backups at or newer
+ * than the cut line, the newest snapshot per parent_version_id chain head,
+ * and every scene_ref target of a kept entry) and REMOVES the rest. Removals
+ * are reported, never silent: the result carries the exact removed version
+ * ids and the lifecycle is recorded as `cmd:snapshots-compacted`
+ * (best-effort — the compaction is already committed, the cmd:version-restored
+ * precedent). A pruned version degrades through the ALREADY-EXISTING typed
+ * `version_snapshot_unavailable` restore path — never a crash (S2).
+ *
+ * Validation runs BEFORE any filesystem access: `keep_per_space` outside the
+ * integer bounds 1..1000 or a blank `actor` fail the typed `invalid_input`.
+ * A missing store reads as the empty result and is never created. The write
+ * is atomic under the store's lock (the INV-13 discipline, the same path as
+ * `saveVersionSnapshot`).
+ */
+export function compactVersionSnapshots(
+  scenesDir: string,
+  opts: CompactVersionSnapshotsOptions,
+): CompactVersionSnapshotsResult {
+  if (!opts || typeof opts !== "object") {
+    throw new FathomValidationError("compactVersionSnapshots opts must be an object", "invalid_input");
+  }
+  // Validate everything BEFORE any filesystem access (the frozen convention).
+  const keepPerSpace = opts.keep_per_space === undefined ? DEFAULT_KEEP_PER_SPACE : opts.keep_per_space;
+  if (
+    typeof keepPerSpace !== "number" ||
+    !Number.isInteger(keepPerSpace) ||
+    keepPerSpace < MIN_KEEP_PER_SPACE ||
+    keepPerSpace > MAX_KEEP_PER_SPACE
+  ) {
+    throw new FathomValidationError(
+      `keep_per_space must be an integer between ${MIN_KEEP_PER_SPACE} and ${MAX_KEEP_PER_SPACE} (got ${String(opts.keep_per_space)})`,
+      "invalid_input",
+    );
+  }
+  const actor = requireNonEmptyString(opts.actor, "actor");
+
+  const file = versionSnapshotsFilePath(scenesDir);
+  if (!existsSync(file)) {
+    // A missing store means "no snapshots": the empty result, never created.
+    return { removed: [], kept: 0, total_before: 0, total_after: 0 };
+  }
+
+  const lock = documentLockPath(file);
+  const lease = lockHelpers.acquireLockSync(lock);
+  let stopHeartbeat: (() => void) | undefined;
+  let result: CompactVersionSnapshotsResult;
+  try {
+    stopHeartbeat = lockHelpers.startLeaseHeartbeat(lock, lease);
+    const doc = readSnapshotStoreOrEmpty(file);
+    const { keep, removed } = computeCompaction(scenesDir, doc, keepPerSpace);
+    const totalBefore = doc.snapshots.length;
+    if (removed.length === 0) {
+      // Nothing to prune: no write, no command (nothing to report).
+      result = { removed: [], kept: totalBefore, total_before: totalBefore, total_after: totalBefore };
+    } else {
+      const keptEntries = doc.snapshots.filter((s) => keep.has(s.version_id));
+      lockHelpers.writeAtomicChecked(lock, lease, file, { ...doc, snapshots: keptEntries });
+      result = {
+        removed,
+        kept: keptEntries.length,
+        total_before: totalBefore,
+        total_after: keptEntries.length,
+      };
+    }
+  } finally {
+    stopHeartbeat?.();
+    lockHelpers.releaseLockSync(lock, lease);
+  }
+
+  // The lifecycle is recorded OUTSIDE the store lock (best-effort): the
+  // compaction is already committed, so a log store failure is reported as no
+  // command recorded. Only FathomStoreError is absorbed; a domain invariant
+  // regression propagates as a typed error.
+  if (result.removed.length > 0) {
+    try {
+      recordCommand(scenesDir, {
+        kind: "cmd:snapshots-compacted",
+        actor,
+        payload: {
+          keep_per_space: keepPerSpace,
+          removed: result.removed,
+          kept: result.kept,
+          total_before: result.total_before,
+          total_after: result.total_after,
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof FathomStoreError)) {
+        throw error;
+      }
+      // no command recorded — the compaction stays committed
+    }
+  }
+  return result;
 }

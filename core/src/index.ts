@@ -348,6 +348,14 @@ export {
 // 0005 untouched). Sessions are never touched; a version recorded without a
 // snapshot fails `version_snapshot_unavailable` (never a crash, never a silent
 // no-op). The lifecycle is recorded as `cmd:version-restored` (best-effort).
+// v0.29 (odd/tasks/fathom-snapshot-retention.md) bounds the store growth with
+// the conservative domain-function delivery (NO new MCP tool; the frozen 41
+// untouched): A1 dedup (`saveVersionSnapshot` stores an additive `scene_ref`
+// instead of a duplicate scene copy; `getVersionSnapshot` resolves it) and A2
+// explicit-only compaction (`compactVersionSnapshots` — newest N per space +
+// protected entries; removals reported, never silent; no automatic sweep on
+// write; a pruned version degrades through the existing typed
+// `version_snapshot_unavailable`).
 export {
   VERSION_SNAPSHOT_FILE,
   versionSnapshotsFilePath,
@@ -355,10 +363,13 @@ export {
   getVersionSnapshot,
   recordRestoredVersion,
   restoreVersion,
+  compactVersionSnapshots,
   type SaveVersionSnapshotInput,
   type RecordRestoredVersionInput,
   type RestoreVersionInput,
   type RestoreVersionResult,
+  type CompactVersionSnapshotsOptions,
+  type CompactVersionSnapshotsResult,
 } from "./versions.js";
 
 // Harness adapter sessions, agent contexts, results (ADR 0011) and the
@@ -611,6 +622,7 @@ export {
   type BranchVerdict,
   type SpaceVersion,
   type VersionSnapshotEntry,
+  type ResolvedVersionSnapshotEntry,
   type HarnessAdapter,
   type AdapterKind,
   type WorkSession,
