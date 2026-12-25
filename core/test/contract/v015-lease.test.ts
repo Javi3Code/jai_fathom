@@ -147,6 +147,25 @@ const rmdirControl: { inject: boolean; target: string; code: string } = {
   code: "EPERM",
 };
 
+/**
+ * Renewal steal-race injection control (fencing re-check on renewal — the
+ * deferred follow-up): when armed for a lock, the mocked `readFileSync`
+ * installs a concurrent steal (a new holder's owner record + an advanced
+ * fencing sidecar, exactly what a steal's acquire writes) right after the
+ * renewal's ownership check reads the lock's owner.json — the exact
+ * interleaving the fencing re-check must catch: the ownership check passed
+ * on the stale record, and the lock was stolen before the renewal write.
+ * `installed` captures the exact bytes the thief's record was written with,
+ * so the test can pin the new holder's record byte-identical.
+ */
+const renewRaceControl: {
+  inject: boolean;
+  lock: string;
+  thief: { owner: string; fencing: number; expires: number } | null;
+  fired: boolean;
+  installed: string | null;
+} = { inject: false, lock: "", thief: null, fired: false, installed: null };
+
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
@@ -194,6 +213,31 @@ vi.mock("node:fs", async (importOriginal) => {
         });
       }
       return (actual.rmdirSync as (...args: unknown[]) => void)(target, ...rest);
+    },
+    readFileSync(file: unknown, ...rest: unknown[]) {
+      const result = (actual.readFileSync as (...args: unknown[]) => string)(file, ...rest);
+      if (
+        renewRaceControl.inject &&
+        !renewRaceControl.fired &&
+        typeof file === "string" &&
+        file === join(renewRaceControl.lock, "owner.json")
+      ) {
+        // The steal lands between the caller's ownership check (this read)
+        // and the renewal's owner-record write: a new holder takes the lock
+        // and advances the fencing sidecar (what the steal's acquire does:
+        // nextFenceToken + a fresh owner record). Fires exactly once.
+        renewRaceControl.fired = true;
+        const thief = renewRaceControl.thief;
+        if (thief !== null) {
+          actual.rmSync(renewRaceControl.lock, { recursive: true, force: true });
+          actual.mkdirSync(renewRaceControl.lock);
+          const record = JSON.stringify(thief);
+          renewRaceControl.installed = record;
+          actual.writeFileSync(join(renewRaceControl.lock, "owner.json"), record, "utf8");
+          actual.writeFileSync(`${renewRaceControl.lock}.fence`, String(thief.fencing), "utf8");
+        }
+      }
+      return result;
     },
   } as typeof actual;
 });
@@ -1112,6 +1156,72 @@ describe("v0.15 lease: failure modes — renewal, owner-record and sidecar write
     expect(readLease(lock)?.owner).toBe(lease.owner);
     releaseLockSync(lock, lease);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  it("renewal: a steal landing between the ownership check and the owner-record write fails lock_lost and the new holder's record is NOT overwritten", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-renew-steal-race"));
+    const leaseA = acquireLockSync(lock);
+    expireLease(lock); // the lock is stealable: the renewal must extend it
+
+    // The thief takes the lock and advances the fencing sidecar (what a real
+    // steal's acquire does: nextFenceToken + a fresh owner record).
+    const thief = {
+      owner: "thief:B",
+      fencing: leaseA.fencing + 1,
+      expires: Date.now() + 60_000,
+    };
+    renewRaceControl.inject = true;
+    renewRaceControl.lock = lock;
+    renewRaceControl.thief = thief;
+    let error: unknown;
+    try {
+      renewLockSync(lock, leaseA);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      const installed = renewRaceControl.installed;
+      renewRaceControl.inject = false;
+      renewRaceControl.lock = "";
+      renewRaceControl.thief = null;
+      renewRaceControl.fired = false;
+      renewRaceControl.installed = null;
+      // The injection fired: the steal really landed between the ownership
+      // check and the renewal write.
+      expect(installed).not.toBeNull();
+      // The new holder's record survived byte-identical: the stale owner's
+      // renewal write never resurrected over it.
+      expect(readFileSync(join(lock, "owner.json"), "utf8")).toBe(installed);
+      // The fencing sidecar still holds the thief's token.
+      expect(Number(readFileSync(`${lock}.fence`, "utf8"))).toBe(thief.fencing);
+      rmSync(lock, { recursive: true, force: true });
+      rmSync(`${lock}.fence`, { force: true });
+    }
+    // The renewal failed with the TYPED lock_lost (not a silent resurrect).
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_lost");
+  });
+
+  it("renewal: a non-steal renewal succeeds identically (record extended, fencing token and sidecar untouched)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-renew-identical"));
+    const leaseA = acquireLockSync(lock);
+    expireLease(lock);
+    const recordBefore = readLease(lock);
+    const fenceBefore = readFileSync(`${lock}.fence`, "utf8");
+    expect(recordBefore).not.toBeNull();
+
+    renewLockSync(lock, leaseA);
+
+    // The success path is unchanged: same owner, same fencing token, expiry
+    // extended, and the fencing sidecar is byte-identical (the renewal never
+    // touches it).
+    const recordAfter = readLease(lock);
+    expect(recordAfter?.owner).toBe(leaseA.owner);
+    expect(recordAfter?.fencing).toBe(leaseA.fencing);
+    expect(recordAfter?.expires).toBeGreaterThan(Date.now());
+    expect(leaseA.expires).toBe(recordAfter?.expires);
+    expect(readFileSync(`${lock}.fence`, "utf8")).toBe(fenceBefore);
+    releaseLockSync(lock, leaseA);
   });
 
   it("assertLockCurrent: a sidecar re-seed write failure is absorbed — the check passes, the sidecar stays stale, and the next acquire self-heals", () => {
