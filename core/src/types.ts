@@ -830,10 +830,35 @@ export interface SpaceVersion {
 export interface VersionSnapshotEntry {
   version_id: string;
   space_id: string;
-  /** The stored scene content (schema 0.6.0, validated before the write). */
-  scene: Scene;
+  /**
+   * The stored scene content (schema 0.6.0, validated before the write).
+   * ABSENT when the entry carries `scene_ref` (v0.29 A1 dedup — the content
+   * lives in the referenced entry); `getVersionSnapshot` resolves the ref so
+   * callers always see the identical scene.
+   */
+  scene?: Scene;
+  /**
+   * A1 dedup content reference (v0.29, additive): when the saved scene is
+   * deep-equal to the last snapshot of the same space, the entry stores a
+   * reference to the entry HOLDING that content instead of a duplicate copy
+   * (zero data loss — the dropped copy is byte-identical to the kept one).
+   * Resolved by `getVersionSnapshot`; a dangling/cyclic ref is the typed
+   * `invalid_version_snapshot` — never silent. Entries written before v0.29
+   * carry no `scene_ref` and read unchanged (additive-only).
+   */
+  scene_ref?: { version_id: string };
   /** ISO date-time the snapshot was stored. */
   captured_at: string;
+}
+
+/**
+ * A snapshot entry with its scene RESOLVED (v0.29 A1): `getVersionSnapshot`
+ * follows `scene_ref` so the `scene` is always present for callers — a
+ * dangling/cyclic ref surfaces the typed `invalid_version_snapshot` instead
+ * of an entry without content.
+ */
+export interface ResolvedVersionSnapshotEntry extends VersionSnapshotEntry {
+  scene: Scene;
 }
 
 /** Connection classes of a harness adapter (ADR 0011; MVP choice is OQ-08). */

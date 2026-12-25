@@ -1177,6 +1177,206 @@ test("decide modified with a patch is recorded; a non-object patch -> 400 invali
   }
 });
 
+// --- UX increment 3 (fathom-ux-workspace T1 inc 3): human-authored editing ----
+//
+// The viewer's inspector and prompt bar propose REAL edits as proposals: the
+// core grammar's editing kinds are `modify` (update label/content) and
+// `discard` (remove) — there is no `update`/`remove` change_kind (the core
+// CHANGE_KINDS stay the frozen authority; "update"/"remove" are invalid).
+// handlePropose forwards the optional `target` (the edited element id) and
+// requires payload.element_id for the editing kinds. Record-only throughout:
+// the scene file stays byte-identical (ADR 0005).
+
+test("POST /api/proposals change_kind=modify with target + payload is accepted and listed; scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  const scene = storeScene(core, dir, "page:alpha", "first node");
+  const elementId = scene.semantic_layer.nodes[0].id;
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "human:viewer",
+      change_kind: "modify",
+      target: elementId,
+      payload: { element_id: elementId, patch: { title: "edited label" } },
+      preview: "Editar «first node»",
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    const { proposal_id } = JSON.parse(created.body);
+    assert.equal(JSON.parse(created.body).status, "pending");
+
+    const res = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1);
+    const entry = body.proposals[0];
+    assert.equal(entry.proposal_id, proposal_id);
+    assert.equal(entry.state, "pending");
+    assert.equal(entry.change_kind, "modify");
+    assert.equal(entry.target, elementId, "the forwarded target must be the edited element id");
+    assert.deepEqual(entry.payload, { element_id: elementId, patch: { title: "edited label" } });
+    assert.equal(entry.preview, "Editar «first node»");
+    assert.equal(entry.origin, "human:viewer");
+    // Record-only (ADR 0005): the scene file is byte-identical, no new document.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals change_kind=discard with target + payload is accepted and listed; scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  const scene = storeScene(core, dir, "page:alpha", "first node");
+  const elementId = scene.semantic_layer.nodes[0].id;
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "human:viewer",
+      change_kind: "discard",
+      target: elementId,
+      payload: { element_id: elementId },
+      preview: "Eliminar «first node»",
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1);
+    const entry = body.proposals[0];
+    assert.equal(entry.proposal_id, proposal_id);
+    assert.equal(entry.change_kind, "discard");
+    assert.equal(entry.target, elementId, "the forwarded target must be the removed element id");
+    assert.deepEqual(entry.payload, { element_id: elementId });
+    // Record-only (ADR 0005): the scene file is byte-identical, no new document.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals with a real create payload (label/type/content) is accepted and listed", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "human:viewer",
+      change_kind: "create",
+      preview: "task: arreglar el login",
+      payload: {
+        category: "nodes",
+        input: {
+          semantic_type: "task",
+          title: "arreglar el login",
+          provenance: { kind: "human", origin: "workspace-viewer" },
+          key: "A2",
+        },
+      },
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    const res = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1);
+    assert.equal(body.proposals[0].change_kind, "create");
+    assert.deepEqual(body.proposals[0].payload.input.semantic_type, "task");
+    assert.equal(body.proposals[0].payload.input.title, "arreglar el login");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals bad change_kind (update/remove are NOT core kinds) -> 400 invalid_input", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const kind of ["update", "remove", "edit", "delete"]) {
+      const res = await rawPost(bridge.port, "/api/proposals", {
+        space_id: "page:alpha",
+        actor: "human:viewer",
+        change_kind: kind,
+        preview: "p",
+      });
+      assert.equal(res.status, 400, `change_kind '${kind}': expected 400, got ${res.status}`);
+      assert.equal(JSON.parse(res.body).error.code, "invalid_input", `change_kind '${kind}'`);
+    }
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals modify/discard without payload.element_id -> 400 invalid_input (missing target)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const cases = [
+      [{ space_id: "page:alpha", actor: "human:viewer", change_kind: "modify", preview: "p" }, "modify without payload"],
+      [{ space_id: "page:alpha", actor: "human:viewer", change_kind: "modify", payload: { patch: { title: "x" } }, preview: "p" }, "modify without element_id"],
+      [{ space_id: "page:alpha", actor: "human:viewer", change_kind: "modify", payload: { element_id: "", patch: { title: "x" } }, preview: "p" }, "modify with empty element_id"],
+      [{ space_id: "page:alpha", actor: "human:viewer", change_kind: "discard", preview: "p" }, "discard without payload"],
+      [{ space_id: "page:alpha", actor: "human:viewer", change_kind: "discard", payload: {}, preview: "p" }, "discard without element_id"],
+    ];
+    for (const [body, label] of cases) {
+      const res = await rawPost(bridge.port, "/api/proposals", body);
+      assert.equal(res.status, 400, `${label}: expected 400, got ${res.status}: ${res.body}`);
+      assert.equal(JSON.parse(res.body).error.code, "invalid_input", `${label}: expected invalid_input`);
+    }
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals editing kinds with an unknown element_id -> 400 invalid_input (core unknown_target)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const [kind, payload] of [
+      ["modify", { element_id: "el:does-not-exist", patch: { title: "x" } }],
+      ["discard", { element_id: "el:does-not-exist" }],
+    ]) {
+      const res = await rawPost(bridge.port, "/api/proposals", {
+        space_id: "page:alpha",
+        actor: "human:viewer",
+        change_kind: kind,
+        target: "el:does-not-exist",
+        payload,
+        preview: "p",
+      });
+      assert.equal(res.status, 400, `${kind} unknown element: expected 400, got ${res.status}: ${res.body}`);
+      assert.equal(JSON.parse(res.body).error.code, "invalid_input", `${kind} unknown element`);
+    }
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+  } finally {
+    await bridge.close();
+  }
+});
+
 // --- read-only guarantee: NO write endpoint exists ----------------------------
 
 test("no write endpoint exists: POST/PUT/PATCH/DELETE on /api/scenes/:id are rejected", async () => {

@@ -4,13 +4,21 @@
  * 41-tool surface (odd/tasks/fathom-discovery-surface.md, S1 + S2).
  *
  * Instead of mounting all 41 fathom tools in the agent context, mount this
- * tiny discovery surface — at most 3 tools:
+ * tiny discovery surface — at most 4 tools:
  *
  * - `fathom_discover` { query? } — matching tools (name, description,
  *   inputSchema); an absent or empty query lists all;
  * - `fathom_invoke` { tool, args } — forwards the call to the real fathom
  *   server and returns its result verbatim;
- * - `fathom_tools` — the full list, cheap.
+ * - `fathom_tools` — the full list, cheap;
+ * - `fathom_element` { space_id, element_id } — the additive context-dimension
+ *   read: ONE element's content by id (`el:<uuid>` or `el:<slug>`) via the
+ *   library-level `getElementContent` (core/src/elements.ts), without a
+ *   whole-scene `_scene_get` dump. Read-only; typed errors (`invalid_input`,
+ *   `scene_not_found`, `unknown_element`) surface as isError content carrying
+ *   the FathomError code (the real server's fail() discipline). The frozen
+ *   41-tool surface is untouched — this is a discovery-level tool, never a
+ *   real-surface tool.
  *
  * PARITY IS STRUCTURAL (S2, non-negotiable): this server hosts the real fathom
  * MCP server internally — created with `createFathomMcpServer` and connected
@@ -32,6 +40,8 @@ import { pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
+import { getElementContent } from "../src/elements.js";
+import { FathomError } from "../src/errors.js";
 import { createFathomMcpServer, type CreateFathomMcpServerOptions } from "./server.js";
 
 const DISCOVERY_SERVER_NAME = "fathom-mcp-discovery";
@@ -108,6 +118,12 @@ export interface DiscoveryServerHandle {
 export async function createDiscoveryMcpServer(
   options: CreateFathomMcpServerOptions = {},
 ): Promise<DiscoveryServerHandle> {
+  // The scenes dir the `fathom_element` read resolves through — the SAME
+  // resolution order as the hosted real server (option -> FATHOM_SCENES_DIR ->
+  // ./scenes; the server.ts resolveScenesDir convention), so the discovery
+  // read and the hosted server read exactly the same store.
+  const scenesDir = options.scenesDir ?? process.env.FATHOM_SCENES_DIR ?? "./scenes";
+
   // Structural parity (S2): host the real server internally over the SDK
   // in-memory transport. The internal client IS the forwarding channel.
   const internalServer = createFathomMcpServer(options);
@@ -203,6 +219,46 @@ export async function createDiscoveryMcpServer(
         arguments: args.args ?? {},
       })) as CallToolResult;
       return result;
+    },
+  );
+
+  // Tool: fathom_element — the additive context-dimension read: ONE element's
+  // content by id, without a whole-scene _scene_get dump. Library-level
+  // getElementContent (core/src/elements.ts), read-only; the frozen 41-tool
+  // surface is untouched (this is a discovery-level tool, never a real-surface
+  // tool).
+  server.registerTool(
+    "fathom_element",
+    {
+      title: "Read an element's content",
+      description:
+        "Read ONE element's content by id (el:<uuid> or el:<slug>) from the scene of a space — the token-cheap alternative to a whole-scene _scene_get dump when an agent already holds the element id. Returns the element record (id, category, semantic_type, title and the content/body fields it carries — key, source/target, contains, anchor, body, ...). Read-only; typed errors: invalid element id grammar -> invalid_input (checked before any filesystem access), missing space -> scene_not_found, missing element -> unknown_element.",
+      inputSchema: {
+        space_id: z.string().describe("The space id whose scene carries the element (e.g. page:<slug>)."),
+        element_id: z
+          .string()
+          .describe("The element id (el:<uuid> or el:<slug> grammar) to read."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) => {
+      try {
+        const element = getElementContent(scenesDir, args.space_id, args.element_id);
+        return {
+          content: [
+            { type: "text" as const, text: JSON.stringify(element, null, 2) },
+          ],
+        };
+      } catch (error) {
+        // The real server's fail() discipline: isError content carrying the
+        // typed FathomError code and message; unknown failures -> internal.
+        const code = error instanceof FathomError ? error.code : "internal";
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          isError: true as const,
+          content: [{ type: "text" as const, text: `${code}: ${message}` }],
+        };
+      }
     },
   );
 

@@ -58,17 +58,25 @@
  *                                 (/ui/tokens.css, /ui/glass.css) and the glass
  *                                 web-components script (/ui/components.js)
  *                                 from the repo's ui/ directory.
- *   POST /api/proposals        -> { space_id, actor, change_kind, payload?,
- *                                 preview?, variants? } creates a PENDING
- *                                 proposal via the core proposeAction
+ *   POST /api/proposals        -> { space_id, actor, change_kind, target?,
+ *                                 payload?, preview?, variants? } creates a
+ *                                 PENDING proposal via the core proposeAction
  *                                 (record-only) and records it in the bridge
  *                                 ledger; returns 201 { proposal_id, status:
- *                                 "pending" }. `variants` is the optional
+ *                                 "pending" }. `target` is the optional
+ *                                 proposal target (UX increment 3 —
+ *                                 human-authored editing: the edited element
+ *                                 id; defaults to the space_id). The editing
+ *                                 kinds `modify`/`discard` REQUIRE
+ *                                 payload.element_id (the edited element; the
+ *                                 core validates its existence — 400
+ *                                 invalid_input). `variants` is the optional
  *                                 candidate set (2..5 entries, the core's
  *                                 grammar — UX increment 2): the proposal
  *                                 carries the candidate set and a decision
  *                                 must select one. 400 invalid_input (bad
  *                                 body / empty actor / bad change_kind /
+ *                                 bad target / missing editing element_id /
  *                                 bad variants), 404 scene_not_found
  *                                 (unknown space). Never writes the scene.
  *   POST /api/proposals/:id/decide -> { outcome, actor, selected_variant?,
@@ -295,11 +303,14 @@ function readJsonBody(req) {
  * POST /api/proposals (ADR 0005 / S2): create a PENDING proposal through the
  * core proposeAction — record-only. The body is validated against the core's
  * own grammar (SPACE_ID_PATTERN, CHANGE_KINDS; the payload shape and every
- * per-kind rule stay the core's — no double casts), the scene is read through
- * the core getScene (404 scene_not_found for an unknown space), and the
- * resulting pending agent_action is recorded in the bridge's in-memory
- * proposal ledger. The write path NEVER mutates the scene or the store: no
- * document is written, the scene file stays byte-identical.
+ * per-kind rule stay the core's — no double casts) plus the UX increment 3
+ * editing contract (the optional `target` — the edited element id, defaulting
+ * to the space_id — and payload.element_id REQUIRED for the modify/discard
+ * editing kinds). The scene is read through the core getScene (404
+ * scene_not_found for an unknown space), and the resulting pending
+ * agent_action is recorded in the bridge's in-memory proposal ledger. The
+ * write path NEVER mutates the scene or the store: no document is written,
+ * the scene file stays byte-identical.
  */
 function handlePropose(res, scenesDir, core, ledger, body) {
   const spaceId = body.space_id;
@@ -325,6 +336,42 @@ function handlePropose(res, scenesDir, core, ledger, body) {
       `invalid change_kind '${String(body.change_kind)}' (expected one of ${core.CHANGE_KINDS.join(", ")})`,
     );
     return;
+  }
+  // UX increment 3 (human-authored editing): the optional `target` is the
+  // proposal target the viewer forwards (the edited element id for
+  // modify/discard); it defaults to the space_id (the increment 1/2 behavior
+  // — every existing caller proposes without a target). The core owns the
+  // target grammar (a free string: element key, element id or description).
+  let target = spaceId;
+  if (body.target !== undefined) {
+    if (typeof body.target !== "string" || body.target.trim() === "") {
+      sendError(res, 400, "invalid_input", "target must be a non-empty string");
+      return;
+    }
+    target = body.target;
+  }
+  // The editing kinds (modify = update label/content, discard = remove) are
+  // the viewer's human-authored edit surface: they REQUIRE the edited element
+  // id in payload.element_id (a payload-less or element-less edit proposal is
+  // a typed invalid_input failure here; the core additionally validates the
+  // element's existence at propose time — unknown_target -> 400 below).
+  if (body.change_kind === "modify" || body.change_kind === "discard") {
+    const payload = body.payload;
+    if (
+      payload === null ||
+      typeof payload !== "object" ||
+      Array.isArray(payload) ||
+      typeof payload.element_id !== "string" ||
+      payload.element_id.trim() === ""
+    ) {
+      sendError(
+        res,
+        400,
+        "invalid_input",
+        `change_kind '${body.change_kind}' requires payload.element_id (the edited element id)`,
+      );
+      return;
+    }
   }
   const preview = body.preview !== undefined ? body.preview : `Propose '${body.change_kind}' on ${spaceId}`;
   if (typeof preview !== "string" || preview.trim() === "") {
@@ -360,7 +407,7 @@ function handlePropose(res, scenesDir, core, ledger, body) {
   try {
     next = core.proposeAction(scene, {
       change_kind: body.change_kind,
-      target: spaceId,
+      target,
       preview,
       origin: actor,
       ...(body.payload !== undefined ? { payload: body.payload } : {}),

@@ -264,6 +264,64 @@ describe("fathom_discover", () => {
   });
 });
 
+describe("fathom_element (additive discovery read — the context dimension)", () => {
+  it("is listed among the discovery tools (the 4th tool, alongside the three discovery tools)", async () => {
+    const { tools } = await discoveryClient.listTools();
+    const names = tools.map((t) => t.name);
+    expect(names).toHaveLength(4);
+    expect(names).toContain("fathom_discover");
+    expect(names).toContain("fathom_tools");
+    expect(names).toContain("fathom_invoke");
+    expect(names).toContain("fathom_element");
+    // The frozen real surface stays at 41: fathom_element is a discovery-level
+    // read, never a real-surface tool.
+    const { tools: liveTools } = await directClient.listTools();
+    expect(liveTools).toHaveLength(41);
+    expect(liveTools.map((t) => t.name)).not.toContain("fathom_element");
+  });
+
+  it("returns the content of a seeded element (id, category, key — no whole-scene dump)", async () => {
+    const before = getScene(scenesDirDiscovery, DISCOVERY_SPACE);
+    const nodeId = before.semantic_layer.nodes[0].id;
+    const result = (await discoveryClient.callTool({
+      name: "fathom_element",
+      arguments: { space_id: DISCOVERY_SPACE, element_id: nodeId },
+    })) as CallToolResult;
+    expect(result.isError).toBeFalsy();
+    const body = jsonOf<{ id: string; category: string; key?: string }>(result);
+    expect(body.id).toBe(nodeId);
+    expect(body.category).toBe("nodes");
+    expect(body.key).toBe("A1");
+  });
+
+  it("maps a missing element to a typed unknown_element error", async () => {
+    const result = (await discoveryClient.callTool({
+      name: "fathom_element",
+      arguments: { space_id: DISCOVERY_SPACE, element_id: "el:no-such-element" },
+    })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("unknown_element");
+  });
+
+  it("maps a missing space to a typed scene_not_found error", async () => {
+    const result = (await discoveryClient.callTool({
+      name: "fathom_element",
+      arguments: { space_id: "page:no-such-space", element_id: "el:whatever" },
+    })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("scene_not_found");
+  });
+
+  it("maps an invalid element id grammar to a typed invalid_input error", async () => {
+    const result = (await discoveryClient.callTool({
+      name: "fathom_element",
+      arguments: { space_id: DISCOVERY_SPACE, element_id: "el:Bad" },
+    })) as CallToolResult;
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("invalid_input");
+  });
+});
+
 describe("fathom_invoke parity (structural: the hosted real server)", () => {
   it("_scene_get through invoke equals the direct call on the real server (byte-identical stores)", async () => {
     const invoked = await invoke("_scene_get", { space_id: DISCOVERY_SPACE });
