@@ -72,12 +72,29 @@ function now(): string {
 }
 
 /**
+ * Fast-path guard (v0.30 perf pass): a string with NO surrogate code units
+ * compares with the UTF-16 code-unit relational operators exactly — code
+ * units equal code points below U+10000, so `a < b` IS code-point order.
+ * Astral strings (surrogate pairs) fall through to the code-point loop.
+ */
+const HAS_SURROGATE_CODE_UNIT = /[\uD800-\uDFFF]/;
+
+/**
  * Deterministic string comparison by code point (v0.10 T2 A5): the history
  * order must be a pure function of the stored strings — `localeCompare`
  * orders by the runtime locale (the same input could order differently
  * across environments), so the comparator compares code points directly.
+ *
+ * v0.30 perf pass: surrogate-free inputs (the overwhelming majority —
+ * timestamps and ids) take the exact relational-operator fast path instead
+ * of materializing two code-point arrays per comparison; astral inputs fall
+ * through to the original loop. OUTPUT-IDENTICAL for every input (pinned by
+ * test/contract/v030-provenance-comparator.test.ts).
  */
-function compareCodePoints(a: string, b: string): number {
+export function compareCodePoints(a: string, b: string): number {
+  if (!HAS_SURROGATE_CODE_UNIT.test(a) && !HAS_SURROGATE_CODE_UNIT.test(b)) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
   const aChars = Array.from(a);
   const bChars = Array.from(b);
   const shared = Math.min(aChars.length, bChars.length);
@@ -340,7 +357,11 @@ interface HistoryRecord {
  * reads it through `listCommands` with the frozen space filter and the
  * COMMAND_LOG_LIMIT_MAX bound); links are link-only (no payload) so the
  * result stays cheap (S4). Pure: the scene and the command entries are never
- * mutated; reported traces are clones.
+ * mutated; reported traces are clones — a shallow spread is a COMPLETE clone
+ * here: the scene schema pins `provenance_trace` to `additionalProperties:
+ * false` with three string fields (source_kind/source_id/created_at), so no
+ * nested value can alias (v0.30 perf pass: the per-record `structuredClone`
+ * was ~10-100x the cost of the spread on flat 3-string objects).
  */
 export function buildSceneHistory(
   scene: Scene,
@@ -363,7 +384,7 @@ export function buildSceneHistory(
       ...(element.updated_at !== undefined ? { updated_at: element.updated_at } : {}),
       provenance_trace:
         element.provenance_trace !== undefined
-          ? structuredClone(element.provenance_trace)
+          ? { ...element.provenance_trace }
           : null,
     });
   }
@@ -376,7 +397,7 @@ export function buildSceneHistory(
       ...(relation.updated_at !== undefined ? { updated_at: relation.updated_at } : {}),
       provenance_trace:
         relation.provenance_trace !== undefined
-          ? structuredClone(relation.provenance_trace)
+          ? { ...relation.provenance_trace }
           : null,
     });
   }
