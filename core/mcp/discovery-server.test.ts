@@ -27,12 +27,18 @@
  * - unknown tool name and malformed args surface exactly as the real server's
  *   SDK validation does (the invoke error result equals the direct call's).
  *
+ * - cleanup resilience (advisory R3): `closeParityPair` settles all four
+ *   handle closes together and always removes both temp scenes dirs, so a
+ *   cleanup rejection never leaks handles/dirs and never replaces the real
+ *   failure of the parity test that invoked it from its `finally`.
+ *
  * The frozen-surface tests in `server.test.ts` are untouched; the full suite
  * run confirms they still pass (the discovery surface is additive).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -85,11 +91,14 @@ interface ParityPair {
   directClient: Client;
 }
 
-/** The shared pair for the read-only discover/element/annotation tests. */
+/**
+ * The shared pair for the read-only discover/element/annotation tests, and
+ * their single canonical access path: those suites reach the clients and the
+ * scenes dir through `globalPair.*`, the same pair-based style the parity
+ * tests use through their own `pair` (advisory R2 — no second module-level
+ * alias set pointing at the same objects).
+ */
 let globalPair: ParityPair;
-let scenesDirDiscovery: string;
-let discoveryClient: Client;
-let directClient: Client;
 
 function textOf(result: CallToolResult): string {
   return result.content
@@ -247,14 +256,38 @@ async function createParityPair(): Promise<ParityPair> {
   };
 }
 
-/** Close a parity pair and remove its temp scenes dirs. */
+/**
+ * Close a parity pair and remove its temp scenes dirs.
+ *
+ * Every parity test calls this from a `finally`, so cleanup must never mask
+ * the test's real failure (advisory R3): the four handle closes are started
+ * together and all settled (`Promise.allSettled`), so one rejecting close no
+ * longer short-circuits the others, and both temp-dir removals are always
+ * attempted. Cleanup problems are reported on stderr instead of thrown —
+ * throwing here would replace the assertion error under investigation and
+ * leak the remaining handles and dirs.
+ */
 async function closeParityPair(pair: ParityPair): Promise<void> {
-  await pair.discoveryClient.close();
-  await pair.discovery.close();
-  await pair.directClient.close();
-  await pair.directServer.close();
-  rmSync(pair.scenesDirDiscovery, { recursive: true, force: true });
-  rmSync(pair.scenesDirDirect, { recursive: true, force: true });
+  const closeLabels = ["discoveryClient", "discovery", "directClient", "directServer"] as const;
+  const results = await Promise.allSettled([
+    pair.discoveryClient.close(),
+    pair.discovery.close(),
+    pair.directClient.close(),
+    pair.directServer.close(),
+  ]);
+  const problems = results.flatMap((result, index) =>
+    result.status === "rejected" ? [`${closeLabels[index]}: ${String(result.reason)}`] : [],
+  );
+  for (const scenesDir of [pair.scenesDirDiscovery, pair.scenesDirDirect]) {
+    try {
+      rmSync(scenesDir, { recursive: true, force: true });
+    } catch (error) {
+      problems.push(`rmSync(${scenesDir}): ${String(error)}`);
+    }
+  }
+  if (problems.length > 0) {
+    console.error(`closeParityPair: cleanup incomplete (non-fatal) — ${problems.join("; ")}`);
+  }
 }
 
 beforeAll(async () => {
@@ -262,9 +295,6 @@ beforeAll(async () => {
   // it is never mutated — the parity mutator tests create and close their
   // own fresh pairs (R3-4).
   globalPair = await createParityPair();
-  scenesDirDiscovery = globalPair.scenesDirDiscovery;
-  discoveryClient = globalPair.discoveryClient;
-  directClient = globalPair.directClient;
 });
 
 afterAll(async () => {
@@ -273,7 +303,7 @@ afterAll(async () => {
 
 describe("fathom_discover", () => {
   it("with no query lists all 41 tools with valid inputSchema objects (the live real surface)", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_discover",
       arguments: {},
     })) as CallToolResult;
@@ -282,7 +312,7 @@ describe("fathom_discover", () => {
     expect(tools).toHaveLength(41);
     // Structural parity: the discovered surface is exactly the real server's
     // live tool set (same names, same order-independent set).
-    const { tools: liveTools } = await directClient.listTools();
+    const { tools: liveTools } = await globalPair.directClient.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(liveTools.map((t) => t.name).sort());
     for (const tool of tools) {
       expect(tool.name, "every tool carries a name").toBeTruthy();
@@ -295,7 +325,7 @@ describe("fathom_discover", () => {
   });
 
   it("with an empty query lists all 41 tools (absent/empty query lists all)", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_discover",
       arguments: { query: "" },
     })) as CallToolResult;
@@ -305,7 +335,7 @@ describe("fathom_discover", () => {
   });
 
   it("with a query filters correctly: 'proposal' matches _scene_propose and _proposal_decide", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_discover",
       arguments: { query: "proposal" },
     })) as CallToolResult;
@@ -317,7 +347,7 @@ describe("fathom_discover", () => {
     // Filtering actually filters: strictly fewer than the full surface, and
     // every returned tool is part of the real surface.
     expect(tools.length).toBeLessThan(41);
-    const { tools: liveTools } = await directClient.listTools();
+    const { tools: liveTools } = await globalPair.directClient.listTools();
     const liveNames = new Set(liveTools.map((t) => t.name));
     for (const name of names) {
       expect(liveNames.has(name), `${name} must be a real-surface tool`).toBe(true);
@@ -329,7 +359,7 @@ describe("fathom_discover", () => {
     // its name ("_scene_get") nor its description. The filter matches on
     // title, so the returned entry must expose it; otherwise the query would
     // appear nowhere in the payload (reads as a broken filter).
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_discover",
       arguments: { query: "get scene" },
     })) as CallToolResult;
@@ -342,7 +372,7 @@ describe("fathom_discover", () => {
   });
 
   it("with a query that matches nothing returns an empty list", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_discover",
       arguments: { query: "zzz-no-such-tool-zzz" },
     })) as CallToolResult;
@@ -352,21 +382,21 @@ describe("fathom_discover", () => {
   });
 
   it("fathom_tools lists the full surface cheaply (same set as discover with no query)", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_tools",
       arguments: {},
     })) as CallToolResult;
     expect(result.isError).toBeFalsy();
     const { tools } = jsonOf<{ tools: Array<{ name: string }> }>(result);
     expect(tools).toHaveLength(41);
-    const { tools: liveTools } = await directClient.listTools();
+    const { tools: liveTools } = await globalPair.directClient.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(liveTools.map((t) => t.name).sort());
   });
 });
 
 describe("fathom_element (additive discovery read — the context dimension)", () => {
   it("is listed among the discovery tools (the 4th tool, alongside the three discovery tools)", async () => {
-    const { tools } = await discoveryClient.listTools();
+    const { tools } = await globalPair.discoveryClient.listTools();
     const names = tools.map((t) => t.name);
     expect(names).toHaveLength(4);
     expect(names).toContain("fathom_discover");
@@ -375,15 +405,15 @@ describe("fathom_element (additive discovery read — the context dimension)", (
     expect(names).toContain("fathom_element");
     // The frozen real surface stays at 41: fathom_element is a discovery-level
     // read, never a real-surface tool.
-    const { tools: liveTools } = await directClient.listTools();
+    const { tools: liveTools } = await globalPair.directClient.listTools();
     expect(liveTools).toHaveLength(41);
     expect(liveTools.map((t) => t.name)).not.toContain("fathom_element");
   });
 
   it("returns the content of a seeded element (id, category, key — no whole-scene dump)", async () => {
-    const before = getScene(scenesDirDiscovery, DISCOVERY_SPACE);
+    const before = getScene(globalPair.scenesDirDiscovery, DISCOVERY_SPACE);
     const nodeId = before.semantic_layer.nodes[0].id;
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_element",
       arguments: { space_id: DISCOVERY_SPACE, element_id: nodeId },
     })) as CallToolResult;
@@ -395,7 +425,7 @@ describe("fathom_element (additive discovery read — the context dimension)", (
   });
 
   it("maps a missing element to a typed unknown_element error", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_element",
       arguments: { space_id: DISCOVERY_SPACE, element_id: "el:no-such-element" },
     })) as CallToolResult;
@@ -404,7 +434,7 @@ describe("fathom_element (additive discovery read — the context dimension)", (
   });
 
   it("maps a missing space to a typed scene_not_found error", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_element",
       arguments: { space_id: "page:no-such-space", element_id: "el:whatever" },
     })) as CallToolResult;
@@ -413,7 +443,7 @@ describe("fathom_element (additive discovery read — the context dimension)", (
   });
 
   it("maps an invalid element id grammar to a typed invalid_input error", async () => {
-    const result = (await discoveryClient.callTool({
+    const result = (await globalPair.discoveryClient.callTool({
       name: "fathom_element",
       arguments: { space_id: DISCOVERY_SPACE, element_id: "el:Bad" },
     })) as CallToolResult;
@@ -428,7 +458,7 @@ describe("fathom_invoke contract annotations (advisory R2-invoke-destructive-hin
     // fathom_invoke forwards ANY real-surface tool, including mutators and
     // scene/board writers, so a destructive-capable pass-through must not be
     // advertised as non-destructive (R2-invoke-destructive-hint / R3-1).
-    const { tools } = await discoveryClient.listTools();
+    const { tools } = await globalPair.discoveryClient.listTools();
     const invokeTool = tools.find((t) => t.name === "fathom_invoke");
     expect(invokeTool, "fathom_invoke is listed").toBeDefined();
     expect(invokeTool?.annotations).toMatchObject({ destructiveHint: true });
@@ -606,6 +636,76 @@ describe("fathom_invoke parity (structural: the hosted real server)", () => {
     } finally {
       await closeParityPair(pair);
     }
+  });
+});
+
+describe("closeParityPair (cleanup resilience — advisory R3)", () => {
+  /**
+   * A pair-shaped stub whose handles record the close calls; `failing` names
+   * the handle whose close rejects. Cleanup runs from `finally` in every
+   * parity test, so a rejection there must not short-circuit the remaining
+   * closes nor the temp-dir removals (advisory R3).
+   */
+  function stubPair(
+    scenesDirDiscovery: string,
+    scenesDirDirect: string,
+    closed: string[],
+    failing: string,
+  ): ParityPair {
+    const handle = (label: string) => ({
+      close: async () => {
+        closed.push(label);
+        if (label === failing) throw new Error(`boom:${label}`);
+      },
+    });
+    return {
+      scenesDirDiscovery,
+      scenesDirDirect,
+      discovery: handle("discovery"),
+      discoveryClient: handle("discoveryClient"),
+      directServer: handle("directServer"),
+      directClient: handle("directClient"),
+    } as unknown as ParityPair;
+  }
+
+  it("a rejecting close still lets the other closes run and both temp dirs get removed", async () => {
+    const dirA = mkdtempSync(join(tmpdir(), "fathom-cleanup-a-"));
+    const dirB = mkdtempSync(join(tmpdir(), "fathom-cleanup-b-"));
+    const closed: string[] = [];
+    const pair = stubPair(dirA, dirB, closed, "discoveryClient");
+
+    // Cleanup itself must not reject: it runs inside `finally`, where a
+    // rejection would replace the assertion error under investigation.
+    await expect(closeParityPair(pair)).resolves.toBeUndefined();
+
+    expect(closed.sort()).toEqual([
+      "directClient",
+      "directServer",
+      "discovery",
+      "discoveryClient",
+    ]);
+    expect(existsSync(dirA), "discovery scenes dir removed").toBe(false);
+    expect(existsSync(dirB), "direct scenes dir removed").toBe(false);
+  });
+
+  it("a cleanup failure never replaces the test's real failure", async () => {
+    const dirA = mkdtempSync(join(tmpdir(), "fathom-cleanup-c-"));
+    const dirB = mkdtempSync(join(tmpdir(), "fathom-cleanup-d-"));
+    const pair = stubPair(dirA, dirB, [], "directServer");
+
+    let caught: unknown;
+    try {
+      try {
+        throw new Error("the real regression under investigation");
+      } finally {
+        await closeParityPair(pair);
+      }
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).message).toBe("the real regression under investigation");
+    expect(existsSync(dirA)).toBe(false);
+    expect(existsSync(dirB)).toBe(false);
   });
 });
 
