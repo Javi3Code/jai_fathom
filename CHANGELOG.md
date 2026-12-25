@@ -45,10 +45,68 @@ backlog liquidation. No version bump and no release date yet.
   labeled and cited; signal 4 registers the one pending owner decision — the audio module,
   ADR 0006 — so promotion remains a non-automatic owner decision).
 - **MCP discovery surface** (`core/mcp/discovery-server.ts`): an additive stdio server
-  (`fathom-mcp-discovery`) exposing `fathom_discover`, `fathom_tools` and `fathom_invoke`
-  over the frozen 41-tool surface — it hosts the real server internally, so invoke calls
-  are forwarded verbatim with no duplicated routing; the frozen surface and `server.ts`
-  are untouched.
+  (`fathom-mcp-discovery`) exposing `fathom_discover`, `fathom_tools`, `fathom_invoke`
+  and `fathom_element` over the frozen 41-tool surface — it hosts the real server
+  internally, so invoke calls are forwarded verbatim with no duplicated routing; the
+  frozen surface and `server.ts` are untouched. `fathom_element` is the additive
+  context-dimension read (one element's content by id via the library function
+  `getElementContent`, read-only, never a real-surface tool).
+- **Memory and context caps** (`core/src/sessions.ts`): `agent_contexts` trims to the
+  most recent `AGENT_CONTEXTS_MAX` (200) entries in `recordContext` and `openSession`
+  (a context referenced by a work session is integrity-protected and never dropped —
+  the cap trims, never rejects); comment bodies copied into a built context cap at
+  `CONTEXT_COMMENT_BODY_MAX` (2000 code points, post-redaction) with an explicit
+  `…[truncated]` marker.
+- **Element content read by element id** (`core/src/elements.ts`): the additive library
+  function `getElementContent(scenesDir, spaceId, elementId)` returns a structuredClone
+  of one living element — the element-id grammar is validated before any filesystem
+  access (typed `invalid_input`; missing space → `scene_not_found`; missing element →
+  `unknown_element`). Exported from the barrel and exposed as the 4th discovery tool
+  `fathom_element`; the frozen 41-tool surface is untouched.
+- **Version-snapshot retention** (`core/src/versions.ts`): conservative domain
+  functions bounding the snapshot store growth — NO new MCP tool, frozen surface
+  untouched. Dedup (non-destructive): `saveVersionSnapshot` stores an additive
+  `scene_ref { version_id }` instead of a duplicate scene copy when the incoming scene
+  is deep-equal to the space's last snapshot (refs flatten to the content holder at
+  write time; overwriting a referenced entry materializes its referrers — zero data
+  loss; `getVersionSnapshot` resolves refs, dangling/cyclic → `invalid_version_snapshot`).
+  Explicit-only compaction: `compactVersionSnapshots(scenesDir, { keep_per_space,
+  actor })` keeps the newest N per space (integer 1..1000, default 100) plus protected
+  entries (current-latest, recent `pre_restore_version` backups, chain heads,
+  transitive ref-targets), removes the rest under the lock, returns
+  `{ removed, kept, total_before, total_after }` (removals reported, never silent;
+  `cmd:snapshots-compacted` recorded best-effort); validation before any filesystem
+  access; no automatic sweep on write; a pruned version degrades through the existing
+  typed `version_snapshot_unavailable`.
+- **Lluvia delivery — rejected-variant history and batch review output**
+  (`core/src/proposals.ts`, `core/mcp/server.ts`): `decideProposal` records the
+  considered-but-rejected variant set (`rejected_variants`: ids + labels) on the
+  decision record before discarding the candidate set (additive optional field within
+  scene schema 0.6.0, no bump, no backfill); `_batch_list` summaries gain additive
+  review keys for actions with candidate history (pending/rejected list candidates;
+  decided reconstructs selected + rejected from the decision record). Summaries never
+  expose payloads; actions without candidate history keep the exact frozen 7-key shape.
+- **Lluvia delivery — variant_request linked to delivered proposals**
+  (`core/src/sessions.ts`): `session.variant_request` gains optional `proposal_ids`
+  (additive board field, no bump); `_scene_propose` best-effort stamps the committed
+  proposal id when its origin matches a session carrying a variant request (documented
+  three-form convention: `ses:<slug>`, `session:ses:<slug>`, bare `<slug>`; any miss or
+  failure never fails the propose). `markVariantRequestDelivered` is a pure best-effort
+  mutator (dedupe, bounded ≤8 most-recent-wins).
+- **Workspace UX increments 1–4** (`workspace/`): read-only live visual workspace
+  increments over the core, ADR 0005 respected end-to-end (proposals + preview +
+  approval, never silent writes; the scene file stays byte-identical, pinned). Inc 1:
+  pending proposals visible on the canvas as ghost overlays with a record-only preview
+  panel (read-only `GET /api/proposals`). Inc 2: candidate sets in the review bar
+  (radio chips, `selected_variant` forwarded) plus a human JSON-patch «Modificar»
+  action. Inc 3: human-authored editing as proposals — inspector Editar/Eliminar build
+  `modify`/`discard` proposals through the existing propose path; the prompt bar takes
+  a real create payload (optional `tipo:` prefix; full text travels as the element's
+  embedded prompt). Inc 4: a durable proposal ledger persisted atomically to JSON
+  (`FATHOM_LEDGER_PATH` → `./workspace/proposal-ledger.json`; missing/corrupt file
+  degrades to an empty ledger, never a crash) and collaboration visibility — read-only
+  `GET /api/sessions` and `GET /api/inbox` through the bridge with a viewer
+  «Colaboración» panel.
 
 ### Changed
 
@@ -67,6 +125,20 @@ backlog liquidation. No version bump and no release date yet.
   `windows-latest` job runs the same core steps with `continue-on-error`, collecting
   Windows portability evidence while lock portability is pending validation; the main CI
   signal is unchanged.
+- **`buildSceneHistory` performance** (`core/src/provenance.ts`): two behavior-preserving
+  allocation-hotspot optimizations — a `compareCodePoints` fast path when neither string
+  contains surrogate code units (UTF-16 code-unit order equals code-point order there;
+  astral inputs fall through to the unchanged loop), and the per-record
+  `structuredClone` of `provenance_trace` replaced with a spread (the schema pins the
+  trace to three string fields, so the spread is a complete clone). Measured ~6.5x
+  faster at 100k scale (838 ms → ~124–129 ms, −85%) with identical output; new
+  equivalence pins (comparator vs an independent code-point reference, total-order
+  properties, shuffled-sort permutation, order/tie-break/total, clone-not-alias +
+  purity, paging); `compareCodePoints` is NOT exported (no public API change).
+- **`server.ts` helper dedup** (`core/mcp/server.ts`): extracted `recordCommandWithPolicy`
+  (policy-parameterized command recording — store-error-only absorption vs strict) and
+  `requireActor` (the non-empty-actor guard) replacing the inlined duplicates across six
+  recorders and eight guards; behavior-preserving, suite totals identical.
 
 ### Fixed
 
@@ -75,6 +147,24 @@ backlog liquidation. No version bump and no release date yet.
   `lock_error` instead of a raw fs error — a transient Windows EPERM/EBUSY no longer
   silently kills the heartbeat and expires a live lease; success-path semantics are
   unchanged.
+- **Fencing re-check on lock renewal** (`core/src/lock.ts`): `renewLockSync`
+  re-verifies the fencing sidecar right before the owner-record write — a token above
+  the holder's means the lock was re-acquired (steal), so the renewal fails with typed
+  `lock_lost` instead of resurrecting the stale record; a missing/lower sidecar is the
+  recoverable case and proceeds, so the no-steal success path is behaviorally
+  identical. The window is narrowed, not closed (still check-then-act; full closure
+  needs OS-level atomic fencing) — documented honestly in `lock.ts`.
+- **`fathom_invoke` advertises `destructiveHint: true`**
+  (`core/mcp/discovery-server.ts`): the discovery pass-through forwards arbitrary
+  real-surface tools including mutators, so `destructiveHint: false` misrepresented it.
+- **Snapshot compaction report is best-effort** (`core/src/versions.ts`):
+  `compactVersionSnapshots` wrote the `cmd:snapshots-compacted` report outside the lock
+  after the removals commit; a non-`FathomStoreError` there surfaced an exception after
+  removals had already landed — any report error is now absorbed.
+- **Discovery surface review findings** (`core/mcp/discovery-server.ts`): tool summaries
+  now carry `title` so title-only matches are self-consistent; parity tests use a fresh
+  directory per test (order-independent) with a recursive store copy; the args-omitted
+  no-arg invoke path is pinned; the space-constants comment clarified.
 
 ### Docs
 
@@ -94,6 +184,15 @@ backlog liquidation. No version bump and no release date yet.
   compensation-failure branch (documented residual orphan window), the `_priority_set`
   surgical-inverse branches, and `_space_derive` empty-key ordering; all pins passed
   immediately, confirming the documented behavior.
+- **Durable lock renewal probe suite** (`core/test/contract/v015-lease-verifier.test.ts`):
+  7 regression probes (P1–P7) pinning the final renewal behavior (transient retry +
+  typed `lock_error`; fencing re-check) — attempt counts, no-sleep success path,
+  byte-identical owner record on persistent failure, non-transient no-retry, heartbeat
+  survival, `lock_lost` regression, and sidecar read-but-never-written on renewal.
+  Complements `v015-lease.test.ts` (the steal race stays pinned there).
+- **Fence-null renewal branch pin** (`core/test/contract/v015-lease-verifier.test.ts`):
+  probes asserting `renewLockSync` proceeds when the fencing sidecar is missing or
+  damaged (reads as null) — the recoverable case of the fencing re-check.
 
 ## [0.1.1] — 2026-12-22
 
