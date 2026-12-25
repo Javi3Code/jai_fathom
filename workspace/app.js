@@ -60,6 +60,11 @@
   // over the canvas — pending ledger proposals rendered as ghosts (the
   // renderer contract is untouched; ghosts are shell DOM, not scene nodes).
   var ghostLayer = document.getElementById("ghost-layer");
+  // UX increment 4 slice 2 (fathom-ux-workspace T1): the read-only
+  // collaboration panel — the loaded space's agent sessions + decision-queue
+  // items (GET /api/sessions + GET /api/inbox), rendered in the inspector
+  // aside's second section.
+  var collabBody = document.getElementById("collab-body");
 
   if (!window.FathomRender) {
     showError("render.js did not load (open the viewer through the workspace bridge).");
@@ -102,6 +107,10 @@
   // inspector shows (null when no ghost is selected).
   var pendingProposals = [];
   var ghostSelectedId = null;
+  // UX increment 4 slice 2: the collaboration listing of the loaded space
+  // ({ sessions, inbox } — null until fetched; the panel degrades to a hint
+  // on error or when empty). Read-only: nothing here writes the board.
+  var collabData = null;
 
   function state() { return history.state; }
   function setStatus(text) { statusEl.textContent = text; }
@@ -1094,8 +1103,12 @@
     ghostSelectedId = null;
     loadedScene = null;
     editFormFor = null;
+    // UX increment 4 slice 2: the collaboration listing belongs to the
+    // previous space — clear it with the rest of the flow state.
+    collabData = null;
     renderReviewBar();
     renderGhosts();
+    renderCollaboration();
     setProposalBusy(false);
     updateScopeChip();
   }
@@ -1368,6 +1381,109 @@
     ];
   }
 
+  // --- UX increment 4 slice 2: the read-only collaboration panel ---------------
+  //
+  // The loaded space's agent sessions (GET /api/sessions) and decision-queue
+  // items (GET /api/inbox) — the core's board/inbox read surface through the
+  // bridge, fetched on space load. Pure listing (ADR 0005): nothing here
+  // writes the board or the scenes; an error or an empty listing degrades to
+  // a hint, never a crash.
+
+  function renderCollaboration() {
+    if (!collabBody) return;
+    collabBody.textContent = "";
+    if (!currentSpaceId) {
+      collabBody.appendChild(el("p", "hint",
+        "Carga un espacio para ver el estado de colaboración: sesiones de agentes y cola de decisión (solo lectura)."));
+      return;
+    }
+    if (!collabData) {
+      collabBody.appendChild(el("p", "hint", "Cargando estado de colaboración…"));
+      return;
+    }
+    var sessions = collabData.sessions || [];
+    var inbox = collabData.inbox || { items: [], totals: null };
+    var items = inbox.items || [];
+    var totals = inbox.totals;
+    if (sessions.length === 0 && items.length === 0) {
+      collabBody.appendChild(el("p", "hint",
+        "Sin sesiones de agente ni elementos pendientes en la cola de decisión para este espacio."));
+      return;
+    }
+    collabBody.appendChild(el("p", "count", "sesiones (" + sessions.length + ")"));
+    if (sessions.length === 0) {
+      collabBody.appendChild(el("p", "hint", "Ninguna sesión para este espacio."));
+    }
+    for (var i = 0; i < sessions.length; i += 1) {
+      var s = sessions[i];
+      var div = el("div", "rel");
+      div.appendChild(el("span", "kind",
+        String(s.state).toUpperCase() + " · " + (s.harness_adapter_id || "—")));
+      div.appendChild(document.createTextNode(
+        (s.goal ? s.goal : s.session_id) + (s.session_id ? " · " + s.session_id : "")));
+      if (s.open_question) {
+        div.appendChild(el("span", "kind", "pregunta abierta"));
+        div.appendChild(document.createTextNode(s.open_question.prompt));
+      }
+      collabBody.appendChild(div);
+    }
+    collabBody.appendChild(el("p", "count", "cola de decisión (" + items.length + ")"));
+    if (totals) {
+      collabBody.appendChild(el("p", "hint",
+        "pendientes: " + totals.total + " — propuestas " + totals.proposals +
+        " · preguntas " + totals.questions + " · resultados " + totals.results +
+        " · eventos " + totals.events));
+    }
+    for (var j = 0; j < items.length; j += 1) {
+      var item = items[j];
+      var rowDiv = el("div", "rel");
+      rowDiv.appendChild(el("span", "kind", item.kind + " · " + (item.origin || "—")));
+      rowDiv.appendChild(document.createTextNode(item.preview + " · " + item.id));
+      collabBody.appendChild(rowDiv);
+    }
+    collabBody.appendChild(el("p", "hint",
+      "Visibilidad de solo lectura (ADR 0005): nada de esto escribe el board ni las escenas."));
+  }
+
+  function refreshCollaboration() {
+    if (!collabBody) return;
+    if (!currentSpaceId) {
+      collabData = null;
+      renderCollaboration();
+      return;
+    }
+    var spaceAtCall = currentSpaceId;
+    collabData = null;
+    renderCollaboration();
+    var spaceQuery = "/api/sessions?space_id=" + encodeURIComponent(spaceAtCall);
+    var inboxQuery = "/api/inbox?space_id=" + encodeURIComponent(spaceAtCall);
+    Promise.all([
+      fetch(spaceQuery).then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      }),
+      fetch(inboxQuery).then(function (res) {
+        return res.json().then(function (body) { return { ok: res.ok, body: body }; });
+      }),
+    ])
+      .then(function (results) {
+        if (spaceAtCall !== currentSpaceId) return; // the scene switched meanwhile
+        var sessionsRes = results[0];
+        var inboxRes = results[1];
+        collabData = {
+          sessions: (sessionsRes.ok && sessionsRes.body && sessionsRes.body.sessions) || [],
+          inbox: (inboxRes.ok && inboxRes.body) || { items: [], totals: null },
+        };
+        renderCollaboration();
+      })
+      .catch(function () {
+        if (spaceAtCall !== currentSpaceId) return;
+        // Degrade gracefully: an unreachable bridge or a failed fetch lists
+        // empty (the panel's hint), never a crash.
+        collabData = { sessions: [], inbox: { items: [], totals: null } };
+        renderCollaboration();
+      });
+  }
+
   // --- bridge: spaces picker + scene loading (read-only fetches) ---------------
 
   function loadScene(spaceId) {
@@ -1398,6 +1514,9 @@
         // UX increment 1: fetch the pending ledger listing so the space's
         // pending proposals render as ghosts on the canvas (read-only).
         refreshPendingProposals();
+        // UX increment 4 slice 2: fetch the collaboration listing (sessions +
+        // inbox) for the loaded space (read-only; degrades to a hint).
+        refreshCollaboration();
         history = I.createHistory(I.createState());
         viewSize = { width: Math.max(1, wrap.clientWidth), height: Math.max(1, wrap.clientHeight) };
         focusIndex = -1;

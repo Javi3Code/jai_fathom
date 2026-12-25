@@ -1573,6 +1573,260 @@ test("durability: a corrupt or missing ledger file starts the bridge empty, neve
   }
 });
 
+// --- UX increment 4 slice 2 (fathom-ux-workspace T1): collaboration visibility ---
+//
+// GET /api/sessions and GET /api/inbox expose the core's session/inbox read
+// surface READ-ONLY (ADR 0005): the board and the scenes are never written,
+// the scene file stays byte-identical and the scenes dir gains no document.
+// Sessions come from the board document (getBoard + originating_space_id
+// filter — the core has no dedicated session-list function); the inbox comes
+// from the core listInbox aggregation. A missing board degrades to an empty
+// listing, never a crash.
+
+/** Seed a board with an adapter, a space and one work session (requested). */
+function seedBoardWithSession(core, scenesDir, spaceId) {
+  storeScene(core, scenesDir, spaceId);
+  const board = existsSync(join(scenesDir, "board.json"))
+    ? core.getBoard(scenesDir)
+    : core.createBoard();
+  const withAdapter = core.addAdapter(board, {
+    adapter_id: "adp:test-harness",
+    kind: "cli",
+    endpoint: "http://127.0.0.1:9",
+    owner: "test",
+  });
+  const withSpace = core.createPrimarySpace(withAdapter, { space_id: spaceId, title: "Alpha space" });
+  const opened = core.openSession(withSpace, {
+    adapter_id: "adp:test-harness",
+    originating_space_id: spaceId,
+    scope_keys: ["A1"],
+    goal: "seeded collaboration goal",
+  });
+  core.saveBoard(scenesDir, opened.board);
+  return opened.session;
+}
+
+test("GET /api/sessions lists the seeded work session for a space; scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  const session = seedBoardWithSession(core, dir, "page:alpha");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/sessions?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.ok(Array.isArray(body.sessions), "sessions must be an array");
+    assert.equal(body.sessions.length, 1);
+    const listed = body.sessions[0];
+    assert.equal(listed.session_id, session.session_id);
+    assert.equal(listed.state, "requested");
+    assert.equal(listed.goal, "seeded collaboration goal");
+    assert.equal(listed.harness_adapter_id, "adp:test-harness");
+    assert.equal(listed.originating_space_id, "page:alpha");
+    // READ-ONLY (ADR 0005): the scene file is byte-identical and the scenes
+    // dir gained no document — the GET never touches the board or the store.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after the GET");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/sessions: a space without sessions and a missing board list empty (never crash)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha"); // scene, no board
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/sessions?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.deepEqual(body.sessions, []);
+  } finally {
+    await bridge.close();
+  }
+  const missing = await startBridge(join(makeTempScenesDir(), "does-not-exist"), core);
+  try {
+    const res = await fetch(`${missing.base}/api/sessions?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200 for a missing scenes dir, got ${res.status}`);
+    assert.deepEqual((await res.json()).sessions, []);
+  } finally {
+    await missing.close();
+  }
+});
+
+test("GET /api/sessions: missing/bad space_id -> 400 invalid_input; POST -> 405 method_not_allowed", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    for (const path of [
+      "/api/sessions",
+      "/api/sessions?space_id=not-valid",
+      "/api/sessions?space_id=",
+    ]) {
+      const res = await fetch(`${bridge.base}${path}`);
+      assert.equal(res.status, 400, `${path}: expected 400, got ${res.status}`);
+      const parsed = JSON.parse(await res.text());
+      assert.equal(parsed.error.code, "invalid_input", path);
+    }
+    const post = await rawPost(bridge.port, "/api/sessions", {});
+    assert.equal(post.status, 405, `POST /api/sessions: expected 405, got ${post.status}`);
+    assert.equal(JSON.parse(post.body).error.code, "method_not_allowed");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/sessions stays behind the loopback guard: non-loopback Host -> 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  seedBoardWithSession(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawGet(
+      bridge.port,
+      `/api/sessions?space_id=${encodeURIComponent("page:alpha")}`,
+      { Host: "evil.example" },
+    );
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.ok(!res.body.includes("seeded collaboration goal"), "no session data may leak to a rebinding Host");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/inbox lists seeded proposals and questions; the space filter narrows; scene byte-identical", async () => {
+  const dir = makeTempScenesDir();
+  const session = seedBoardWithSession(core, dir, "page:alpha");
+  // A pending proposal in the alpha scene (the inbox's proposal source).
+  let alphaScene = core.getScene(dir, "page:alpha");
+  alphaScene = core.proposeAction(alphaScene, {
+    change_kind: "create",
+    target: "page:alpha",
+    preview: "pending proposal alpha",
+    origin: "agent:test",
+  });
+  core.saveScene(dir, alphaScene);
+  // A pending proposal in a SECOND space (the filter must exclude it).
+  storeScene(core, dir, "page:beta");
+  let betaScene = core.getScene(dir, "page:beta");
+  betaScene = core.proposeAction(betaScene, {
+    change_kind: "create",
+    target: "page:beta",
+    preview: "pending proposal beta",
+    origin: "agent:test",
+  });
+  core.saveScene(dir, betaScene);
+  // The alpha session moves to awaiting_input with an open question.
+  let board = core.getBoard(dir);
+  board = core.transitionSession(board, session.session_id, "running");
+  board = core.questionSession(board, { session_id: session.session_id, prompt: "¿cómo continúo?" });
+  core.saveBoard(dir, board);
+
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/inbox?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.ok(Array.isArray(body.items), "items must be an array");
+    const kinds = body.items.map((item) => item.kind).sort();
+    assert.deepEqual(kinds, ["proposal", "question"], "alpha lists its proposal + its question, never beta's");
+    const proposal = body.items.find((item) => item.kind === "proposal");
+    assert.equal(proposal.preview, "pending proposal alpha");
+    assert.equal(proposal.origin, "agent:test");
+    assert.equal(proposal.space_id, "page:alpha");
+    assert.match(proposal.id, /^prp:/);
+    const question = body.items.find((item) => item.kind === "question");
+    assert.equal(question.session_id, session.session_id);
+    assert.equal(question.preview, "¿cómo continúo?");
+    assert.equal(question.origin, "adp:test-harness");
+    assert.deepEqual(body.totals, { proposals: 1, questions: 1, results: 0, events: 0, total: 2 });
+    // The filter narrows: beta lists only its own proposal.
+    const beta = await fetch(`${bridge.base}/api/inbox?space_id=${encodeURIComponent("page:beta")}`);
+    assert.equal(beta.status, 200);
+    const betaBody = await beta.json();
+    assert.deepEqual(betaBody.items.map((item) => item.preview), ["pending proposal beta"]);
+    assert.deepEqual(betaBody.totals, { proposals: 1, questions: 0, results: 0, events: 0, total: 1 });
+    // READ-ONLY (ADR 0005): the scene file is byte-identical, no new document.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after the GET");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("GET /api/inbox: a missing board lists empty items + zero totals; bad space_id -> 400; POST -> 405", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha"); // scene, no board
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await fetch(`${bridge.base}/api/inbox?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200, got ${res.status}`);
+    const body = await res.json();
+    assert.equal(body.space_id, "page:alpha");
+    assert.deepEqual(body.items, []);
+    assert.deepEqual(body.totals, { proposals: 0, questions: 0, results: 0, events: 0, total: 0 });
+    for (const path of [
+      "/api/inbox",
+      "/api/inbox?space_id=not-valid",
+      "/api/inbox?space_id=",
+    ]) {
+      const bad = await fetch(`${bridge.base}${path}`);
+      assert.equal(bad.status, 400, `${path}: expected 400, got ${bad.status}`);
+      assert.equal(JSON.parse(await bad.text()).error.code, "invalid_input", path);
+    }
+    const post = await rawPost(bridge.port, "/api/inbox", {});
+    assert.equal(post.status, 405, `POST /api/inbox: expected 405, got ${post.status}`);
+    assert.equal(JSON.parse(post.body).error.code, "method_not_allowed");
+  } finally {
+    await bridge.close();
+  }
+  const missing = await startBridge(join(makeTempScenesDir(), "does-not-exist"), core);
+  try {
+    const res = await fetch(`${missing.base}/api/inbox?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200, `expected 200 for a missing scenes dir, got ${res.status}`);
+    const body = await res.json();
+    assert.deepEqual(body.items, []);
+    assert.deepEqual(body.totals, { proposals: 0, questions: 0, results: 0, events: 0, total: 0 });
+  } finally {
+    await missing.close();
+  }
+});
+
+test("GET /api/inbox stays behind the loopback guard: non-loopback Host -> 403 forbidden_host", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  let scene = core.getScene(dir, "page:alpha");
+  scene = core.proposeAction(scene, {
+    change_kind: "create",
+    target: "page:alpha",
+    preview: "secret inbox preview",
+    origin: "agent:test",
+  });
+  core.saveScene(dir, scene);
+  const bridge = await startBridge(dir, core);
+  try {
+    const res = await rawGet(
+      bridge.port,
+      `/api/inbox?space_id=${encodeURIComponent("page:alpha")}`,
+      { Host: "evil.example" },
+    );
+    assert.equal(res.status, 403);
+    assert.equal(JSON.parse(res.body).error.code, "forbidden_host");
+    assert.ok(!res.body.includes("secret inbox preview"), "no inbox data may leak to a rebinding Host");
+  } finally {
+    await bridge.close();
+  }
+});
+
 // --- read-only guarantee: NO write endpoint exists ----------------------------
 
 test("no write endpoint exists: POST/PUT/PATCH/DELETE on /api/scenes/:id are rejected", async () => {

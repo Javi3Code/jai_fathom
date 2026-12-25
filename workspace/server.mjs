@@ -48,6 +48,28 @@
  *                                 the only record). Decisions still flow
  *                                 exclusively through POST /api/proposals/:id/
  *                                 decide.
+ *   GET /api/sessions          -> ?space_id=… lists the work sessions of that
+ *                                 space (UX increment 4 slice 2 —
+ *                                 collaboration visibility). READ-ONLY over
+ *                                 the core board reader (getBoard + the
+ *                                 originating_space_id filter — the core has
+ *                                 no dedicated session-list function): the
+ *                                 board and the scenes are never written.
+ *                                 A missing board (or scenes dir) degrades to
+ *                                 an empty list, never a crash; 400
+ *                                 invalid_input for a missing/bad space_id.
+ *   GET /api/inbox             -> ?space_id=… (optional &limit=1..500) lists
+ *                                 the decision-queue items of that space
+ *                                 through the core listInbox aggregation
+ *                                 (pending proposals, awaiting_input
+ *                                 questions, returned results, open events —
+ *                                 oldest first, with per-kind totals). The
+ *                                 core owns the limit grammar (an invalid
+ *                                 limit is its typed invalid_input -> 400).
+ *                                 READ-ONLY: a missing board (or scenes dir)
+ *                                 degrades to an empty list + zero totals,
+ *                                 never a crash; 400 invalid_input for a
+ *                                 missing/bad space_id.
  *   GET /api/scenes/:id        -> the validated, upgrade-on-read scene JSON
  *                                 via the core getScene. Typed error -> JSON
  *                                 error body: 404 scene_not_found, 400
@@ -128,6 +150,9 @@ const REQUIRED_EXPORTS = [
   "decideProposal",
   "CHANGE_KINDS",
   "PROPOSAL_ID_PATTERN",
+  // Collaboration visibility (UX increment 4 slice 2): the core inbox
+  // aggregation (the session listing reads through getBoard above).
+  "listInbox",
 ];
 
 /**
@@ -635,6 +660,124 @@ function handleProposalList(res, core, ledger, searchParams) {
   sendJson(res, 200, { space_id: spaceId, proposals });
 }
 
+// --- /api/sessions + /api/inbox (read-only collaboration visibility, UX increment 4 slice 2) ---
+
+/**
+ * True when a typed core failure means the board (or the scenes dir) is
+ * MISSING: the collaboration listings degrade to an EMPTY list for it (the
+ * bridge never crashes on a missing board — the /api/spaces discipline),
+ * while every other typed failure keeps its typed error mapping.
+ */
+function isMissingBoardError(core, error) {
+  return (
+    error instanceof core.FathomError &&
+    (error.code === "board_not_found" || error.code === "scenes_dir_unreadable")
+  );
+}
+
+/**
+ * GET /api/sessions?space_id=… (UX increment 4 slice 2): the READ-ONLY
+ * listing of the space's agent work sessions, so the viewer can surface the
+ * collaboration state. The core has NO dedicated session-list function — the
+ * clean read is the core board reader (getBoard, the same reader /api/spaces
+ * uses) filtered by originating_space_id; no core change, no re-implemented
+ * validation. A missing board (or scenes dir) degrades to an empty list;
+ * every other typed failure maps through sendCoreError. The board and the
+ * scenes are never written (ADR 0005).
+ */
+function handleSessionList(res, scenesDir, core, searchParams) {
+  const spaceId = searchParams.get("space_id");
+  if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
+    sendError(
+      res,
+      400,
+      "invalid_input",
+      `invalid space_id '${String(spaceId)}' (expected page:<slug> or xspace:<slug>)`,
+    );
+    return;
+  }
+  let board;
+  try {
+    board = core.getBoard(scenesDir);
+  } catch (error) {
+    if (isMissingBoardError(core, error)) {
+      sendJson(res, 200, { space_id: spaceId, sessions: [] });
+      return;
+    }
+    sendCoreError(res, scenesDir, core, error, "internal error while reading the board for the session listing");
+    return;
+  }
+  // Board order (the board document's own work_sessions order): deterministic.
+  const sessions = [];
+  for (const session of board.work_sessions) {
+    if (session.originating_space_id !== spaceId) continue;
+    sessions.push({
+      session_id: session.session_id,
+      state: session.state,
+      goal: session.goal,
+      harness_adapter_id: session.harness_adapter_id,
+      originating_space_id: session.originating_space_id,
+      created_at: session.created_at,
+      updated_at: session.updated_at,
+      steer_queue_depth: session.steer_queue?.length ?? 0,
+      ...(session.question !== undefined
+        ? { open_question: { prompt: session.question.prompt, asked_at: session.question.asked_at } }
+        : {}),
+    });
+  }
+  sendJson(res, 200, { space_id: spaceId, sessions });
+}
+
+/**
+ * GET /api/inbox?space_id=… (&limit=1..500) (UX increment 4 slice 2): the
+ * READ-ONLY decision-queue listing for one space through the core listInbox
+ * aggregation (pending proposals, awaiting_input questions, returned results,
+ * open high events — oldest first, with per-kind totals). The core owns the
+ * limit grammar and the aggregation; the bridge only forwards. A missing
+ * board (or scenes dir) degrades to an empty list + zero totals; every other
+ * typed failure maps through sendCoreError. Nothing is ever written (ADR
+ * 0005).
+ */
+function handleInboxList(res, scenesDir, core, searchParams) {
+  const spaceId = searchParams.get("space_id");
+  if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
+    sendError(
+      res,
+      400,
+      "invalid_input",
+      `invalid space_id '${String(spaceId)}' (expected page:<slug> or xspace:<slug>)`,
+    );
+    return;
+  }
+  // Optional limit passthrough: the core owns the grammar (integer 1..500,
+  // default 100 — an invalid limit is its typed invalid_input -> 400 below).
+  const input = { space_id: spaceId };
+  if (searchParams.has("limit")) {
+    input.limit = Number(searchParams.get("limit"));
+  }
+  let result;
+  try {
+    result = core.listInbox(scenesDir, input);
+  } catch (error) {
+    if (isMissingBoardError(core, error)) {
+      sendJson(res, 200, {
+        space_id: spaceId,
+        items: [],
+        totals: { proposals: 0, questions: 0, results: 0, events: 0, total: 0 },
+      });
+      return;
+    }
+    sendCoreError(res, scenesDir, core, error, "internal error while reading the inbox");
+    return;
+  }
+  sendJson(res, 200, {
+    space_id: spaceId,
+    items: result.items,
+    totals: result.totals,
+    ...(result.truncated !== undefined ? { truncated: result.truncated } : {}),
+  });
+}
+
 // --- /api/spaces ----------------------------------------------------------------
 
 /**
@@ -1044,6 +1187,18 @@ export function createServer({ scenesDir, core, ledgerPath = resolveLedgerPath()
       // READ-ONLY ledger listing (ADR 0005): the viewer's ghost overlays read
       // the pending proposals through here; decisions stay POST-only.
       handleProposalList(res, core, proposalLedger, url.searchParams);
+      return;
+    }
+    if (pathname === "/api/sessions") {
+      // READ-ONLY collaboration visibility (UX increment 4 slice 2): the
+      // space's agent work sessions through the core board reader.
+      handleSessionList(res, scenesDir, core, url.searchParams);
+      return;
+    }
+    if (pathname === "/api/inbox") {
+      // READ-ONLY collaboration visibility (UX increment 4 slice 2): the
+      // space's decision queue through the core listInbox aggregation.
+      handleInboxList(res, scenesDir, core, url.searchParams);
       return;
     }
     if (pathname.startsWith("/api/scenes/")) {
