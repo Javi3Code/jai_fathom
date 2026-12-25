@@ -92,6 +92,11 @@
   var pendingCandidate = null; // { proposal_id, preview, record?, selectedVariantId? } — the candidate under review
   var proposalBusy = false; // a propose/decide request is in flight
   var scopePinned = null; // { id, title } — hand-anchored prompt scope (or null)
+  // UX increment 3 (human-authored editing): the raw loaded scene JSON (the
+  // inspector edit form pre-fills the comment body from it) and the node id
+  // the open edit form belongs to (null = the form is closed).
+  var loadedScene = null;
+  var editFormFor = null;
   // UX increment 1: the pending ledger records of the loaded space (GET
   // /api/proposals — read-only listing) and the ghost whose preview the
   // inspector shows (null when no ghost is selected).
@@ -467,6 +472,17 @@
     }
     inspectorBody.appendChild(chips);
 
+    // UX increment 3 (human-authored editing): the selected element's edit
+    // actions — propose an edit (change_kind `modify`: update label/type/
+    // content) or a removal (change_kind `discard`) through the EXISTING
+    // propose path. Never a direct scene write (ADR 0005): the action creates
+    // a PENDING proposal the review bar previews and the human decides.
+    // Proposal records are immutable (the core refuses patches on
+    // agent_actions), so they get no edit actions.
+    if (s.selection.length === 1 && node.kind !== "proposal" && currentSpaceId) {
+      renderEditActions(node);
+    }
+
     // Relations / edges touching this node, straight from the model.
     inspectorBody.appendChild(el("p", "count", "relations"));
     var touched = 0;
@@ -488,6 +504,189 @@
     if (touched === 0) {
       inspectorBody.appendChild(el("p", "hint", "No relations touch this element."));
     }
+  }
+
+  // --- UX increment 3: the inspector edit/remove actions (human-authored
+  // editing as proposals) ------------------------------------------------------
+  //
+  // "Editar" opens a small form (label / type / content — the content field
+  // only for comments, the one category whose elements carry a body) and
+  // proposes a `modify` change with the matching payload; "Eliminar" proposes
+  // a `discard` change. Both submit through the existing POST /api/proposals
+  // path and land in the review bar for preview + human approval (ADR 0005):
+  // nothing here ever writes the scene directly.
+
+  // The loaded scene element by id (the edit form pre-fills the comment body);
+  // null when the raw scene is not loaded or the element is not in it.
+  function findLoadedElement(id) {
+    if (!loadedScene) return null;
+    var layer = loadedScene.semantic_layer || {};
+    var collections = ["nodes", "containers", "documents", "media", "comments"];
+    for (var i = 0; i < collections.length; i += 1) {
+      var list = layer[collections[i]] || [];
+      for (var j = 0; j < list.length; j += 1) {
+        if (list[j].id === id) return list[j];
+      }
+    }
+    return null;
+  }
+
+  function renderEditActions(node) {
+    var actions = el("div", "inspector-actions");
+    var btnEdit = el("button", "btn-edit", "Editar");
+    btnEdit.type = "button";
+    btnEdit.disabled = proposalBusy;
+    btnEdit.addEventListener("click", function () {
+      editFormFor = node.id;
+      renderInspector();
+    });
+    var btnRemove = el("button", "btn-remove", "Eliminar");
+    btnRemove.type = "button";
+    btnRemove.disabled = proposalBusy;
+    btnRemove.addEventListener("click", function () {
+      proposeRemove(node);
+    });
+    actions.appendChild(btnEdit);
+    actions.appendChild(btnRemove);
+    inspectorBody.appendChild(actions);
+    if (editFormFor === node.id) {
+      renderEditForm(node);
+    }
+  }
+
+  function renderEditForm(node) {
+    var category = (node.tags && node.tags[0]) || "";
+    var currentType = (node.tags && node.tags[1]) || "";
+    var existing = findLoadedElement(node.id);
+    var existingBody = existing && typeof existing.body === "string" ? existing.body : "";
+    var form = el("form", "edit-form");
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      submitEditForm(node, category, currentType, existingBody, titleInput, typeInput, bodyInput);
+    });
+    form.appendChild(el("label", null, "Etiqueta"));
+    var titleInput = el("input");
+    titleInput.type = "text";
+    titleInput.value = node.title;
+    form.appendChild(titleInput);
+    form.appendChild(el("label", null, "Tipo"));
+    var typeInput = el("input");
+    typeInput.type = "text";
+    typeInput.value = currentType;
+    form.appendChild(typeInput);
+    var bodyInput = null;
+    if (category === "comments") {
+      form.appendChild(el("label", null, "Contenido"));
+      bodyInput = el("textarea");
+      bodyInput.rows = 3;
+      bodyInput.value = existingBody;
+      form.appendChild(bodyInput);
+    }
+    var buttons = el("div", "edit-form-buttons");
+    var submit = el("button", "btn-edit", "Proponer edición");
+    submit.type = "submit";
+    var cancel = el("button", null, "Cancelar");
+    cancel.type = "button";
+    cancel.addEventListener("click", function () {
+      editFormFor = null;
+      renderInspector();
+    });
+    buttons.appendChild(submit);
+    buttons.appendChild(cancel);
+    form.appendChild(buttons);
+    inspectorBody.appendChild(form);
+    titleInput.focus();
+  }
+
+  // Build the modify patch from the form fields: only the fields that changed
+  // (and are non-empty) travel; an all-unchanged form proposes nothing.
+  function submitEditForm(node, category, currentType, existingBody, titleInput, typeInput, bodyInput) {
+    if (!model || !currentSpaceId || proposalBusy) return;
+    var patch = {};
+    var title = titleInput.value.trim();
+    var type = typeInput.value.trim();
+    if (title !== "" && title !== node.title) patch.title = title;
+    if (type !== "" && type !== currentType) patch.semantic_type = type;
+    if (category === "comments" && bodyInput !== null) {
+      var body = bodyInput.value;
+      if (body !== existingBody) patch.body = body;
+    }
+    if (Object.keys(patch).length === 0) {
+      setStatus("Sin cambios — no se propone ninguna edición.");
+      return;
+    }
+    proposeEdit(node, patch);
+  }
+
+  // The human-authored editing proposals (UX increment 3): the matching
+  // change_kind (modify = update label/type/content, discard = remove) + the
+  // target element id + payload, submitted through the existing propose path.
+  // Preview + approval stay with the review bar (ADR 0005): the scene is
+  // never written directly.
+  function proposeEdit(node, patch) {
+    if (!model || !currentSpaceId || proposalBusy) return;
+    setProposalBusy(true);
+    var preview = "Editar «" + node.title + "»";
+    postJson("/api/proposals", {
+      space_id: currentSpaceId,
+      actor: "human:viewer",
+      change_kind: "modify",
+      target: node.id,
+      payload: { element_id: node.id, patch: patch },
+      preview: preview,
+    })
+      .then(function (result) {
+        setProposalBusy(false);
+        if (!result.ok) {
+          setStatus("Propuesta de edición fallida — " + errorInfo(result) + ". La escena no se ha tocado.");
+          return;
+        }
+        editFormFor = null;
+        pendingCandidate = { proposal_id: result.body.proposal_id, preview: preview };
+        renderReviewBar();
+        // The new pending proposal appears as a ghost on the canvas (the
+        // ledger listing is read-only; nothing is written).
+        refreshPendingProposals();
+        setStatus("Edición propuesta " + result.body.proposal_id +
+          " — revisa y decide en la barra (⏎ acepta); nada se escribe en la escena (ADR 0005).");
+        rbAccept.focus();
+      })
+      .catch(function (e) {
+        setProposalBusy(false);
+        setStatus("Propuesta de edición fallida — " + e.message + ".");
+      });
+  }
+
+  function proposeRemove(node) {
+    if (!model || !currentSpaceId || proposalBusy) return;
+    setProposalBusy(true);
+    var preview = "Eliminar «" + node.title + "»";
+    postJson("/api/proposals", {
+      space_id: currentSpaceId,
+      actor: "human:viewer",
+      change_kind: "discard",
+      target: node.id,
+      payload: { element_id: node.id },
+      preview: preview,
+    })
+      .then(function (result) {
+        setProposalBusy(false);
+        if (!result.ok) {
+          setStatus("Propuesta de eliminación fallida — " + errorInfo(result) + ". La escena no se ha tocado.");
+          return;
+        }
+        editFormFor = null;
+        pendingCandidate = { proposal_id: result.body.proposal_id, preview: preview };
+        renderReviewBar();
+        refreshPendingProposals();
+        setStatus("Eliminación propuesta " + result.body.proposal_id +
+          " — revisa y decide en la barra (⏎ acepta); nada se escribe en la escena (ADR 0005).");
+        rbAccept.focus();
+      })
+      .catch(function (e) {
+        setProposalBusy(false);
+        setStatus("Propuesta de eliminación fallida — " + e.message + ".");
+      });
   }
 
   function renderButtons() {
@@ -755,17 +954,34 @@
     return prefix + (best + 1);
   }
 
+  // UX increment 3 (real create payload): the prompt text may carry an
+  // optional `tipo:` prefix that selects the semantic_type (the rest is the
+  // label); without the prefix the type stays `concept` (the increment 2
+  // behavior). The full prompt text travels as the element's embedded prompt
+  // (the schema's content carrier). The convention is documented in the
+  // prompt-bar placeholder.
+  function parsePrompt(text) {
+    var m = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.+)$/.exec(text);
+    if (m && m[2].trim() !== "") {
+      return { type: m[1], label: m[2].trim() };
+    }
+    return { type: "concept", label: text };
+  }
+
   // UX increment 2 (candidate sets): the prompt proposes WITH a candidate set
   // (2-5 variants, the core's grammar) so a proposal carries alternatives for
   // the human to pick from. Three deterministic candidates derived from the
   // prompt text; each variant carries its own create payload (a distinct
   // stable key, so the applied candidate never collides with the scene).
-  function buildCandidateVariants(text) {
+  // UX increment 3: the payload is a REAL create payload — the parsed label
+  // (title), the parsed type (semantic_type) and the full prompt text as the
+  // element's embedded prompt (content) — not just the hardcoded concept.
+  function buildCandidateVariants(text, parsed) {
     var base = nextKey();
     var m = /^([A-Z]{1,2})([0-9]{1,4})$/.exec(base);
     var prefix = m[1];
     var num = parseInt(m[2], 10);
-    var titles = [text, text + " — resumen", text + " — extendida"];
+    var titles = [parsed.label, parsed.label + " — resumen", parsed.label + " — extendida"];
     var labels = ["A · concisa", "B · estándar", "C · extendida"];
     var variants = [];
     for (var i = 0; i < titles.length; i += 1) {
@@ -775,10 +991,11 @@
         payload: {
           category: "nodes",
           input: {
-            semantic_type: "concept",
+            semantic_type: parsed.type,
             title: titles[i],
             provenance: { kind: "agent", origin: "workspace-viewer" },
             key: prefix + (num + i),
+            prompt: text,
           },
         },
       });
@@ -875,6 +1092,8 @@
     scopePinned = null;
     pendingProposals = [];
     ghostSelectedId = null;
+    loadedScene = null;
+    editFormFor = null;
     renderReviewBar();
     renderGhosts();
     setProposalBusy(false);
@@ -891,6 +1110,10 @@
     }
     setProposalBusy(true);
     setStatus("Prompt enviado al write path — creando el conjunto de candidatas pendiente…");
+    // UX increment 3: the create payload is real — the optional `tipo:`
+    // prefix selects the semantic_type, the rest is the label, and the full
+    // prompt text travels as the element's embedded prompt (content).
+    var parsed = parsePrompt(text);
     postJson("/api/proposals", {
       space_id: currentSpaceId,
       actor: "agent:workspace-viewer",
@@ -899,7 +1122,7 @@
       // UX increment 2: the proposal carries a candidate set (2-5 variants,
       // the core's grammar) — the review bar becomes a candidate picker and
       // the decision selects one (selected_variant).
-      variants: buildCandidateVariants(text),
+      variants: buildCandidateVariants(text, parsed),
     })
       .then(function (result) {
         if (!result.ok) {
@@ -1165,6 +1388,9 @@
         clearError();
         // The contract: scene JSON -> pure layout -> RenderModel -> paint.
         model = R.layoutScene(result.body);
+        // UX increment 3: keep the raw scene JSON so the inspector edit form
+        // can pre-fill the comment body (the RenderModel carries no body).
+        loadedScene = result.body;
         // A fresh scene resets the proposal flow (the pending candidate and
         // the hand-anchored scope belong to the previous scene).
         resetProposalFlow();

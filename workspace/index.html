@@ -222,6 +222,35 @@
       border-color: var(--proposal-pending);
       background: var(--proposal-pending-halo);
     }
+    /* --- UX increment 3 (fathom-ux-workspace T1 inc 3): the inspector edit/
+       remove actions — human-authored editing as proposals. Plain buttons and
+       form fields styled with the existing tokens (no new components):
+       "Editar" takes the accent color, "Eliminar" the reserved amber-family
+       human-gate color (--proposal-pending), the same family the ghosts and
+       the PENDIENTE chip use. The edit form is a small stacked column of
+       label + field pairs. Nothing here writes the scene (ADR 0005): the
+       actions propose through the existing write path. */
+    .inspector-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+    .inspector-actions .btn-edit { color: var(--fg-accent); border-color: var(--fg-accent); }
+    .inspector-actions .btn-remove,
+    .edit-form .btn-remove { color: var(--proposal-pending); border-color: var(--proposal-pending); }
+    .edit-form {
+      display: flex; flex-direction: column; gap: 4px;
+      margin: 0 0 12px; padding: 8px;
+      border: 1px solid var(--fg-hairline);
+      border-radius: var(--radius-sm);
+    }
+    .edit-form label { font: 10px var(--font-mono); color: var(--fg-faint); }
+    .edit-form input, .edit-form textarea {
+      width: 100%;
+      font: var(--type-body); color: var(--fg-ink);
+      background: var(--fg-surface);
+      border: 1px solid var(--fg-hairline);
+      border-radius: var(--radius-sm);
+      padding: 6px 8px;
+      resize: vertical;
+    }
+    .edit-form-buttons { display: flex; gap: 6px; margin-top: 4px; }
     /* --- UX increment 1 (fathom-ux-workspace T1): the pending-proposal ghosts.
        DOM-only overlay over the canvas (the renderer contract is untouched):
        each pending ledger proposal is a dashed amber ghost (--proposal-pending,
@@ -319,8 +348,8 @@
         </button>
         <span class="pb-sep" aria-hidden="true"></span>
         <input id="pb-input" type="text" class="pb-input fg-focus" autocomplete="off" disabled
-               placeholder="Prompt para el agente — ⏎ propone un conjunto de candidatas"
-               aria-label="Prompt para el agente (Enter propone candidatas)">
+               placeholder="Prompt — «tipo: etiqueta» propone candidatas (⏎)"
+               aria-label="Prompt para el agente (Enter propone candidatas; el prefijo tipo: elige el semantic_type)">
         <span id="pb-scope" class="chip">sin alcance</span>
         <button id="pb-send" type="button" class="pb-send" disabled aria-label="Proponer la variante candidata (⏎)">
           <svg viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 8.5 L14 3 L10.5 14.5 L8.5 9.5 Z"/></svg>
