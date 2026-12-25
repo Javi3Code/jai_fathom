@@ -21,7 +21,8 @@
     }
   },
   "bin": {
-    "fathom-mcp": "./dist/mcp/server.js"
+    "fathom-mcp": "./dist/mcp/server.js",
+    "fathom-mcp-discovery": "./dist/mcp/discovery-server.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

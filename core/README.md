@@ -2026,6 +2026,44 @@ Three error shapes, by origin:
 
 Discovery document: [`agent-card.json`](./agent-card.json) (A2A-style Agent Card).
 
+## Discovery surface
+
+The package ships a second stdio MCP server (`bin`: `fathom-mcp-discovery` →
+`dist/mcp/discovery-server.js`) — a **discovery proxy** over the frozen
+41-tool surface (`odd/tasks/fathom-discovery-surface.md`, option 2 of the
+surface discussion). Instead of mounting all 41 tools in the agent context,
+mount this tiny surface and load tool schemas on demand:
+
+- **`fathom_discover`** `{ query? }` — returns matching tools (name,
+  description, `inputSchema`); an absent or empty query lists all 41.
+- **`fathom_invoke`** `{ tool, args }` — executes a tool by name and returns
+  the real server's result verbatim.
+- **`fathom_tools`** — the full list, cheap (the same payload `fathom_discover`
+  returns with no query).
+
+**Why parity is structural.** The discovery server does not re-implement the
+surface: it hosts the real fathom MCP server internally (created with
+`createFathomMcpServer`, connected to an SDK in-memory client) and
+`fathom_invoke` is exactly `client.callTool(name, args)`. No tool routing, zod
+schema or validation is duplicated, so every result, typed domain error and
+SDK validation envelope (`-32602`) the real server produces is forwarded
+exactly as the real server produces it — the frozen 41-tool contract
+(`core/mcp/server.ts`, `agent-card.json`) is untouched by the discovery
+surface. Run it after `pnpm build`:
+
+```bash
+cd core && pnpm build
+FATHOM_SCENES_DIR=./scenes node dist/mcp/discovery-server.js   # or: fathom-mcp-discovery
+```
+
+**When to use it over the full surface.** Agent context cost: 41 tool schemas
+mounted constantly is a large standing tax on every turn of every session.
+The discovery surface costs 3 tools; an agent calls `fathom_discover` to fetch
+the schemas it needs and `fathom_invoke` to execute them. Use the full surface
+(`fathom-mcp`) when the host can afford the schemas or when tools must be
+discoverable without a discovery round-trip; use the discovery surface when
+context budget matters or the surface may grow.
+
 ## Out of scope (explicit, v0.3–v0.4)
 
 - Key uniqueness per lineage across spaces (OQ-03) and the remaining open questions.
