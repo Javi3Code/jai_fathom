@@ -811,6 +811,15 @@ non-object payloads report `invalid_payload`.
 **Scene store** — `sceneFilePath(scenesDir, spaceId)`, `saveScene(scenesDir, scene)`,
 `getScene(scenesDir, spaceId)`, `updateScene(scenesDir, spaceId, mutate)`.
 
+**Element content read (additive)** — `getElementContent(scenesDir, spaceId, elementId)` →
+`SemanticElement`: reads ONE element's content by id without a whole-scene dump (the
+context-dimension read; also exposed as the discovery tool `fathom_element`). Read-only:
+the scene is loaded through `getScene` (stored legacy scenes upgrade on read) and the
+returned element is a copy — mutating it never touches the stored scene. The element-id
+grammar is validated **before any filesystem access** (invalid → `invalid_input`); a
+missing space → `scene_not_found` (the `getScene` store convention); a missing living
+element → `unknown_element`.
+
 **Typed relations (v0.8 T2)** — `addRelation(scene, input)` (pure builder: validates the
 `rel:<slug>` grammar (`RELATION_TYPE_PATTERN`) and the living endpoints, generates
 `relrec:<uuid>` ids, returns a new scene with the record appended to
@@ -1033,6 +1042,29 @@ duplicate `version_id` throws `duplicate_version_id`; **v0.4**: the resulting bo
 (`assertBoardIntegrity`) before returning — a pre-existing dangling entry surfaces as a typed
 integrity error, and whether the batch exists is the caller's responsibility),
 `consolidate(scenesDir, input)` → `{ board, parentScene, decision }` (file-level applier).
+
+**Version snapshot store and retention (backlog sweep T1; retention)** —
+`VERSION_SNAPSHOT_FILE` (`"version-snapshots.json"`), `versionSnapshotsFilePath(scenesDir)`,
+`saveVersionSnapshot(scenesDir, input)` (upsert by version_id, validate before writing;
+**dedup**: when the incoming scene is deep-equal to the space's last snapshot the entry
+stores an additive `scene_ref { version_id }` instead of a duplicate scene copy — refs
+flatten to the content holder at write time and overwriting a referenced entry
+materializes its referrers, zero data loss), `getVersionSnapshot(scenesDir, versionId)`
+(resolves `scene_ref` chains to the content holder; a dangling or cyclic ref →
+`invalid_version_snapshot`), `recordRestoredVersion(board, input)` (pure) and
+`restoreVersion(scenesDir, input)` (the file-level human-actor applier behind
+`_version_restore`; see «Spaces, branches, versions and consolidation» above), and
+`compactVersionSnapshots(scenesDir, { keep_per_space?, actor })` — **explicit-only**
+compaction (never an automatic sweep on write): keeps the newest `keep_per_space`
+(integer 1..1000, default 100) snapshots per space plus protected entries (the
+current-latest version, recent `pre_restore_version` backups, chain heads, and every
+`scene_ref` target of a kept entry, transitively), removes the rest under the store lock
+and returns `{ removed, kept, total_before, total_after }` — removals are reported, never
+silent (`cmd:snapshots-compacted` recorded best-effort); validation runs before any
+filesystem access; a missing store reads as the empty result and is never created. A
+pruned version degrades through the existing typed `version_snapshot_unavailable`.
+Types: `SaveVersionSnapshotInput`, `RecordRestoredVersionInput`, `RestoreVersionInput`,
+`RestoreVersionResult`, `CompactVersionSnapshotsOptions`, `CompactVersionSnapshotsResult`.
 
 **Harness sessions (ADR 0011) and the question/answer channel (ADR 0014)** —
 `REDACTION_POLICY_NO_SECRETS` (`"no_secrets_inv_08"`), `addAdapter(board, input)`,
@@ -1740,7 +1772,9 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   — use `versionSnapshotsFilePath(scenesDir)` or `VERSION_SNAPSHOT_FILE` to compute it. A
   **separate document from board.json** (the same storage decision as the command log: the
   scene content a version recorded would bloat every locked board write). It holds
-  `{ schema_version, snapshots: [{ version_id, space_id, scene, captured_at }] }`, written
+  `{ schema_version, snapshots: [{ version_id, space_id, scene, captured_at }] }` — an
+  entry carries either its `scene` copy or an additive `scene_ref { version_id }` (the
+  dedup reference; refs resolve at read time), written
   and read through the same INV-13 discipline (`saveVersionSnapshot` / `getVersionSnapshot`,
   upsert by version_id, validate before writing). A **missing** store reads as no snapshots
   (`undefined`), never an error; a **corrupt** one surfaces `invalid_json` /
@@ -1780,12 +1814,17 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
 
 Honest growth characteristics of the persistent documents (no hidden retention):
 
-- **Version snapshots** (`version-snapshots.json`): the store is a **full scene
-  snapshot per recorded version** — every version record carries its own complete
-  scene copy, so the store grows monotonically with the number of recorded
-  versions. **Snapshot retention is future work**: there is no automatic
-  pruning/eviction today, and adding one is a contract decision (snapshots are
-  the recovery anchor of the restore flow — dropping one is never silent).
+- **Version snapshots** (`version-snapshots.json`): the store holds a **full scene
+  snapshot per recorded version**, bounded by two conservative mechanisms: **dedup** —
+  when a recorded version's scene is deep-equal to the space's last snapshot,
+  `saveVersionSnapshot` stores an additive `scene_ref { version_id }` instead of a
+  duplicate scene copy (refs resolve at read time; overwriting a referenced entry
+  materializes its referrers — zero data loss); and **explicit compaction** —
+  `compactVersionSnapshots` keeps the newest N per space plus protected entries
+  (current-latest, recent pre-restore backups, chain heads, ref-targets) and removes
+  the rest, reporting every removal. There is still **no automatic sweep on write**
+  (snapshots are the recovery anchor of the restore flow — dropping one is never
+  silent); a pruned version degrades through the typed `version_snapshot_unavailable`.
 - **Command log** (`command-log.json`): **append-only and monotonic** — no
   update/delete API exists. The only bounded retention is the **explicit**
   `_command_log_compact` (REM compaction, v0.9 T4): keep the last N entries plus
@@ -2076,6 +2115,16 @@ mount this tiny surface and load tool schemas on demand:
   the real server's result verbatim.
 - **`fathom_tools`** — the full list, cheap (the same payload `fathom_discover`
   returns with no query).
+- **`fathom_element`** `{ space_id, element_id }` — reads ONE element's content by id
+  (the additive context-dimension read, the library function `getElementContent` in
+  `core/src/elements.ts`): the token-cheap alternative to a whole-scene `_scene_get`
+  dump when the agent already holds the element id. Read-only; typed errors: invalid
+  element-id grammar → `invalid_input` (checked before any filesystem access), missing
+  space → `scene_not_found`, missing element → `unknown_element`. Unlike the other
+  three it is not a pass-through — it reads the scene directly through the library
+  function, and it is never a real-surface tool (the frozen 41-tool surface is
+  untouched; a test pins the discovery server at 4 tools and asserts `fathom_element`
+  is absent from the real surface).
 
 **Why parity is structural.** The discovery server does not re-implement the
 surface: it hosts the real fathom MCP server internally (created with
@@ -2094,7 +2143,7 @@ FATHOM_SCENES_DIR=./scenes node dist/mcp/discovery-server.js   # or: fathom-mcp-
 
 **When to use it over the full surface.** Agent context cost: 41 tool schemas
 mounted constantly is a large standing tax on every turn of every session.
-The discovery surface costs 3 tools; an agent calls `fathom_discover` to fetch
+The discovery surface costs 4 tools; an agent calls `fathom_discover` to fetch
 the schemas it needs and `fathom_invoke` to execute them. Use the full surface
 (`fathom-mcp`) when the host can afford the schemas or when tools must be
 discoverable without a discovery round-trip; use the discovery surface when
