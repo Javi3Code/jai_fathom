@@ -29,6 +29,8 @@ import {
   SCHEMA_VERSION,
   addElement,
   createScene,
+  decideProposal,
+  proposeAction,
   setVisual,
   validateScene,
 } from "../../src/index.js";
@@ -247,5 +249,83 @@ describe("schema validation: existence is enforced in code, not by the schema", 
         provenance: HUMAN,
       }),
     ).toThrow(FathomValidationError);
+  });
+});
+
+describe("decision_record.rejected_variants (lluvia delivery Gap 2: additive optional field within scene schema 0.6.0)", () => {
+  /**
+   * A decided candidate-set scene built through the public API: accepted with
+   * v2 selected, so the decision record carries rejected_variants [v1].
+   */
+  function decidedVariantScene(spaceId: string): Scene {
+    let scene = makeScene(spaceId);
+    scene = addNode(scene, "A1", "node one");
+    scene = proposeAction(scene, {
+      change_kind: "create",
+      target: "A2",
+      preview: "create with candidates",
+      origin: "agent:flow",
+      variants: [
+        {
+          variant_id: "v1",
+          label: "first candidate",
+          payload: {
+            category: "nodes",
+            input: { semantic_type: "concept", title: "candidate one", provenance: HUMAN, key: "A2" },
+          },
+        },
+        {
+          variant_id: "v2",
+          label: "second candidate",
+          payload: {
+            category: "nodes",
+            input: { semantic_type: "concept", title: "candidate two", provenance: HUMAN, key: "A2" },
+          },
+        },
+      ],
+    });
+    return decideProposal(scene, {
+      proposal_id: scene.semantic_layer.agent_actions[0].proposal_id,
+      outcome: "accepted",
+      actor: "operator",
+      selected_variant: "v2",
+    });
+  }
+
+  it("accepts a decision record carrying rejected_variants as ids+labels", () => {
+    const scene = decidedVariantScene("page:rejected-variants-schema");
+    expect(validateScene(scene).valid).toBe(true);
+    expect(scene.semantic_layer.agent_actions[0].decision?.rejected_variants).toEqual([
+      { variant_id: "v1", label: "first candidate" },
+    ]);
+  });
+
+  it("rejects malformed rejected_variants shapes (additionalProperties: false, required ids+labels)", () => {
+    const scene = decidedVariantScene("page:rejected-variants-schema-bad");
+    const cases: unknown[] = [
+      // entry missing label
+      [{ variant_id: "v1" }],
+      // entry carrying a payload (extra field)
+      [{ variant_id: "v1", label: "one", payload: { category: "nodes", input: {} } }],
+      // empty variant_id
+      [{ variant_id: "", label: "one" }],
+      // empty label
+      [{ variant_id: "v1", label: "" }],
+      // non-array
+      { variant_id: "v1" },
+      // entry that is not an object
+      ["v1"],
+    ];
+    for (const bad of cases) {
+      const mutated = structuredClone(scene);
+      (mutated.semantic_layer.agent_actions[0].decision as Record<string, unknown>).rejected_variants = bad;
+      const result = validateScene(mutated);
+      expect(result.valid, `shape ${JSON.stringify(bad)} must be rejected`).toBe(false);
+      expect(
+        result.errors.some((e) =>
+          e.path.startsWith("/semantic_layer/agent_actions/0/decision/rejected_variants"),
+        ),
+      ).toBe(true);
+    }
   });
 });

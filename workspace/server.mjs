@@ -32,6 +32,18 @@
  *                                 filename). A missing/corrupt board never
  *                                 crashes the listing — it degrades to the
  *                                 file listing or an empty list.
+ *   GET /api/proposals         -> ?space_id=… lists the bridge ledger entries
+ *                                 for that space (proposal_id, state, preview,
+ *                                 payload, variants — the records the write
+ *                                 path already holds). READ-ONLY: a pure
+ *                                 listing of the in-memory ledger, no scene
+ *                                 read, no write; the scene file stays
+ *                                 byte-identical (ADR 0005). 400
+ *                                 invalid_input for a missing/bad space_id;
+ *                                 an unknown space lists empty (the ledger is
+ *                                 the only record). Decisions still flow
+ *                                 exclusively through POST /api/proposals/:id/
+ *                                 decide.
  *   GET /api/scenes/:id        -> the validated, upgrade-on-read scene JSON
  *                                 via the core getScene. Typed error -> JSON
  *                                 error body: 404 scene_not_found, 400
@@ -47,19 +59,28 @@
  *                                 web-components script (/ui/components.js)
  *                                 from the repo's ui/ directory.
  *   POST /api/proposals        -> { space_id, actor, change_kind, payload?,
- *                                 preview? } creates a PENDING proposal via
- *                                 the core proposeAction (record-only) and
- *                                 records it in the bridge ledger; returns
- *                                 201 { proposal_id, status: "pending" }.
- *                                 400 invalid_input (bad body / empty actor /
- *                                 bad change_kind), 404 scene_not_found
+ *                                 preview?, variants? } creates a PENDING
+ *                                 proposal via the core proposeAction
+ *                                 (record-only) and records it in the bridge
+ *                                 ledger; returns 201 { proposal_id, status:
+ *                                 "pending" }. `variants` is the optional
+ *                                 candidate set (2..5 entries, the core's
+ *                                 grammar — UX increment 2): the proposal
+ *                                 carries the candidate set and a decision
+ *                                 must select one. 400 invalid_input (bad
+ *                                 body / empty actor / bad change_kind /
+ *                                 bad variants), 404 scene_not_found
  *                                 (unknown space). Never writes the scene.
- *   POST /api/proposals/:id/decide -> { outcome, actor } records the human
- *                                 decision (accepted|modified|rejected) via
- *                                 the core decideProposal and returns the
- *                                 decided proposal; 404 not_found (unknown
- *                                 proposal id), 400 invalid_input (bad
- *                                 outcome / missing actor), 409
+ *   POST /api/proposals/:id/decide -> { outcome, actor, selected_variant?,
+ *                                 patch? } records the human decision
+ *                                 (accepted|modified|rejected) via the core
+ *                                 decideProposal and returns the decided
+ *                                 proposal; 404 not_found (unknown proposal
+ *                                 id), 400 invalid_input (bad outcome /
+ *                                 missing actor / bad selected_variant —
+ *                                 unknown variant id on a candidate-set
+ *                                 proposal / missing selected_variant on a
+ *                                 candidate-set decision / bad patch), 409
  *                                 already_decided. Never writes the scene.
  *
  * Bind: 127.0.0.1 only. Port: FATHOM_WORKSPACE_PORT (default 4173).
@@ -317,6 +338,15 @@ function handlePropose(res, scenesDir, core, ledger, body) {
     sendError(res, 400, "invalid_input", "payload must be an object");
     return;
   }
+  // UX increment 2 (candidate sets): the optional `variants` candidate set is
+  // forwarded to the core proposeAction, which owns its grammar (2..5 entries,
+  // unique variant_ids, per-entry payload validation — every failure is a
+  // typed FathomError mapped to 400 invalid_input below). The bridge never
+  // re-implements the candidate-set validation.
+  if (body.variants !== undefined && !Array.isArray(body.variants)) {
+    sendError(res, 400, "invalid_input", "variants must be an array of candidate entries");
+    return;
+  }
 
   let scene;
   try {
@@ -334,6 +364,7 @@ function handlePropose(res, scenesDir, core, ledger, body) {
       preview,
       origin: actor,
       ...(body.payload !== undefined ? { payload: body.payload } : {}),
+      ...(body.variants !== undefined ? { variants: body.variants } : {}),
     });
   } catch (error) {
     if (error instanceof core.FathomError) {
@@ -364,7 +395,10 @@ function handlePropose(res, scenesDir, core, ledger, body) {
 
 /**
  * POST /api/proposals/:id/decide (ADR 0005 / S2): record a human decision on
- * a pending proposal through the core decideProposal. The decision is
+ * a pending proposal through the core decideProposal. The decision may carry
+ * `selected_variant` (UX increment 2 candidate sets: the candidate whose
+ * payload is applied; required for accepted/modified on a proposal with
+ * variants) and `patch` (for a modified decision). The decision is
  * recorded in the bridge ledger and the decided proposal is returned; the
  * scene is read through the core getScene but NEVER written — applying an
  * accepted change to the scene is out of scope for the bridge write path
@@ -418,13 +452,52 @@ function handleDecide(res, scenesDir, core, ledger, rawId, body) {
         },
       };
 
+  // UX increment 2 (candidate sets + modify): the decision may carry
+  // `selected_variant` (the candidate whose payload is applied — REQUIRED for
+  // accepted/modified on a proposal with variants, the core's rule) and
+  // `patch` (for a modified decision, merged over the proposal payload patch).
+  // The bridge validates the shapes and the selected_variant against the
+  // proposal's variant ids BEFORE calling the core; the core stays the
+  // authority (its typed invalid_variant/invalid_input failures map to 400
+  // invalid_input below).
+  const decision = {
+    proposal_id: proposalId,
+    outcome: body.outcome,
+    actor: body.actor,
+  };
+  if (body.selected_variant !== undefined) {
+    if (typeof body.selected_variant !== "string" || body.selected_variant.trim() === "") {
+      sendError(res, 400, "invalid_input", "selected_variant must be a non-empty string");
+      return;
+    }
+    const variants = entry.record.variants;
+    if (
+      variants !== undefined &&
+      !variants.some((variant) => variant.variant_id === body.selected_variant)
+    ) {
+      sendError(
+        res,
+        400,
+        "invalid_input",
+        `unknown selected_variant '${body.selected_variant}' (expected one of ${variants
+          .map((variant) => variant.variant_id)
+          .join(", ")})`,
+      );
+      return;
+    }
+    decision.selected_variant = body.selected_variant;
+  }
+  if (body.patch !== undefined) {
+    if (body.patch === null || typeof body.patch !== "object" || Array.isArray(body.patch)) {
+      sendError(res, 400, "invalid_input", "patch must be an object");
+      return;
+    }
+    decision.patch = body.patch;
+  }
+
   let decidedScene;
   try {
-    decidedScene = core.decideProposal(working, {
-      proposal_id: proposalId,
-      outcome: body.outcome,
-      actor: body.actor,
-    });
+    decidedScene = core.decideProposal(working, decision);
   } catch (error) {
     if (error instanceof core.FathomError) {
       if (error.code === "unknown_proposal") {
@@ -459,6 +532,50 @@ function handleDecide(res, scenesDir, core, ledger, rawId, body) {
   }
   ledger.set(proposalId, { ...entry, record: decided });
   sendJson(res, 200, decided);
+}
+
+// --- /api/proposals (read-only ledger listing, UX increment 1) -------------------
+
+/**
+ * GET /api/proposals?space_id=… (ADR 0005, fathom-ux-workspace T1): the
+ * READ-ONLY listing of the bridge proposal ledger for one space, so the
+ * viewer can render pending proposals as ghosts on the canvas. A pure listing
+ * of the in-memory records the write path already holds — no scene read, no
+ * write, the scene file stays byte-identical. The space_id query parameter is
+ * grammar-checked against the single-source SPACE_ID_PATTERN (400
+ * invalid_input); an unknown space simply has no ledger entries (empty list).
+ * Decisions never flow through this route: they stay exclusive to POST
+ * /api/proposals/:id/decide.
+ */
+function handleProposalList(res, core, ledger, searchParams) {
+  const spaceId = searchParams.get("space_id");
+  if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
+    sendError(
+      res,
+      400,
+      "invalid_input",
+      `invalid space_id '${String(spaceId)}' (expected page:<slug> or xspace:<slug>)`,
+    );
+    return;
+  }
+  // Insertion order (the ledger Map preserves it): deterministic listing.
+  const proposals = [];
+  for (const entry of ledger.values()) {
+    if (entry.space_id !== spaceId) continue;
+    const record = entry.record;
+    proposals.push({
+      proposal_id: record.proposal_id,
+      state: record.state,
+      change_kind: record.change_kind,
+      target: record.target,
+      preview: record.preview,
+      origin: record.origin,
+      created_at: record.created_at,
+      ...(record.payload !== undefined ? { payload: record.payload } : {}),
+      ...(record.variants !== undefined ? { variants: record.variants } : {}),
+    });
+  }
+  sendJson(res, 200, { space_id: spaceId, proposals });
 }
 
 // --- /api/spaces ----------------------------------------------------------------
@@ -761,6 +878,12 @@ export function createServer({ scenesDir, core }) {
     }
     if (pathname === "/api/spaces") {
       handleSpaces(res, scenesDir, core);
+      return;
+    }
+    if (pathname === "/api/proposals") {
+      // READ-ONLY ledger listing (ADR 0005): the viewer's ghost overlays read
+      // the pending proposals through here; decisions stay POST-only.
+      handleProposalList(res, core, proposalLedger, url.searchParams);
       return;
     }
     if (pathname.startsWith("/api/scenes/")) {

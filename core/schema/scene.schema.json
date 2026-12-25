@@ -360,7 +360,7 @@
       }
     },
     "decision_record": {
-      "description": "Human decision resolving a proposal (ADR 0005): only an actor drives terminal states. v0.3 (ADR 0014): accepted/modified decisions on candidate-set proposals record the selected variant.",
+      "description": "Human decision resolving a proposal (ADR 0005): only an actor drives terminal states. v0.3 (ADR 0014): accepted/modified decisions on candidate-set proposals record the selected variant; the additive rejected_variants records the considered-but-rejected candidates (ids+labels only).",
       "type": "object",
       "additionalProperties": false,
       "required": ["decision_id", "proposal_id", "outcome", "actor", "timestamp"],
@@ -371,7 +371,20 @@
         "actor": { "$ref": "#/$defs/non_empty_string" },
         "timestamp": { "$ref": "#/$defs/date_time" },
         "rationale": { "type": "string" },
-        "selected_variant": { "$ref": "#/$defs/non_empty_string" }
+        "selected_variant": { "$ref": "#/$defs/non_empty_string" },
+        "rejected_variants": {
+          "description": "Lluvia delivery (additive optional field, still 0.6.0): the considered-but-rejected candidates of a selected-variant decision, ids+labels only (the applied payload travels on the action); absence = pre-field state, no backfill.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["variant_id", "label"],
+            "properties": {
+              "variant_id": { "$ref": "#/$defs/non_empty_string" },
+              "label": { "$ref": "#/$defs/non_empty_string" }
+            }
+          }
+        }
       }
     },
     "agent_action": {

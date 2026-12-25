@@ -939,3 +939,126 @@ describe("proposalFromComment (ADR 0014): comment -> pending proposal", () => {
     expect(getScene(scenesDir, "page:comment-store").semantic_layer.agent_actions).toHaveLength(0);
   });
 });
+
+describe("rejected_variants on the decision record (lluvia delivery Gap 2: additive within scene schema 0.6.0)", () => {
+  function twoVariants(): { variant_id: string; label: string; payload: Scene["semantic_layer"]["agent_actions"][number]["payload"] }[] {
+    return [
+      {
+        variant_id: "v1",
+        label: "first candidate",
+        payload: {
+          category: "nodes",
+          input: { semantic_type: "concept", title: "candidate one", provenance: HUMAN, key: "A1" },
+        },
+      },
+      {
+        variant_id: "v2",
+        label: "second candidate",
+        payload: {
+          category: "nodes",
+          input: { semantic_type: "concept", title: "candidate two", provenance: HUMAN, key: "A2" },
+        },
+      },
+    ];
+  }
+
+  function proposedScene(spaceId: string): Scene {
+    return proposeAction(baseScene(spaceId), {
+      change_kind: "create",
+      target: "A2",
+      preview: "create with candidates",
+      origin: "agent:flow",
+      variants: twoVariants(),
+    });
+  }
+
+  it("accepted records the considered-but-rejected candidates as ids+labels only", () => {
+    const scene = proposedScene("page:rejected-variants-accepted");
+    const proposalId = scene.semantic_layer.agent_actions[0].proposal_id;
+
+    const decided = decideProposal(scene, {
+      proposal_id: proposalId,
+      outcome: "accepted",
+      actor: "operator",
+      selected_variant: "v2",
+    });
+    const action = decided.semantic_layer.agent_actions[0];
+    // The decision record carries the considered-but-rejected set: the
+    // non-selected candidates as ids+labels ONLY (the applied payload already
+    // travels on the action; full candidate payloads would bloat every
+    // decided scene).
+    expect(action.decision?.rejected_variants).toEqual([
+      { variant_id: "v1", label: "first candidate" },
+    ]);
+    expect(Object.keys(action.decision!.rejected_variants![0]).sort()).toEqual(["label", "variant_id"]);
+    // The whole decision record never travels a candidate payload.
+    expect(JSON.stringify(action.decision)).not.toContain("payload");
+    expect(JSON.stringify(action.decision)).not.toContain("candidate one");
+    // The pinned discard behavior stays: the candidate set is gone and the
+    // selected variant is recorded as before.
+    expect(action).not.toHaveProperty("variants");
+    expect(action.decision?.selected_variant).toBe("v2");
+    expect(validateScene(decided).valid).toBe(true);
+  });
+
+  it("modified records rejected_variants the same way", () => {
+    const scene = baseScene("page:rejected-variants-modified");
+    const nodeId = nodeIdByKey(scene, "A1");
+    const withVariants = proposeAction(scene, {
+      change_kind: "modify",
+      target: "A1",
+      preview: "rename with candidates",
+      origin: "agent:flow",
+      variants: [
+        { variant_id: "v1", label: "one", payload: { element_id: nodeId, patch: { title: "one" } } },
+        { variant_id: "v2", label: "two", payload: { element_id: nodeId, patch: { title: "two" } } },
+      ],
+    });
+    const decided = decideProposal(withVariants, {
+      proposal_id: withVariants.semantic_layer.agent_actions[0].proposal_id,
+      outcome: "modified",
+      actor: "operator",
+      selected_variant: "v1",
+      patch: { semantic_type: "task" },
+    });
+    const action = decided.semantic_layer.agent_actions[0];
+    expect(action.decision?.rejected_variants).toEqual([{ variant_id: "v2", label: "two" }]);
+    // The pinned discard behavior stays.
+    expect(action).not.toHaveProperty("variants");
+    expect(validateScene(decided).valid).toBe(true);
+  });
+
+  it("rejected records no rejected_variants and no selected_variant", () => {
+    const scene = proposedScene("page:rejected-variants-rejected");
+    const rejected = decideProposal(scene, {
+      proposal_id: scene.semantic_layer.agent_actions[0].proposal_id,
+      outcome: "rejected",
+      actor: "operator",
+    });
+    const action = rejected.semantic_layer.agent_actions[0];
+    expect(action.decision).not.toHaveProperty("rejected_variants");
+    expect(action.decision).not.toHaveProperty("selected_variant");
+    // The candidate set survives a rejection untouched.
+    expect(action.variants).toHaveLength(2);
+    expect(validateScene(rejected).valid).toBe(true);
+  });
+
+  it("a decision without variants records no rejected_variants", () => {
+    const scene = baseScene("page:rejected-variants-none");
+    const nodeId = nodeIdByKey(scene, "A1");
+    const plain = proposeAction(scene, {
+      change_kind: "modify",
+      target: "A1",
+      preview: "plain",
+      origin: "agent:flow",
+      payload: { element_id: nodeId, patch: { title: "plain" } },
+    });
+    const decided = decideProposal(plain, {
+      proposal_id: plain.semantic_layer.agent_actions[0].proposal_id,
+      outcome: "accepted",
+      actor: "operator",
+    });
+    expect(decided.semantic_layer.agent_actions[0].decision).not.toHaveProperty("rejected_variants");
+    expect(validateScene(decided).valid).toBe(true);
+  });
+});

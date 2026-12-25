@@ -222,6 +222,15 @@ export interface DecisionRecord {
    * the variant_id that was selected and applied.
    */
   selected_variant?: string;
+  /**
+   * Lluvia delivery (Gap 2, additive optional field within scene schema
+   * 0.6.0): the considered-but-rejected candidates of a selected-variant
+   * decision, as ids+labels only — the applied payload already travels on the
+   * action and full candidate payloads would bloat every decided scene.
+   * Absence = the decision predates the field or carried no selected variant
+   * (no backfill, no upgrade-on-read; the v0.10 `prompt` precedent).
+   */
+  rejected_variants?: { variant_id: string; label: string }[];
 }
 
 export interface ProposalPayloadCreate {
@@ -1174,6 +1183,20 @@ export interface SessionVariantRequest {
   count: number;
   /** ISO date-time the request was registered. */
   requested_at: string;
+  /**
+   * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the
+   * additive OPTIONAL ledger of the `prp:` proposal ids this request
+   * DELIVERED — stamped best-effort by the `_scene_propose` handler when the
+   * proposal's origin matches the session (the documented origin-matching
+   * convention lives in core/mcp/server.ts). Deduped and bounded at
+   * VARIANTS_COUNT_MAX (8) entries, most-recent-wins at the cap (the
+   * trimAgentContexts convention). Absence = nothing delivered yet (or the
+   * request predates the field — no backfill, the v0.10 `prompt` precedent).
+   * Additive board field within board schema 0.3.0 (S3): requests without
+   * the field stay valid — no version bump, no upgrade step (the
+   * steer_queue/variant_request precedent).
+   */
+  proposal_ids?: string[];
 }
 
 /**

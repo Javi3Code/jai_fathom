@@ -34,8 +34,13 @@ pure functions, manage the board, persist them through the atomic locked stores,
 expose them over MCP for external agents (see the Agent Card, `agent-card.json`).
 
 **Platform support.** The core store/lock is developed and CI-tested on Linux and
-macOS. Windows is not yet supported for the lock-based store: the rename/rmdir-based
-userspace lock is not yet portable, pending a portability pass.
+macOS, and Windows is supported for the lock-based store: the rename/rmdir-based
+userspace lock is hardened against Windows transient errors (bounded EPERM/EBUSY/EACCES
+retries, delete-pending `mkdir` handling, and the v0.20 trash sweep), pinned by
+`core/test/contract/v020-lock-stress.test.ts`. CI collects Windows evidence through a
+non-blocking `windows-latest` job (`continue-on-error: true`, signal-only) pending full
+portability validation; until that validation completes, Windows is not a gating CI
+signal.
 
 **External developer guide.** Integration examples (MCP deployment, library usage),
 the agent-creation tutorial, the extension guide, contract migrations and the
@@ -1678,7 +1683,9 @@ are **additive optional** fields — v0.8 T3/T4, v0.9 T2 and v0.9 T4, S3: stored
 **VIAJA (included)** — semantic identity of each selected element (category, semantic
 type, title, key), relations (edges touching the selection, with their relation type),
 containers holding the selection, referenced Documents/Media (as immediate context
-references), comments anchored to the selection, and — for exploration spaces — the
+references), comments anchored to the selection (bodies travel scrubbed **and
+capped** — `CONTEXT_COMMENT_BODY_MAX` code points with the `…[truncated]` marker,
+see «Memory & storage growth»), and — for exploration spaces — the
 parent lineage elements it derives from (`derivation_origin`).
 
 **NO VIAJA (excluded tokens, recorded in `agent_context.excluded`)** — exactly:
@@ -1768,6 +1775,58 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   non-integral stored scene — `getScene` inside the lock throws before any mutate runs.
 - Reads upgrade: `getScene` lifts a stored `0.1.0`, `0.2.0`, `0.3.0`, `0.4.0` or `0.5.0`
   scene to `0.6.0` on read; writes always store `0.6.0`.
+
+### Memory & storage growth
+
+Honest growth characteristics of the persistent documents (no hidden retention):
+
+- **Version snapshots** (`version-snapshots.json`): the store is a **full scene
+  snapshot per recorded version** — every version record carries its own complete
+  scene copy, so the store grows monotonically with the number of recorded
+  versions. **Snapshot retention is future work**: there is no automatic
+  pruning/eviction today, and adding one is a contract decision (snapshots are
+  the recovery anchor of the restore flow — dropping one is never silent).
+- **Command log** (`command-log.json`): **append-only and monotonic** — no
+  update/delete API exists. The only bounded retention is the **explicit**
+  `_command_log_compact` (REM compaction, v0.9 T4): keep the last N entries plus
+  every provenance anchor (crystallization evidence / command-sourced traces);
+  never an automatic sweep on write.
+- **Agent contexts** (`board.json` `agent_contexts[]`): **capped** — the board
+  keeps at most `AGENT_CONTEXTS_MAX` (**200**) contexts, the most recent ones
+  (`core/src/sessions.ts`), so board writes and `_board_get` never bloat
+  unboundedly. A context referenced by a work session is **never** dropped (board
+  integrity: a session's `context_id` must resolve), so a board with many
+  sessions may hold slightly more than the cap. The just-recorded context is
+  always the newest entry and always survives; the cap trims, it never rejects
+  (no error path, no schema change).
+- **Comment bodies in built contexts**: a comment body copied into an agent
+  context is capped at `CONTEXT_COMMENT_BODY_MAX` (**2000** code points) and
+  truncated with the explicit `…[truncated]` marker — one huge comment can never
+  blow up a context. The full body stays in the scene file, untouched; the cap
+  is internal to the context builder (no surface change).
+
+### Recovery under failure
+
+`restoreVersion` writes in a fixed order — validate everything first, persist the
+pre-restore backup snapshot, persist the restored version's own snapshot, commit
+BOTH version records in ONE `updateBoard`, and ONLY THEN write the live scene
+(`saveScene` last). The live scene is never overwritten before the snapshots and
+the board commit succeed, so every failure point leaves an identifiable, recoverable
+state:
+
+- **Snapshot-persistence failure** (before the board commit): the live scene and
+  the board are byte-identical; a snapshot already written is an orphan (no board
+  record) that is never read by a version lookup — harmless.
+- **Board-commit failure**: same — the live scene is byte-identical and both
+  snapshots are orphaned but harmless.
+- **Scene-write failure** (after the board commit): the board already records the
+  new version and the `pre_restore_version` backup, while the live scene still
+  holds the pre-restore content.
+
+Because the `pre_restore_version` backup carries its own snapshot, every state is
+recoverable without information loss: restore the backup (or re-run the restore).
+The fault-injection suite
+(`core/test/contract/v024-restore-fault-injection.test.ts`) pins these semantics.
 
 ## MCP server
 
@@ -2002,6 +2061,44 @@ Three error shapes, by origin:
    (e.g. `scene_not_found: scene not found for space '...'`, `board_not_found: ...`).
 
 Discovery document: [`agent-card.json`](./agent-card.json) (A2A-style Agent Card).
+
+## Discovery surface
+
+The package ships a second stdio MCP server (`bin`: `fathom-mcp-discovery` →
+`dist/mcp/discovery-server.js`) — a **discovery proxy** over the frozen
+41-tool surface (`odd/tasks/fathom-discovery-surface.md`, option 2 of the
+surface discussion). Instead of mounting all 41 tools in the agent context,
+mount this tiny surface and load tool schemas on demand:
+
+- **`fathom_discover`** `{ query? }` — returns matching tools (name,
+  description, `inputSchema`); an absent or empty query lists all 41.
+- **`fathom_invoke`** `{ tool, args }` — executes a tool by name and returns
+  the real server's result verbatim.
+- **`fathom_tools`** — the full list, cheap (the same payload `fathom_discover`
+  returns with no query).
+
+**Why parity is structural.** The discovery server does not re-implement the
+surface: it hosts the real fathom MCP server internally (created with
+`createFathomMcpServer`, connected to an SDK in-memory client) and
+`fathom_invoke` is exactly `client.callTool(name, args)`. No tool routing, zod
+schema or validation is duplicated, so every result, typed domain error and
+SDK validation envelope (`-32602`) the real server produces is forwarded
+exactly as the real server produces it — the frozen 41-tool contract
+(`core/mcp/server.ts`, `agent-card.json`) is untouched by the discovery
+surface. Run it after `pnpm build`:
+
+```bash
+cd core && pnpm build
+FATHOM_SCENES_DIR=./scenes node dist/mcp/discovery-server.js   # or: fathom-mcp-discovery
+```
+
+**When to use it over the full surface.** Agent context cost: 41 tool schemas
+mounted constantly is a large standing tax on every turn of every session.
+The discovery surface costs 3 tools; an agent calls `fathom_discover` to fetch
+the schemas it needs and `fathom_invoke` to execute them. Use the full surface
+(`fathom-mcp`) when the host can afford the schemas or when tools must be
+discoverable without a discovery round-trip; use the discovery surface when
+context budget matters or the surface may grow.
 
 ## Out of scope (explicit, v0.3–v0.4)
 

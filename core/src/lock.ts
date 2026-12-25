@@ -29,7 +29,15 @@
  *   no longer current) aborts.
  * - RENEWAL: `renewLockSync`/`renewLock` (heartbeat) extend `expires` for a
  *   live holder — long operations renew so they are not stolen. Renewal by a
- *   non-owner throws `lock_lost` and leaves the holder's lease untouched.
+ *   non-owner throws `lock_lost` and leaves the holder's lease untouched. A
+ *   steal landing between the renewal's ownership check and its owner-record
+ *   write is caught by a fencing re-check right before the write (a NARROWED
+ *   window: a steal between the re-check and the write is still possible —
+ *   only OS-level atomic fencing closes it fully, see the residual-risk
+ *   note). A transient owner-record write failure (EPERM/EBUSY/EACCES —
+ *   Windows) is retried with the bounded release treatment; a persistent one
+ *   throws the typed `lock_error` — never a raw fs error, never a silently
+ *   dead heartbeat.
  * - OWNERSHIP-CHECKED RELEASE: `releaseLockSync`/`releaseLock` read
  *   `owner.json` and remove the lock ONLY when the owner token matches; a
  *   stale owner's release leaves the live holder's lock untouched (the key
@@ -579,6 +587,14 @@ export async function acquireLock(lockPath: string): Promise<LockLease> {
  * Heartbeat (sync): extend `expires` for a live holder so long operations are
  * not stolen. Throws the typed `lock_lost` error when the lease is gone or
  * belongs to another owner — the caller's lock was lost; it must not write.
+ * A fencing re-check right before the owner-record write also catches a steal
+ * landing between the ownership check and the write (a NARROWED window — see
+ * the inline note and the residual-risk header). A persistent owner-record
+ * write failure throws the typed `lock_error` — never a raw fs error (the
+ * module's discipline): a transient EPERM/EBUSY/EACCES is retried with the
+ * bounded release treatment first, so a Windows transient failure never
+ * surfaces raw and never silently kills `startLeaseHeartbeat` (which would
+ * let the lease expire and the live operation abort later with `lock_lost`).
  */
 export function renewLockSync(lockPath: string, lease: LockLease): void {
   const current = readLease(lockPath);
@@ -594,8 +610,41 @@ export function renewLockSync(lockPath: string, lease: LockLease): void {
       "lock_lost",
     );
   }
+  // FENCING RE-CHECK (deferred follow-up, user-authorized behavior change):
+  // the ownership check above and the owner-record write below are two
+  // separate steps — a steal landing between them let the stale owner
+  // resurrect its record over the new holder's. Re-verify the fencing
+  // sidecar right before the write (the same signal assertLockCurrent uses):
+  // a token ABOVE this holder's means the lock was re-acquired (the steal's
+  // acquire allocated a new token via nextFenceToken) — fail with the typed
+  // lock_lost instead of writing the stale record. A missing/damaged sidecar
+  // or a token BELOW the holder's is the R3-001 recoverable case (the owner
+  // record is the authority): never a staleness signal, so the renewal
+  // proceeds and the no-steal success path is unchanged.
+  // NARROWED, NOT CLOSED: this is still check-then-act — a steal landing
+  // between this re-check and the write is still possible and would need
+  // OS-level atomic fencing to fully close (see the residual-risk note).
+  const fence = readFenceTokenRaw(lockPath);
+  if (fence !== null && fence > lease.fencing) {
+    throw new FathomStoreError(
+      `cannot renew lock ${lockPath}: the lease was stolen and re-acquired (fencing ${fence} > ${lease.fencing})`,
+      "lock_lost",
+    );
+  }
   const expires = Date.now() + LOCK_STALE_MS;
-  atomicWriteFile(ownerFile(lockPath), JSON.stringify({ owner: lease.owner, fencing: lease.fencing, expires }));
+  // Bounded retry of the owner-record write (Windows resilience — see
+  // retryTransientSync): a transient EPERM/EBUSY/EACCES is retried instead
+  // of surfacing a raw fs error; a persistent failure keeps the typed
+  // lock_error below. POSIX first-attempt unchanged.
+  const writeError = retryTransientSync(() =>
+    atomicWriteFile(ownerFile(lockPath), JSON.stringify({ owner: lease.owner, fencing: lease.fencing, expires })),
+  );
+  if (writeError !== null) {
+    throw new FathomStoreError(
+      `cannot renew lock ${lockPath}: ${(writeError as Error).message}`,
+      "lock_error",
+    );
+  }
   lease.expires = expires;
 }
 

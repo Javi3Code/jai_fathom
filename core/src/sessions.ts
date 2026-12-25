@@ -85,6 +85,34 @@ const STEER_INSTRUCTION_MAX = 2000;
 const STEER_QUEUE_MAX = 100;
 
 /**
+ * Bound of the recorded agent contexts (memory hygiene, odd/tasks/
+ * fathom-memory-context-refinements.md T1): `board.agent_contexts` keeps at
+ * most AGENT_CONTEXTS_MAX contexts — the most recent ones — so board writes
+ * and `_board_get` never bloat unboundedly. Contexts referenced by a work
+ * session are NEVER dropped (board integrity: a session's `context_id` must
+ * resolve), so a board with many sessions may hold slightly more than the
+ * cap. The just-recorded context is always the newest entry and always
+ * survives. Internal board behavior: the cap trims, it never rejects — no
+ * schema, surface or error-code change.
+ */
+export const AGENT_CONTEXTS_MAX = 200;
+
+/**
+ * Bound of a comment body copied into a built agent context (memory hygiene,
+ * odd/tasks/fathom-memory-context-refinements.md T2): a body longer than
+ * CONTEXT_COMMENT_BODY_MAX code points is truncated to the cap and suffixed
+ * with the explicit marker `…[truncated]`, so one huge comment can never blow
+ * up the context. Counted in code points (the v0.5 convention; the scan is
+ * bounded, see truncateCodePoints) and applied AFTER secret redaction (the
+ * scrubbed form is what travels). Internal to the context builder: no schema,
+ * surface or error-code change — the full body stays in the scene file.
+ */
+export const CONTEXT_COMMENT_BODY_MAX = 2000;
+
+/** The explicit marker appended to a truncated comment body (T2). */
+const COMMENT_TRUNCATION_MARKER = "…[truncated]";
+
+/**
  * Bounds of the crazy-8s candidate-variant request (v0.6 T3,
  * odd/tasks/fathom-core-v0.6.md): `count` is an integer 2..8 (default 4) —
  * the `_scene_search`/`_session_question` limit convention. A violation
@@ -150,6 +178,40 @@ function redactSecrets(text: string): string {
     redacted = redacted.replace(pattern, "[redacted]");
   }
   return redacted;
+}
+
+/**
+ * Truncate `text` to at most `limit` code points — a BOUNDED scan (the v0.7b
+ * convention of codePointLength): it iterates UTF-16 code units, counts a
+ * surrogate pair as one code point and stops as soon as the count exceeds
+ * `limit`, never materializing the whole string and never splitting a
+ * surrogate pair. Reports whether truncation happened.
+ */
+function truncateCodePoints(text: string, limit: number): { text: string; truncated: boolean } {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1; // surrogate pair: one code point (a lone surrogate counts 1)
+      }
+    }
+    count += 1;
+    if (count > limit) return { text: text.slice(0, i), truncated: true };
+  }
+  return { text, truncated: false };
+}
+
+/**
+ * Cap one comment body for travel in a built context (T2): the scrubbed body
+ * is truncated to CONTEXT_COMMENT_BODY_MAX code points with the explicit
+ * `…[truncated]` marker when over the cap; a body at or below the cap travels
+ * untouched.
+ */
+function capCommentBody(scrubbed: string): string {
+  const { text, truncated } = truncateCodePoints(scrubbed, CONTEXT_COMMENT_BODY_MAX);
+  return truncated ? `${text}${COMMENT_TRUNCATION_MARKER}` : text;
 }
 
 /** What deliberately does NOT travel in an agent context (user-flows «Qué viaja y qué no»). */
@@ -330,8 +392,9 @@ function identityOf(element: {
  *
  * Guarantees: zero visual_layer data (no geometry, coordinates, styles,
  * pixels or viewport — INV-14), no unselected elements as entries, no scene
- * history and no secrets (INV-08). The returned context is a plain object;
- * nothing is written.
+ * history and no secrets (INV-08). Comment bodies travel scrubbed AND capped
+ * (CONTEXT_COMMENT_BODY_MAX code points, `…[truncated]` marker — T2 memory
+ * hygiene). The returned context is a plain object; nothing is written.
  */
 export function buildAgentContext(scene: Scene, input: BuildAgentContextInput): AgentContext {
   if (!input || typeof input !== "object") {
@@ -417,8 +480,10 @@ export function buildAgentContext(scene: Scene, input: BuildAgentContextInput): 
         comments.push({
           element_id: comment.id,
           ...(comment.key !== undefined ? { key: comment.key } : {}),
-          // Advisory fix (INV-08): comment bodies travel scrubbed.
-          ...(comment.body !== undefined ? { body: redactSecrets(comment.body) } : {}),
+          // Advisory fix (INV-08): comment bodies travel scrubbed; T2 memory
+          // hygiene: over-long bodies are truncated with an explicit marker so
+          // one huge comment cannot blow up the context.
+          ...(comment.body !== undefined ? { body: capCommentBody(redactSecrets(comment.body)) } : {}),
         });
       }
     }
@@ -564,11 +629,41 @@ function requireContextIncludedEntry(entry: unknown, index: number): void {
 }
 
 /**
+ * Trim `board.agent_contexts` to the most recent AGENT_CONTEXTS_MAX entries
+ * (T1 memory hygiene), never dropping a context referenced by a work session
+ * (board integrity requires every session's `context_id` to resolve). Mutates
+ * the given board in place — callers pass their own fresh clone (recordContext
+ * and openSession clone before pushing). The just-pushed context is the newest
+ * entry and always survives.
+ */
+function trimAgentContexts(board: Board): void {
+  if (board.agent_contexts.length <= AGENT_CONTEXTS_MAX) return;
+  const referenced = new Set(board.work_sessions.map((s) => s.context_id));
+  const retained: AgentContext[] = [];
+  let kept = 0;
+  // Walk newest-first: keep the most recent AGENT_CONTEXTS_MAX, plus every
+  // session-referenced context regardless of age (integrity).
+  for (let i = board.agent_contexts.length - 1; i >= 0; i -= 1) {
+    const context = board.agent_contexts[i];
+    if (kept < AGENT_CONTEXTS_MAX || referenced.has(context.context_id)) {
+      retained.push(context);
+      if (kept < AGENT_CONTEXTS_MAX) kept += 1;
+    }
+  }
+  board.agent_contexts = retained.reverse();
+}
+
+/**
  * Record a built agent context on the board (v0.4): validated append of an
  * agent_context to `board.agent_contexts`. Pure: returns a new board; the
  * context is cloned and the resulting board passes the board integrity check
  * (unique context id, the context's space exists on the board) before
  * returning. Used by the MCP `_context_build` instead of a manual push.
+ *
+ * T1 memory hygiene: after the append the board is trimmed to the most recent
+ * AGENT_CONTEXTS_MAX contexts (session-referenced contexts are never dropped),
+ * so the board document never bloats unboundedly; the just-recorded context is
+ * always kept.
  *
  * v0.5 advisory: the FULL shape is validated before any clone/append —
  * `context_id`/`space_id` non-empty strings, `scope_keys`/`included`/
@@ -607,6 +702,7 @@ export function recordContext(board: Board, context: AgentContext): Board {
   assertCloneableData(context, "context");
   const next = structuredClone(board);
   next.agent_contexts.push(structuredClone(context));
+  trimAgentContexts(next);
   assertBoardIntegrity(next);
   return next;
 }
@@ -701,6 +797,10 @@ export function openSession(board: Board, input: OpenSessionInput): OpenSessionR
   // aliases the board's session object, so mutating either cannot corrupt the
   // other.
   next.work_sessions.push(structuredClone(session));
+  // T1 memory hygiene: the same cap as recordContext (the new context is
+  // referenced by the new session and always survives; older unreferenced
+  // contexts are trimmed).
+  trimAgentContexts(next);
   return { board: next, session };
 }
 
@@ -1049,6 +1149,64 @@ export function requestSessionVariants(board: Board, input: RequestSessionVarian
   // a live directive for the session, not history.
   target.variant_request = { scope_keys: scopeKeys, count, requested_at: now };
   target.updated_at = now;
+  return next;
+}
+
+/**
+ * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): record
+ * that a session's variant_request DELIVERED the given proposals — appends
+ * the `prp:` ids to the additive `session.variant_request.proposal_ids`
+ * ledger (deduped, bounded at VARIANTS_COUNT_MAX (8) entries,
+ * most-recent-wins at the cap — the trimAgentContexts convention). Pure:
+ * returns a NEW board and never mutates its input.
+ *
+ * Best-effort semantics (the v0.9 T4 routine-ledger precedent): the ledger
+ * is a delivery record, never a gate — this mutator NEVER throws:
+ * - a missing session is a no-op (the board is returned unchanged);
+ * - a session without a variant_request is a no-op (nothing to link);
+ * - ids that are not non-empty strings are ignored, and ids already recorded
+ *   are never appended again (an all-duplicate delivery is a no-op too).
+ * The caller (`_scene_propose` via updateBoard) isolates ANY failure: the
+ * proposal commit is never failed or undone by the linkage.
+ *
+ * The session state is never changed by the linkage — the session keeps
+ * running while its deliveries are recorded.
+ */
+export function markVariantRequestDelivered(
+  board: Board,
+  sessionId: string,
+  proposalIds: string[],
+): Board {
+  const session = board.work_sessions.find((s) => s.session_id === sessionId);
+  if (!session || session.variant_request === undefined) {
+    // Best-effort no-op: missing session or no request — nothing to link.
+    return board;
+  }
+  const existing = session.variant_request.proposal_ids ?? [];
+  const seen = new Set(existing);
+  const additions: string[] = [];
+  for (const id of Array.isArray(proposalIds) ? proposalIds : []) {
+    // Defensive: the mutator never throws and never stores a malformed
+    // ledger entry (blank/non-string ids are ignored).
+    if (typeof id !== "string" || id.trim() === "") continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    additions.push(id);
+  }
+  if (additions.length === 0) {
+    // Nothing new to record — the board is unchanged (no-op, no clone).
+    return board;
+  }
+  const next = structuredClone(board);
+  const target = next.work_sessions.find((s) => s.session_id === sessionId)!;
+  const request = target.variant_request!;
+  const merged = [...(request.proposal_ids ?? []), ...additions];
+  // Bounded ledger: at most VARIANTS_COUNT_MAX (8) ids, most-recent-wins at
+  // the cap (the trimAgentContexts convention — the oldest deliveries fall
+  // off first).
+  request.proposal_ids =
+    merged.length > VARIANTS_COUNT_MAX ? merged.slice(-VARIANTS_COUNT_MAX) : merged;
+  target.updated_at = new Date().toISOString();
   return next;
 }
 

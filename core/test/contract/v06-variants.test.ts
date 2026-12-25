@@ -46,6 +46,10 @@ import {
   type Board,
   type WorkSession,
 } from "../../src/index.js";
+// Lluvia delivery (Gap 1): the delivery-ledger mutator is new in this task;
+// it is imported from the module directly (the v02-sessions.test.ts precedent)
+// because core/src/index.ts is outside this task's allowed edit surfaces.
+import { markVariantRequestDelivered } from "../../src/sessions.js";
 
 const ADAPTER = {
   adapter_id: "adp:v06-variants",
@@ -410,5 +414,171 @@ describe("variant_request on the board document (v0.6 S3 additive field)", () =>
     const emptyScope = JSON.parse(JSON.stringify(requested)) as Board;
     emptyScope.work_sessions[0].variant_request!.scope_keys = [];
     expect(validateBoard(emptyScope).valid).toBe(false);
+  });
+});
+
+/**
+ * Lluvia delivery (Gap 1, odd/tasks/fathom-lluvia-delivery.md T2): the
+ * variant_request delivery ledger — `markVariantRequestDelivered` appends the
+ * delivered `prp:` proposal ids to `session.variant_request.proposal_ids`
+ * (additive optional board field within board schema 0.3.0, no version bump).
+ * Best-effort semantics (the v0.9 T4 routine-ledger precedent): the mutator
+ * NEVER throws — a missing session and a session without a variant_request
+ * are no-ops. The ledger is deduped and bounded at VARIANTS_COUNT_MAX (8)
+ * entries, most-recent-wins at the cap.
+ */
+describe("markVariantRequestDelivered: the variant_request delivery ledger (lluvia Gap 1)", () => {
+  it("appends the delivered proposal ids to the request and keeps the board schema-valid", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    const next = markVariantRequestDelivered(requested, sessionId, ["prp:aaaa1111", "prp:bbbb2222"]);
+
+    const session = sessionOf(next, sessionId);
+    // NEW: the additive proposal_ids ledger records the delivered proposals.
+    expect(session.variant_request!.proposal_ids).toEqual(["prp:aaaa1111", "prp:bbbb2222"]);
+    // PRESERVE: the request record itself is untouched.
+    expect(session.variant_request!.scope_keys).toEqual(["A1"]);
+    expect(session.variant_request!.count).toBe(COUNT_DEFAULT);
+    expect(Number.isNaN(Date.parse(session.variant_request!.requested_at))).toBe(false);
+    // The board stays schema-valid with the additive field present.
+    expect(validateBoard(next).valid).toBe(true);
+  });
+
+  it("dedupes: an id already recorded is never appended twice", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    // Duplicates WITHIN one call collapse to one entry.
+    const once = markVariantRequestDelivered(requested, sessionId, ["prp:aaaa1111", "prp:aaaa1111"]);
+    expect(sessionOf(once, sessionId).variant_request!.proposal_ids).toEqual(["prp:aaaa1111"]);
+    // An id already recorded is not appended again; new ids append after.
+    const twice = markVariantRequestDelivered(once, sessionId, ["prp:aaaa1111", "prp:bbbb2222"]);
+    expect(sessionOf(twice, sessionId).variant_request!.proposal_ids).toEqual([
+      "prp:aaaa1111",
+      "prp:bbbb2222",
+    ]);
+    // Re-delivering the SAME id again is a no-op (the ledger is unchanged).
+    const again = markVariantRequestDelivered(twice, sessionId, ["prp:aaaa1111"]);
+    expect(sessionOf(again, sessionId).variant_request!.proposal_ids).toEqual([
+      "prp:aaaa1111",
+      "prp:bbbb2222",
+    ]);
+  });
+
+  it("stays bounded at 8 entries (VARIANTS_COUNT_MAX), most-recent-wins at the cap", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    const ids = Array.from({ length: COUNT_MAX }, (_, i) => `prp:p${i + 1}`);
+    const full = markVariantRequestDelivered(requested, sessionId, ids);
+    expect(sessionOf(full, sessionId).variant_request!.proposal_ids).toHaveLength(COUNT_MAX);
+    expect(sessionOf(full, sessionId).variant_request!.proposal_ids).toEqual(ids);
+    // Two more deliveries: the ledger stays at 8 and the most recent win.
+    const over = markVariantRequestDelivered(full, sessionId, ["prp:p9", "prp:p10"]);
+    const ledger = sessionOf(over, sessionId).variant_request!.proposal_ids!;
+    expect(ledger).toHaveLength(COUNT_MAX);
+    expect(ledger).toEqual(ids.slice(2).concat(["prp:p9", "prp:p10"]));
+    // The board stays schema-valid at the cap.
+    expect(validateBoard(over).valid).toBe(true);
+  });
+
+  it("is a no-op when the session has no variant_request (nothing to link)", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    // The session exists but carries no variant_request.
+    expect(sessionOf(board, sessionId).variant_request).toBeUndefined();
+    const before = JSON.stringify(board);
+    const next = markVariantRequestDelivered(board, sessionId, ["prp:aaaa1111"]);
+    // No request, no ledger: the board is unchanged and stays valid.
+    expect(JSON.stringify(next)).toBe(before);
+    expect(sessionOf(next, sessionId).variant_request).toBeUndefined();
+    expect(validateBoard(next).valid).toBe(true);
+  });
+
+  it("is a no-op on a missing session and never throws (best-effort semantics)", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board } = openRunning(base, "page:variants");
+    const before = JSON.stringify(board);
+    // A missing session is a silent no-op — the routine-ledger precedent:
+    // the linkage is a delivery ledger, never a gate.
+    let thrown: unknown;
+    let next: Board | undefined;
+    try {
+      next = markVariantRequestDelivered(board, "ses:ghost", ["prp:aaaa1111"]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeUndefined();
+    expect(JSON.stringify(next)).toBe(before);
+  });
+
+  it("ignores blank/non-string ids and is a no-op when nothing new is recorded", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    // An empty list records nothing.
+    const empty = markVariantRequestDelivered(requested, sessionId, []);
+    expect(JSON.stringify(empty)).toBe(JSON.stringify(requested));
+    // Blank and non-string entries are ignored (defensive: the mutator never
+    // throws and never stores a malformed ledger entry).
+    const messy = markVariantRequestDelivered(
+      requested,
+      sessionId,
+      ["", "  ", "prp:aaaa1111", 42 as unknown as string, null as unknown as string],
+    );
+    expect(sessionOf(messy, sessionId).variant_request!.proposal_ids).toEqual(["prp:aaaa1111"]);
+  });
+
+  it("is pure: the input board is never mutated", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    const before = JSON.stringify(requested);
+    markVariantRequestDelivered(requested, sessionId, ["prp:aaaa1111", "prp:bbbb2222"]);
+    expect(JSON.stringify(requested)).toBe(before);
+  });
+
+  it("round-trips through the board store and stays schema-valid", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    const delivered = markVariantRequestDelivered(requested, sessionId, ["prp:aaaa1111"]);
+    saveBoard(scenesDir, delivered);
+    const stored = JSON.parse(readFileSync(join(scenesDir, "board.json"), "utf8")) as Board;
+    const session = stored.work_sessions.find((s) => s.session_id === sessionId)!;
+    expect(session.variant_request!.proposal_ids).toEqual(["prp:aaaa1111"]);
+    expect(validateBoard(stored).valid).toBe(true);
+  });
+
+  it("rejects a malformed proposal_ids ledger at the schema level", () => {
+    const base = boardWithSpaces("page:variants");
+    const { board, sessionId } = openRunning(base, "page:variants");
+    const requested = requestSessionVariants(board, { session_id: sessionId, scope_keys: ["A1"] });
+    const delivered = markVariantRequestDelivered(requested, sessionId, [
+      "prp:p1",
+      "prp:p2",
+      "prp:p3",
+      "prp:p4",
+      "prp:p5",
+      "prp:p6",
+      "prp:p7",
+      "prp:p8",
+    ]);
+    // More than 8 entries violates the bounded ledger (maxItems 8).
+    const overCap = JSON.parse(JSON.stringify(delivered)) as Board;
+    overCap.work_sessions[0].variant_request!.proposal_ids = [
+      ...overCap.work_sessions[0].variant_request!.proposal_ids!,
+      "prp:p9",
+    ];
+    expect(validateBoard(overCap).valid).toBe(false);
+    // A malformed id (not prp:<slug>) is schema-invalid.
+    const badId = JSON.parse(JSON.stringify(delivered)) as Board;
+    badId.work_sessions[0].variant_request!.proposal_ids = ["not-a-proposal-id"];
+    expect(validateBoard(badId).valid).toBe(false);
+    // Duplicate ids violate uniqueItems.
+    const dupes = JSON.parse(JSON.stringify(delivered)) as Board;
+    dupes.work_sessions[0].variant_request!.proposal_ids = ["prp:p1", "prp:p1"];
+    expect(validateBoard(dupes).valid).toBe(false);
   });
 });

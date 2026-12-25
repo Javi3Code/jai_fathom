@@ -43,7 +43,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -117,6 +117,55 @@ const raceControl: {
   record: { owner: string; fencing: number; expires: number } | null;
 } = { inject: false, target: "", record: null };
 
+/**
+ * Write-failure injection control (T1 robustness — lock failure modes):
+ * when armed, the mocked `writeFileSync` fails with the armed errno for
+ * every path starting with `prefix` — the transient Windows EPERM/EBUSY/
+ * EACCES a lock's owner-record / fencing-sidecar atomic write can hit (an
+ * open handle, a delete-pending state). `failFirst` bounds the injected
+ * failures (Infinity = persistent); the module under test must retry the
+ * transient ones (bounded) and end typed on the persistent ones — never
+ * surface the raw fs error.
+ */
+const writeControl: {
+  inject: boolean;
+  prefix: string;
+  code: string;
+  failFirst: number;
+} = { inject: false, prefix: "", code: "EPERM", failFirst: 0 };
+
+/**
+ * rmdirSync failure injection (T1 robustness): when armed for `target`,
+ * the mocked `rmdirSync` fails with the armed errno — the best-effort
+ * bare-lock cleanup after a failed owner-record write (createLease) can
+ * itself fail transiently; the failure is absorbed and the bare lock is
+ * left for the stale window.
+ */
+const rmdirControl: { inject: boolean; target: string; code: string } = {
+  inject: false,
+  target: "",
+  code: "EPERM",
+};
+
+/**
+ * Renewal steal-race injection control (fencing re-check on renewal — the
+ * deferred follow-up): when armed for a lock, the mocked `readFileSync`
+ * installs a concurrent steal (a new holder's owner record + an advanced
+ * fencing sidecar, exactly what a steal's acquire writes) right after the
+ * renewal's ownership check reads the lock's owner.json — the exact
+ * interleaving the fencing re-check must catch: the ownership check passed
+ * on the stale record, and the lock was stolen before the renewal write.
+ * `installed` captures the exact bytes the thief's record was written with,
+ * so the test can pin the new holder's record byte-identical.
+ */
+const renewRaceControl: {
+  inject: boolean;
+  lock: string;
+  thief: { owner: string; fencing: number; expires: number } | null;
+  fired: boolean;
+  installed: string | null;
+} = { inject: false, lock: "", thief: null, fired: false, installed: null };
+
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
@@ -139,6 +188,54 @@ vi.mock("node:fs", async (importOriginal) => {
           JSON.stringify(raceControl.record),
           "utf8",
         );
+      }
+      return result;
+    },
+    writeFileSync(file: unknown, ...rest: unknown[]) {
+      if (
+        writeControl.inject &&
+        typeof file === "string" &&
+        file.startsWith(writeControl.prefix) &&
+        writeControl.failFirst > 0
+      ) {
+        // Infinity stays Infinity: a persistent injection never disarms itself.
+        writeControl.failFirst -= 1;
+        throw Object.assign(new Error(`injected ${writeControl.code}`), {
+          code: writeControl.code,
+        });
+      }
+      return (actual.writeFileSync as (...args: unknown[]) => void)(file, ...rest);
+    },
+    rmdirSync(target: unknown, ...rest: unknown[]) {
+      if (rmdirControl.inject && String(target) === rmdirControl.target) {
+        throw Object.assign(new Error(`injected ${rmdirControl.code}`), {
+          code: rmdirControl.code,
+        });
+      }
+      return (actual.rmdirSync as (...args: unknown[]) => void)(target, ...rest);
+    },
+    readFileSync(file: unknown, ...rest: unknown[]) {
+      const result = (actual.readFileSync as (...args: unknown[]) => string)(file, ...rest);
+      if (
+        renewRaceControl.inject &&
+        !renewRaceControl.fired &&
+        typeof file === "string" &&
+        file === join(renewRaceControl.lock, "owner.json")
+      ) {
+        // The steal lands between the caller's ownership check (this read)
+        // and the renewal's owner-record write: a new holder takes the lock
+        // and advances the fencing sidecar (what the steal's acquire does:
+        // nextFenceToken + a fresh owner record). Fires exactly once.
+        renewRaceControl.fired = true;
+        const thief = renewRaceControl.thief;
+        if (thief !== null) {
+          actual.rmSync(renewRaceControl.lock, { recursive: true, force: true });
+          actual.mkdirSync(renewRaceControl.lock);
+          const record = JSON.stringify(thief);
+          renewRaceControl.installed = record;
+          actual.writeFileSync(join(renewRaceControl.lock, "owner.json"), record, "utf8");
+          actual.writeFileSync(`${renewRaceControl.lock}.fence`, String(thief.fencing), "utf8");
+        }
       }
       return result;
     },
@@ -879,5 +976,280 @@ describe("v0.16 hardening: the renewal heartbeat keeps a live operation alive", 
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toBe("heartbeat-start-boom");
     expect(existsSync(lock)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// T1 robustness — lock FAILURE modes: the renewal, owner-record and sidecar
+// write paths must never surface a raw fs error (the module's own discipline,
+// lock.ts "never surface raw fs error"): a transient EPERM/EBUSY/EACCES is
+// retried with the bounded release treatment, a persistent failure ends in
+// the typed lock_error. Success paths are unchanged (POSIX first-attempt).
+// ---------------------------------------------------------------------------
+
+describe("v0.15 lease: failure modes — renewal, owner-record and sidecar write failures", () => {
+  /** Arm the write-failure injection for every path starting with `prefix`. */
+  function armWriteFailure(prefix: string, code: string, failFirst: number): void {
+    writeControl.inject = true;
+    writeControl.prefix = prefix;
+    writeControl.code = code;
+    writeControl.failFirst = failFirst;
+  }
+
+  /** Disarm every injection control (always in a finally). */
+  function disarmInjections(): void {
+    writeControl.inject = false;
+    writeControl.prefix = "";
+    writeControl.code = "EPERM";
+    writeControl.failFirst = 0;
+    rmdirControl.inject = false;
+    rmdirControl.target = "";
+    rmdirControl.code = "EPERM";
+  }
+
+  it("renewal: a transient owner-record write failure (EPERM) is retried and the renewal lands", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-renew-transient"));
+    const lease = acquireLockSync(lock);
+    expireLease(lock); // the renewal must push the expiry back into the future
+
+    // The first two owner-record write attempts fail with the transient
+    // Windows errno (an open handle); the bounded retry lands the third.
+    armWriteFailure(join(lock, "owner.json"), "EPERM", 2);
+    try {
+      renewLockSync(lock, lease);
+    } finally {
+      disarmInjections();
+    }
+
+    // The renewal landed: the lease is extended and the raw fs error never
+    // surfaced (the module's "never surface raw fs error" discipline).
+    expect(readLease(lock)?.expires).toBeGreaterThan(Date.now());
+    expect(lease.expires).toBeGreaterThan(Date.now());
+    releaseLockSync(lock, lease);
+  });
+
+  it("renewal: a persistent owner-record write failure surfaces a typed lock_error, never a raw fs error", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-renew-persistent"));
+    const lease = acquireLockSync(lock);
+    const expiresBefore = readLease(lock)?.expires;
+
+    // Every owner-record write attempt fails: the bounded retry exhausts and
+    // the renewal ends in the TYPED lock_error. (The raw fs error it used to
+    // throw is what startLeaseHeartbeat caught and absorbed, silently killing
+    // the heartbeat and letting the lease expire.)
+    armWriteFailure(join(lock, "owner.json"), "EPERM", Number.POSITIVE_INFINITY);
+    let error: unknown;
+    try {
+      renewLockSync(lock, lease);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      disarmInjections();
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_error");
+    // The failed renewal did NOT touch the stored record.
+    expect(readLease(lock)?.expires).toBe(expiresBefore);
+    releaseLockSync(lock, lease);
+  });
+
+  it("a transient renewal failure does not silently kill the heartbeat (the lease stays renewed)", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-heartbeat-transient"));
+    const lease = acquireLockSync(lock);
+    expireLease(lock);
+
+    // The first renewal attempt fails transiently (EPERM); the heartbeat must
+    // survive it (bounded retry) and keep renewing. The old code caught the
+    // raw fs error and stopped the heartbeat silently, letting the lease
+    // expire and the live operation abort later with lock_lost.
+    armWriteFailure(join(lock, "owner.json"), "EPERM", 1);
+    const stop = startLeaseHeartbeat(lock, lease, 20);
+    try {
+      await sleep(120);
+    } finally {
+      stop();
+      disarmInjections();
+    }
+
+    const record = readLease(lock);
+    expect(record?.owner).toBe(lease.owner);
+    expect(record?.expires).toBeGreaterThan(Date.now());
+    releaseLockSync(lock, lease);
+  });
+
+  it("createLease: an owner-record write failure surfaces a typed lock_error and removes the bare lock (sync)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-owner-write-fail-sync"));
+
+    // The owner-record write fails persistently (EPERM): the acquire surfaces
+    // the typed lock_error (never a raw fs error). The best-effort cleanup
+    // removes the bare lock directory it just created (the rmdir succeeds
+    // here: the directory is empty — the failed atomic write left no temp
+    // file behind).
+    // ABSORBED CASE (documented; pinned by the rmdir-failure test below):
+    // when that best-effort rmdir ALSO fails transiently, the failure is
+    // absorbed silently and the bare lock is left for the stale window —
+    // the next writer reclaims it.
+    armWriteFailure(join(lock, "owner.json"), "EPERM", Number.POSITIVE_INFINITY);
+    let error: unknown;
+    try {
+      acquireLockSync(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      disarmInjections();
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_error");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("createLease: an owner-record write failure surfaces a typed lock_error and removes the bare lock (async)", async () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-owner-write-fail-async"));
+
+    armWriteFailure(join(lock, "owner.json"), "EPERM", Number.POSITIVE_INFINITY);
+    let error: unknown;
+    try {
+      await acquireLock(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      disarmInjections();
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_error");
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("createLease: when the best-effort bare-lock rmdir ALSO fails, the typed lock_error still surfaces and the bare lock self-heals via the stale window", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-owner-write-fail-rmdir"));
+
+    // The owner-record write fails persistently AND the best-effort rmdir of
+    // the bare lock fails transiently (EPERM — an open handle on the fresh
+    // directory). The rmdir failure is ABSORBED silently: the typed
+    // lock_error still surfaces and the bare lock is left for the stale
+    // window (it must never wedge the document).
+    armWriteFailure(join(lock, "owner.json"), "EPERM", Number.POSITIVE_INFINITY);
+    rmdirControl.inject = true;
+    rmdirControl.target = lock;
+    let error: unknown;
+    try {
+      acquireLockSync(lock);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      disarmInjections();
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_error");
+
+    // The absorbed rmdir failure left the bare lock behind (empty: no owner
+    // record). Once the stale window passes, the next writer reclaims it.
+    expect(existsSync(lock)).toBe(true);
+    expect(readdirSync(lock)).toHaveLength(0);
+    const old = (Date.now() - 60_000) / 1000;
+    utimesSync(lock, old, old);
+    const lease = acquireLockSync(lock);
+    expect(readLease(lock)?.owner).toBe(lease.owner);
+    releaseLockSync(lock, lease);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it("renewal: a steal landing between the ownership check and the owner-record write fails lock_lost and the new holder's record is NOT overwritten", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-renew-steal-race"));
+    const leaseA = acquireLockSync(lock);
+    expireLease(lock); // the lock is stealable: the renewal must extend it
+
+    // The thief takes the lock and advances the fencing sidecar (what a real
+    // steal's acquire does: nextFenceToken + a fresh owner record).
+    const thief = {
+      owner: "thief:B",
+      fencing: leaseA.fencing + 1,
+      expires: Date.now() + 60_000,
+    };
+    renewRaceControl.inject = true;
+    renewRaceControl.lock = lock;
+    renewRaceControl.thief = thief;
+    let error: unknown;
+    try {
+      renewLockSync(lock, leaseA);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    } finally {
+      const installed = renewRaceControl.installed;
+      renewRaceControl.inject = false;
+      renewRaceControl.lock = "";
+      renewRaceControl.thief = null;
+      renewRaceControl.fired = false;
+      renewRaceControl.installed = null;
+      // The injection fired: the steal really landed between the ownership
+      // check and the renewal write.
+      expect(installed).not.toBeNull();
+      // The new holder's record survived byte-identical: the stale owner's
+      // renewal write never resurrected over it.
+      expect(readFileSync(join(lock, "owner.json"), "utf8")).toBe(installed);
+      // The fencing sidecar still holds the thief's token.
+      expect(Number(readFileSync(`${lock}.fence`, "utf8"))).toBe(thief.fencing);
+      rmSync(lock, { recursive: true, force: true });
+      rmSync(`${lock}.fence`, { force: true });
+    }
+    // The renewal failed with the TYPED lock_lost (not a silent resurrect).
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("lock_lost");
+  });
+
+  it("renewal: a non-steal renewal succeeds identically (record extended, fencing token and sidecar untouched)", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-renew-identical"));
+    const leaseA = acquireLockSync(lock);
+    expireLease(lock);
+    const recordBefore = readLease(lock);
+    const fenceBefore = readFileSync(`${lock}.fence`, "utf8");
+    expect(recordBefore).not.toBeNull();
+
+    renewLockSync(lock, leaseA);
+
+    // The success path is unchanged: same owner, same fencing token, expiry
+    // extended, and the fencing sidecar is byte-identical (the renewal never
+    // touches it).
+    const recordAfter = readLease(lock);
+    expect(recordAfter?.owner).toBe(leaseA.owner);
+    expect(recordAfter?.fencing).toBe(leaseA.fencing);
+    expect(recordAfter?.expires).toBeGreaterThan(Date.now());
+    expect(leaseA.expires).toBe(recordAfter?.expires);
+    expect(readFileSync(`${lock}.fence`, "utf8")).toBe(fenceBefore);
+    releaseLockSync(lock, leaseA);
+  });
+
+  it("assertLockCurrent: a sidecar re-seed write failure is absorbed — the check passes, the sidecar stays stale, and the next acquire self-heals", () => {
+    const lock = documentLockPath(sceneFilePath(scenesDir, "page:lease-reseed-fail"));
+    const lease = acquireLockSync(lock);
+
+    // The sidecar goes stale (missing): the next fencing check re-seeds it.
+    rmSync(`${lock}.fence`, { force: true });
+
+    // The re-seed write fails persistently (EPERM): the failure is absorbed
+    // (best effort) — the owner record is the authority and the check must
+    // still pass for the confirmed-current holder.
+    armWriteFailure(`${lock}.fence`, "EPERM", Number.POSITIVE_INFINITY);
+    try {
+      expect(() => assertLockCurrent(lock, lease)).not.toThrow();
+    } finally {
+      disarmInjections();
+    }
+
+    // The sidecar stayed stale: the failed re-seed never landed.
+    expect(existsSync(`${lock}.fence`)).toBe(false);
+
+    // Self-heal: the next acquire re-seeds the sidecar (nextFenceToken
+    // writes it fresh) — the stale sidecar never contradicts a new holder.
+    releaseLockSync(lock, lease);
+    const next = acquireLockSync(lock);
+    expect(existsSync(`${lock}.fence`)).toBe(true);
+    expect(Number(readFileSync(`${lock}.fence`, "utf8"))).toBe(next.fencing);
+    releaseLockSync(lock, next);
   });
 });

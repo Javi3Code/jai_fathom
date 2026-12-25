@@ -44,6 +44,11 @@ backlog liquidation. No version bump and no release date yet.
   `odd/tasks/agent-os-fathom-e2e-evidence.md` moved `proposed` → `evidenced` (signals 3–5
   labeled and cited; signal 4 registers the one pending owner decision — the audio module,
   ADR 0006 — so promotion remains a non-automatic owner decision).
+- **MCP discovery surface** (`core/mcp/discovery-server.ts`): an additive stdio server
+  (`fathom-mcp-discovery`) exposing `fathom_discover`, `fathom_tools` and `fathom_invoke`
+  over the frozen 41-tool surface — it hosts the real server internally, so invoke calls
+  are forwarded verbatim with no duplicated routing; the frozen surface and `server.ts`
+  are untouched.
 
 ### Changed
 
@@ -58,6 +63,37 @@ backlog liquidation. No version bump and no release date yet.
   `design/fathom-workspace/` T11–T13); backlog dispositions recorded in
   `odd/tasks/fathom-planteamiento.md` (Log L5) and `odd/tasks/fathom-backlog-sweep.md`
   (Log L3).
+- **Windows CI portability job** (`.github/workflows/ci.yml`): a non-blocking
+  `windows-latest` job runs the same core steps with `continue-on-error`, collecting
+  Windows portability evidence while lock portability is pending validation; the main CI
+  signal is unchanged.
+
+### Fixed
+
+- **Lock renewal transient retry** (`core/src/lock.ts`): the lease heartbeat's
+  owner-record write now goes through the transient-retry path and surfaces a typed
+  `lock_error` instead of a raw fs error — a transient Windows EPERM/EBUSY no longer
+  silently kills the heartbeat and expires a live lease; success-path semantics are
+  unchanged.
+
+### Docs
+
+- **Windows support claim corrected** (`core/README.md`): the README still said Windows
+  was unsupported pending a portability pass, but the lock store is Windows-hardened and
+  CI runs a non-blocking Windows job — the stale claim is corrected.
+
+### Tests
+
+- **Restore fault-injection suite** (`core/test/contract/v024-restore-fault-injection.test.ts`):
+  injects a failure at each stage of the documented `_version_restore` write order
+  (snapshot persistence, board commit, scene write) and pins the typed errors,
+  byte-identical scene on failure, and recovery via the `pre_restore_version` backup;
+  `core/README.md` gains a "Recovery under failure" note.
+- **MCP compensation-failure and edge pins** (`core/test/contract/v010-atomicity.test.ts`):
+  9 behavior pins for previously untested failure paths — the `_event_action`
+  compensation-failure branch (documented residual orphan window), the `_priority_set`
+  surgical-inverse branches, and `_space_derive` empty-key ordering; all pins passed
+  immediately, confirming the documented behavior.
 
 ## [0.1.1] — 2026-12-22
 
