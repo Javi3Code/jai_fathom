@@ -1065,9 +1065,11 @@ export function compactVersionSnapshots(
   }
 
   // The lifecycle is recorded OUTSIDE the store lock (best-effort): the
-  // compaction is already committed, so a log store failure is reported as no
-  // command recorded. Only FathomStoreError is absorbed; a domain invariant
-  // regression propagates as a typed error.
+  // compaction is already committed, so ANY report failure is absorbed — the
+  // removals are the durable effect, the report is advisory (R4-COMPACT-
+  // LOG-COMMIT-GAP): a non-FathomStoreError here would surface an exception
+  // AFTER the removals already happened, leaving the caller with a confusing
+  // error despite the compaction having succeeded.
   if (result.removed.length > 0) {
     try {
       recordCommand(scenesDir, {
@@ -1081,11 +1083,8 @@ export function compactVersionSnapshots(
           total_after: result.total_after,
         },
       });
-    } catch (error) {
-      if (!(error instanceof FathomStoreError)) {
-        throw error;
-      }
-      // no command recorded — the compaction stays committed
+    } catch {
+      // no command recorded — the compaction stays committed (best-effort).
     }
   }
   return result;
