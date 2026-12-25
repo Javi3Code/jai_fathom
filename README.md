@@ -12,57 +12,89 @@ Three pillars:
 - **Human-Agent Collaboration** — agent actions are proposals with preview and human
   approval, never silent writes.
 
-## What's inside
+## What's in the repo
 
-- **Semantic core** — [`@fathom/core`](core/): the configurable piece of FATHOM. A
-  two-layer scene JSON contract (visual + semantic), stable element keys, agent proposals
-  with human approval, an atomic scene store, a version-restore API (Time Travel), and a
-  **frozen 41-tool MCP surface** — the frozen 40-tool surface plus the additive
-  `_version_restore` — so other agents and tools can embed the board. Scene contract
-  **0.6.0**, board contract **0.3.0**.
-- **Packaging** — the core ships as a publishable library: `core/package.json` whitelists
-  `files` (`dist`, `README.md`, `LICENSE`) and exposes the `fathom-mcp` bin
-  (`./dist/mcp/server.js`), with the MCP server and Agent Card (`core/agent-card.json`).
-- **Releasing** — [`RELEASING.md`](RELEASING.md): the release procedure for
-  `@fathom/core` (version bump, CHANGELOG cut, the manual-dispatch release
-  workflow, the `NPM_TOKEN` secret, provenance). Publishing is a human
-  decision; nothing publishes automatically.
-- **Reference renderer** — [`renderer/`](renderer/README.md): an interactive reference
-  canvas in dependency-free vanilla JS, kept outside `core/src` behind the JSON contract.
-  A pure interaction model (`renderer/interact.js` — pan/zoom with zoom-to-cursor,
-  hit-testing, selection, search/filter, semantic-layer toggle, undo/redo history), pure
-  layout/draw (`renderer/render.js`) and pure SVG export (`modelToSvg`); `renderer/demo.html`
-  is a thin wiring shell that works from `file://`.
-- **External developer guide** — [`INTEGRATIONS.md`](INTEGRATIONS.md): MCP
-  deployment examples, library integration, the agent-creation tutorial, the extension
-  guide, contract migrations and compatibility guarantees.
-- **Benchmark** — [`core/bench/`](core/bench/README.md): a repeatable large-scene scale
-  benchmark (a measurement tool, not a test); runs via `tsx` against sources or `node`
-  against the built dist.
-- **CI** — [`.github/workflows/ci.yml`](.github/workflows/ci.yml): core install/test/
-  typecheck/build on an `ubuntu-latest` + `macos-latest` matrix (`windows-latest`
-  intentionally excluded pending lock portability).
-- **Design system** — [`design/fathom-workspace`](design/fathom-workspace/DESIGN.md):
-  the visual direction for the workspace, from early sketches to the «Especimen Vivo»
-  direction (the canvas as one living organism).
+- **`core/`** — the semantic core, [`@fathom/core`](core/README.md): a two-layer scene
+  JSON contract (visual "how it looks" + semantic "what it means"), stable element keys,
+  agent proposals with human approval, an atomic scene store, version restore (Time
+  Travel), and a frozen **41-tool MCP surface** plus a 4-tool discovery surface. Scene
+  contract **0.6.0**, board contract **0.3.0**. Publishable as a library — the
+  `fathom-mcp` and `fathom-mcp-discovery` bins, Agent Card at `core/agent-card.json`.
+- **`workspace/`** — a read-only live viewer over real core scenes: a dependency-free
+  HTTP bridge ([`workspace/server.mjs`](workspace/server.mjs)) plus a browser viewer
+  rendering through the pure renderer pipeline, with the ADR 0005 proposal write path
+  (record-only — never a silent write). See [`workspace/README.md`](workspace/README.md).
+- **`renderer/`** — the reference canvas in dependency-free vanilla JS
+  ([`renderer/README.md`](renderer/README.md)): pure interaction model
+  (`renderer/interact.js`), pure layout/draw (`renderer/render.js`), pure SVG export;
+  `renderer/demo.html` works from `file://`.
+- **`ui/`** — the Fathom Glass design system: design tokens + liquid-glass material
+  (`ui/tokens.css`, `ui/glass.css`) and embeddable web components (panel, button,
+  palette, review-bar — `ui/components.js`).
+- **`src-tauri/`** — a Tauri v2 desktop shell embedding the `ui/` bundle in a system
+  webview.
+- **`audio/`** — an agnostic STT/TTS adapter module (ports + config-bound local adapters;
+  the ADR 0006 module shape).
+- **`core/bench/`** — a repeatable large-scene scale benchmark (a measurement tool, not a
+  test; [`core/bench/README.md`](core/bench/README.md)).
+- **Process** — [`INTEGRATIONS.md`](INTEGRATIONS.md) (external developer guide: MCP
+  deployment, library integration, the agent-creation tutorial, contract migrations),
+  [`RELEASING.md`](RELEASING.md) (the `@fathom/core` release procedure), and
+  [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (core install/test/typecheck/
+  build on `ubuntu-latest` + `macos-latest`, plus a non-blocking `windows-latest` job
+  collecting portability evidence).
 
-## Quickstart
+Local-only (gitignored): `docs/ai/` (the product blueprint), `odd/` (ODD task tracking),
+`design/` (design canvases), `.agents/` (agent skills).
 
-The semantic core lives in [`core/`](core/) (Node >= 22, pnpm):
+## Run it
+
+The semantic core lives in [`core/`](core/) (Node >= 22, pnpm). Build it once:
 
 ```sh
 cd core
 pnpm install
-pnpm test        # vitest
-pnpm build       # tsc
-pnpm typecheck   # tsc --noEmit
+pnpm build       # tsc -> dist/
 ```
 
-Run the scale benchmark and open the interactive reference canvas:
+### (a) The MCP server
+
+A stdio MCP server — the surface other agents and tools embed:
 
 ```sh
-core/node_modules/.bin/tsx core/bench/bench.mjs   # from the repo root
-open renderer/demo.html                           # works from file://
+FATHOM_SCENES_DIR=./scenes node dist/mcp/server.js   # or: fathom-mcp (bin)
+```
+
+For context-budget-constrained agents, the **discovery surface** is a second stdio server
+exposing 4 tools (`fathom_discover`, `fathom_tools`, `fathom_invoke`, `fathom_element`)
+over the frozen 41-tool surface — mount it and load schemas on demand:
+
+```sh
+FATHOM_SCENES_DIR=./scenes node dist/mcp/discovery-server.js   # or: fathom-mcp-discovery
+```
+
+No MCP tool creates the board — initialize `board.json` once through the library
+(`createBoard()` + `saveBoard(scenesDir, board)`). Full deployment examples, the library
+API and the agent-creation tutorial: [`INTEGRATIONS.md`](INTEGRATIONS.md).
+
+### (b) The read-only workspace viewer
+
+A live viewer over real core scenes — no build step (the bridge runs under `tsx` against
+`core/src`):
+
+```sh
+core/node_modules/.bin/tsx workspace/server.mjs   # from the repo root
+```
+
+Then open <http://127.0.0.1:4173/>. The bridge binds to `127.0.0.1` only and exposes a
+read-only bridge plus the ADR 0005 proposal write path (record-only). Details:
+[`workspace/README.md`](workspace/README.md).
+
+### Dev checks
+
+```sh
+pnpm --dir core test        # vitest
+pnpm --dir core typecheck   # tsc --noEmit
 ```
 
 ## License

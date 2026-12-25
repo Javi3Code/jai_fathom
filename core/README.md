@@ -764,7 +764,7 @@ const resolution = resolveKey(scene, "a1"); // found, element_id, retired?
 const history = aliasesFor(scene, "A1");    // append-only alias history
 ```
 
-## Public API (frozen v0.3 contract surface, extended in v0.4, v0.8 and v0.9)
+## Public API (frozen v0.3 contract surface, extended in v0.4, v0.8, v0.9 and the backlog sweep)
 
 All names below are exported from `core/src/index.ts`:
 
@@ -2153,10 +2153,13 @@ context budget matters or the surface may grow.
 
 - Key uniqueness per lineage across spaces (OQ-03) and the remaining open questions.
 - Audio module (ADR 0006), renderer/canvas engine and the performance gate (ADR 0007
-  spike 0), installed UI (ADR 0015 interaction contract is designed in T11, not built).
+  spike 0), installed UI (ADR 0015) — out of scope at v0.3–v0.4; since built: the audio
+  adapter module (`audio/`), the reference renderer (`renderer/`), the Fathom Glass UI
+  (`ui/`) and the Tauri shell (`src-tauri/`).
 - Board limits/pagination (R4-003, deferred); automatic @-mentions in comments (only
   comment → proposal is absorbed).
-- Push, PR or merge: no remote exists; nothing is published.
+- Push, PR or merge: a remote exists (`https://github.com/Javi3Code/jai_fathom.git`);
+  publishing is a manual, human-decided release (`RELEASING.md`).
 - `split`/`merge` proposals stay record-only.
 
 ## License

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Table of contents
+
+| Release | Date | One-liner |
+| --- | --- | --- |
+| [Unreleased](#unreleased) | — | merged, not yet released |
+| [0.1.2](#012--2026-12-25) | 2026-12-25 | Backlog sweep (T1–T4): product improvements and backlog liquidation |
+| [0.1.1](#011--2026-12-22) | 2026-12-22 | Hardening and design iteration after the first public release |
+| [0.1.0](#010--2026-12-22) | 2026-12-22 | First public release |
+
 ### Internal version mapping
 
 The code, tests and design records reference internal hardening iteration versions
@@ -11,15 +20,20 @@ The code, tests and design records reference internal hardening iteration versio
 they are folded into the public releases below — the v0.10 hardening ships in 0.1.0,
 and the v0.11–v0.19 hardening iterations (lease-based locking, bulk scene assembly,
 complexity pins, interaction-matrix suites, and the rest) ship in 0.1.1. The public
-version sequence is only 0.1.0 → 0.1.1; the internal labels exist so code comments,
+version sequence is 0.1.0 → 0.1.1 → 0.1.2; the internal labels exist so code comments,
 tests and design records can cite the iteration that introduced a change.
 
 ## [Unreleased]
+
+---
 
 ## [0.1.2] — 2026-12-25
 
 Backlog sweep (`odd/tasks/fathom-backlog-sweep.md`, T1–T4): product improvements and
 backlog liquidation.
+
+> **Highlight** — the version-restore API (Time Travel / INV-17): per-version scene
+> snapshots and the additive `_version_restore` tool grow the frozen MCP surface to 41.
 
 ### Added
 
@@ -109,6 +123,33 @@ backlog liquidation.
   degrades to an empty ledger, never a crash) and collaboration visibility — read-only
   `GET /api/sessions` and `GET /api/inbox` through the bridge with a viewer
   «Colaboración» panel.
+- **Fathom Glass UI foundation and embeddable web components** (`ui/`): design tokens +
+  liquid-glass material (`ui/tokens.css`, `ui/glass.css`), embeddable web components
+  (panel, button, palette, review-bar — `ui/components.js`), demo pages, and a 1k-element
+  stress demo with a build/render/p95 harness.
+- **Agnostic audio adapter module** (`audio/`): STT/TTS ports (`audio/ports.mjs`) +
+  config-bound local adapters (`audio/adapters/`) — the ADR 0006 local-first audio shape,
+  agnostic over the provider.
+- **Tauri v2 desktop shell** (`src-tauri/`): a minimal spike embedding the `ui/` bundle in
+  a system webview with a restrictive CSP, promoted to a real app config with generated
+  icons.
+- **Read-only live workspace viewer** (`workspace/`): a dependency-free HTTP bridge over
+  the core + a browser viewer rendering live scenes through the pure renderer pipeline;
+  loopback Host/Origin guard; the ADR 0005 write path (POST proposal + decide endpoints,
+  record-only — never mutates the scene or store); Fathom Glass restyle; embedded-prompt
+  probabilistic flow.
+- **Additive optional embedded prompt on scene elements** (`core/src/`): a
+  backward-compatible element field carrying the full prompt text (the workspace write
+  path travels it).
+- **Minimal reference renderer** (`renderer/`): a TS-free ESM Canvas 2D renderer behind a
+  RenderModel contract (the base the interactive canvas builds on).
+- **Repeatable large-scene benchmark** (`core/bench/`): a measurement tool (not a test)
+  with an opt-in 100k scale and recorded reproducible results; runs via `tsx` against
+  sources or `node` against dist.
+- **Manual-dispatch release workflow + RELEASING procedure**
+  (`.github/workflows/release.yml`, `RELEASING.md`): SHA-pinned actions, an `npm-publish`
+  environment gate, a release-ref guard, and `NPM_TOKEN`-gated `npm publish --provenance
+  --access public`.
 
 ### Changed
 
@@ -141,6 +182,14 @@ backlog liquidation.
   (policy-parameterized command recording — store-error-only absorption vs strict) and
   `requireActor` (the non-empty-actor guard) replacing the inlined duplicates across six
   recorders and eight guards; behavior-preserving, suite totals identical.
+- **CI matrix and release hardening** (`.github/workflows/`): the core matrix scoped to
+  `ubuntu-latest` + `macos-latest` pending Windows lock portability; release actions pinned
+  to immutable SHAs with an environment gate, a release-ref guard and a default-branch API
+  fallback.
+- **Packaging** (`core/package.json`): ship `LICENSE` in the tarball and guard publish
+  with `prepublishOnly` (build + test).
+- **`buildSceneHistory` spine links** (`core/src/provenance.ts`): O(C + sum k log k)
+  instead of O(page × C).
 
 ### Fixed
 
@@ -167,12 +216,28 @@ backlog liquidation.
   now carry `title` so title-only matches are self-consistent; parity tests use a fresh
   directory per test (order-independent) with a recursive store copy; the args-omitted
   no-arg invoke path is pinned; the space-constants comment clarified.
+- **Lock hardening batch** (`core/src/lock.ts`): trash-gated lease release (errno,
+  residue, move-back), narrowed lease-release race + adversarial lock stress suite,
+  residual lease-lock advisories (sidecar, reclaim race, heartbeat), command-log heartbeat
+  guard + async reclaim race, compaction provenance window (rewrite-time re-validation),
+  and `acquireLock` never throws a raw fs error (Windows EPERM/EBUSY) — the suite passes on
+  the 3-OS CI matrix.
+- **Workspace bridge hardening** (`workspace/server.mjs`): loopback Host/Origin guard,
+  hardened scrub, empty-dir default, 422/500 typed-error tests, single node lookup;
+  null-safe inspector model access + first-wins id map; O(nodes+edges) inspector lookup.
+- **Renderer dual-load fix** (`renderer/`): IIFE-wrap the dual-load modules to stop the
+  browser const-api collision.
+- **Bench input validation** (`core/bench/`): validate `--scale`, guard the keyFor prefix,
+  reconcile recorded results.
 
 ### Docs
 
 - **Windows support claim corrected** (`core/README.md`): the README still said Windows
   was unsupported pending a portability pass, but the lock store is Windows-hardened and
   CI runs a non-blocking Windows job — the stale claim is corrected.
+- **External developer guide tracked** (`INTEGRATIONS.md`): moved to the repo root as a
+  tracked file; the fencing limitation documented and linked from `core/README.md`.
+- **`design/` gitignored**: the design canvases are local-only.
 
 ### Tests
 
@@ -195,10 +260,21 @@ backlog liquidation.
 - **Fence-null renewal branch pin** (`core/test/contract/v015-lease-verifier.test.ts`):
   probes asserting `renewLockSync` proceeds when the fencing sidecar is missing or
   damaged (reads as null) — the recoverable case of the fencing re-check.
+- **v0.23 cross-document consistency + restore-concurrency suites**
+  (`core/test/contract/`): cross-document consistency and restore-concurrency contract
+  suites; v0.19 interaction-matrix — capability interactions hold in combination.
+- **Workspace bridge endpoint tests** (`workspace/test/`): 422/500 typed-error tests under
+  `node:test`.
+
+---
 
 ## [0.1.1] — 2026-12-22
 
 Hardening and design iteration after the first public release.
+
+> **Highlight** — the lease-based lock: owner token, monotonic fencing token, renewal
+> heartbeat and ownership-checked release — a stale owner can no longer delete a live
+> holder's lock or write after losing the lease.
 
 ### Added
 
@@ -214,12 +290,18 @@ Hardening and design iteration after the first public release.
 - **Design system**: T17 «lifecycle», T18 «renderer-swap», T19 «datasheet die» (liquid-glass
   relief futurism).
 
+---
+
 ## [0.1.0] — 2026-12-22
 
 First public release. FATHOM — the intelligent thinking space: a canvas where humans and
 AI agents build visual knowledge together, not an AI whiteboard but a thinking and design
 environment where an idea starts messy, develops through conversation with agents, becomes
 diagrams, and ends as a designed system.
+
+> **Highlight** — the semantic core (`@fathom/core`): the two-layer scene contract,
+> stable element keys, agent proposals with preview + human approval, and the frozen
+> 40-tool MCP surface.
 
 ### Added
 
@@ -236,5 +318,6 @@ diagrams, and ends as a designed system.
   door, orbital composition, custom relation-glyph system, and flocking agent motes.
 - Apache 2.0-NC license and third-party notices.
 
+[0.1.2]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.2
 [0.1.1]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.0

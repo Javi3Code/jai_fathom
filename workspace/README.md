@@ -1,16 +1,20 @@
 # FATHOM workspace — live read-only viewer
 
-The functional read-only workspace over real core scenes
+The functional workspace over real core scenes
 (`odd/tasks/fathom-visual-workspace-v1.md`, S1/S2): a minimal dependency-free
 HTTP bridge (`server.mjs`) wrapping the semantic core, plus a browser viewer
 shell (`index.html` + `app.js`) that renders live scenes through the existing
 pure renderer pipeline (`renderer/render.js`, `renderer/interact.js` — loaded
 as-is, no duplicated layout/render/interaction logic).
 
-**Read-only v1: the bridge exposes no write/mutation endpoint and no viewer
-control mutates the scene or the store.** The only write path in the product
-stays the proposal → human-decision discipline (ADR 0005) through the MCP
-server.
+**The viewer is read-only; the bridge's only write surface is the record-only
+proposal → human-decision discipline (ADR 0005).** `POST /api/proposals`
+creates a `pending` proposal through the core `proposeAction` and
+`POST /api/proposals/:id/decide` records a human decision through the core
+`decideProposal` — neither ever mutates the scene or the store. The scene file
+stays byte-identical; the bridge's durable proposal ledger
+(`workspace/proposal-ledger.json`, gitignored) is the only document written
+from an HTTP request. Every other non-GET method is rejected `405`.
 
 ## Run
 
@@ -23,23 +27,34 @@ loader pattern as `core/bench/bench.mjs`; it falls back to `core/dist` after
 core/node_modules/.bin/tsx workspace/server.mjs
 ```
 
-Then open <http://127.0.0.1:4173/>. The bridge binds to `127.0.0.1` only.
+Then open <http://127.0.0.1:4173/>. The bridge binds to `127.0.0.1` only and
+rejects any non-loopback Host/Origin with `403 forbidden_host` (the
+DNS-rebinding guard).
 
 Environment:
 
-| Variable               | Default      | Meaning                                        |
-| ---------------------- | ------------ | ---------------------------------------------- |
-| `FATHOM_SCENES_DIR`    | `./scenes`   | scenes directory (same resolution as the MCP server) |
-| `FATHOM_WORKSPACE_PORT`| `4173`       | listen port                                    |
+| Variable                | Default                            | Meaning                                                       |
+| ----------------------- | ---------------------------------- | ------------------------------------------------------------- |
+| `FATHOM_SCENES_DIR`     | `./scenes`                         | scenes directory (same resolution as the MCP server)          |
+| `FATHOM_WORKSPACE_PORT` | `4173`                             | listen port                                                   |
+| `FATHOM_LEDGER_PATH`    | `./workspace/proposal-ledger.json` | durable proposal ledger — the write path's only written document |
 
-## Endpoints (all GET; every other method is rejected 405)
+## Endpoints
 
-| Route              | Response                                                                  |
-| ------------------ | ------------------------------------------------------------------------- |
-| `/api/health`      | `{ ok: true }`                                                            |
-| `/api/spaces`      | `{ spaces: [{ space_id, title?, kind? }] }` — board.json spaces when a valid board exists; otherwise the scene files in the scenes dir (board/command-log/version-snapshots documents and `*.lock` excluded). A missing/corrupt board degrades to the file listing or an empty list, never a crash. |
-| `/api/scenes/:id`  | the validated, upgrade-on-read scene JSON via the core `getScene`. Errors: `404 scene_not_found`, `400 invalid_input` (grammar), `422` for other typed domain failures, `500 internal` — typed code in the body, never a stack trace or an absolute host path. |
-| `/`, `/index.html`, `/app.js`, `/renderer/render.js`, `/renderer/interact.js` | the static viewer surface (fixed whitelist, read-only). |
+Read-only `GET` routes plus the record-only `POST` write path; every other
+method is rejected `405 method_not_allowed`.
+
+| Route | Method | Response |
+| ---------------------------- | ------ | -------- |
+| `/api/health`                | GET    | `{ ok: true }` |
+| `/api/spaces`                | GET    | `{ spaces: [{ space_id, title?, kind? }] }` — board.json spaces when a valid board exists; otherwise the scene files in the scenes dir (board/command-log/version-snapshots documents and `*.lock` excluded). A missing/corrupt board degrades to the file listing or an empty list, never a crash. |
+| `/api/proposals`             | GET    | `?space_id=…` — a read-only listing of the bridge ledger entries for that space (proposal_id, state, preview, payload, variants). No scene read, no write; an unknown space lists empty. `400 invalid_input` for a missing/bad space_id. |
+| `/api/sessions`              | GET    | `?space_id=…` — the space's work sessions through the core board reader (read-only). A missing board degrades to an empty list, never a crash; `400 invalid_input` for a missing/bad space_id. |
+| `/api/inbox`                 | GET    | `?space_id=…` (`&limit=1..500`) — the space's decision-queue items through the core `listInbox` aggregation (read-only). A missing board degrades to an empty list + zero totals; `400 invalid_input` for a missing/bad space_id. |
+| `/api/scenes/:id`            | GET    | the validated, upgrade-on-read scene JSON via the core `getScene`. Errors: `404 scene_not_found`, `400 invalid_input` (grammar), `422` for other typed domain failures, `500 internal` — typed code in the body, never a stack trace or an absolute host path. |
+| `/`, `/index.html`, `/app.js`, `/renderer/render.js`, `/renderer/interact.js`, `/ui/tokens.css`, `/ui/glass.css`, `/ui/components.js` | GET | the static viewer surface (fixed whitelist, read-only): the viewer shell, the renderer scripts, and the shared Fathom Glass stylesheets + web components from the repo's `ui/` directory. |
+| `/api/proposals`             | POST   | `{ space_id, actor, change_kind, target?, payload?, preview?, variants? }` — creates a PENDING proposal via the core `proposeAction` (record-only) and records it in the bridge ledger; `201 { proposal_id, status: "pending" }`. The editing kinds `modify`/`discard` require `payload.element_id`; `variants` is the optional candidate set (2..5). `400 invalid_input`, `404 scene_not_found`. Never writes the scene. |
+| `/api/proposals/:id/decide`  | POST   | `{ outcome, actor, selected_variant?, patch? }` — records the human decision (accepted/modified/rejected) via the core `decideProposal` and returns the decided proposal. `404 not_found` (unknown id), `400 invalid_input`, `409 already_decided`. Never writes the scene. |
 
 ## Viewer
 
@@ -48,6 +63,9 @@ Environment:
   → RenderModel → `FathomRender.drawScene(ctx, model)`.
 - `FathomInteract` drives pan/zoom/hit-test/selection/search; the semantic
   inspector reads the live RenderModel.
+- The prompt → propose → decide loop (the `ui/` web components) writes through
+  `POST /api/proposals` / `POST /api/proposals/:id/decide` — record-only; the
+  canvas never mutates the scene.
 - Bridge errors (no spaces, scene fetch failure) surface as a visible message,
   never a blank canvas.
 

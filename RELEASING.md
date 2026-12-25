@@ -15,6 +15,10 @@ automatically.
   then publishes from `core/` with `npm publish --provenance --access public`.
   It requires the `NPM_TOKEN` repository secret; if the secret is absent the
   publish step is refused and the run fails loudly (it never half-publishes).
+  Third-party actions are pinned to immutable commit SHAs; the job is gated on an
+  `npm-publish` environment (which must be created in the repository settings) and
+  its release-ref guard refuses to publish from a ref that is neither the default
+  branch nor a tag.
 - **CI workflow** — [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
   install/typecheck/build/test on `ubuntu-latest` + `macos-latest`. Unaffected
   by releases.
@@ -57,9 +61,12 @@ dispatching. Do not mix it with unrelated changes.
 
 The release workflow is **manual-dispatch-only**. To release:
 
-1. Confirm the `NPM_TOKEN` repository secret is configured (see below).
-2. On GitHub: **Actions → Release → Run workflow** (or `gh workflow run
-   release.yml`). The workflow re-runs install/typecheck/test/build and then
+1. Confirm the `NPM_TOKEN` repository secret is configured (see below) and the
+   `npm-publish` environment exists (Settings → Environments) — the publish job
+   is gated on it.
+2. Dispatch from the default branch or a tag (the release-ref guard refuses any
+   other ref). On GitHub: **Actions → Release → Run workflow** (or `gh workflow
+   run release.yml`). The workflow re-runs install/typecheck/test/build and then
    publishes.
 
 Alternatively, a human may publish manually from a clean checkout:

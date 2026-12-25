@@ -58,6 +58,15 @@ Generic MCP client configuration (the `mcpServers` shape used by most clients):
 If `fathom-mcp` is not on the client's PATH, use `command: "node"` with
 `args: ["/absolute/path/to/core/dist/mcp/server.js"]` and the same `env`.
 
+A second stdio bin, `fathom-mcp-discovery`
+(`./dist/mcp/discovery-server.js`), is a discovery proxy over the frozen
+41-tool surface: it exposes 4 tools (`fathom_discover`, `fathom_tools`,
+`fathom_invoke`, `fathom_element`) so a context-budget-constrained agent can
+mount a tiny surface and load tool schemas on demand instead of all 41.
+`fathom_invoke` forwards the real server's result verbatim and the frozen
+surface is untouched. Run it the same way:
+`FATHOM_SCENES_DIR=./scenes node core/dist/mcp/discovery-server.js`.
+
 **Board initialization**: no MCP tool creates the board. Initialize
 `board.json` once through the library (`createBoard()` +
 `saveBoard(scenesDir, board)`); until then `fathom://board` reads and
@@ -212,18 +221,20 @@ publishing is a human decision.
 
 - **Node.js >= 22** (`core/package.json` `engines`; developed and CI-tested on
   22.x).
-- **Linux and macOS only.** Windows is not supported for the lock-based store:
-  the rename/rmdir-based userspace lock is not yet portable (EPERM /
-  delete-pending semantics), pending a portability pass. The CI matrix
-  (`.github/workflows/ci.yml`) runs `ubuntu-latest` + `macos-latest` and
-  intentionally excludes `windows-latest` until that pass lands.
+- **Linux, macOS and Windows.** The lock-based store is hardened for Windows
+  transient errors (bounded EPERM/EBUSY/EACCES retries, delete-pending `mkdir`
+  handling, trash sweep), pinned by `core/test/contract/v020-lock-stress.test.ts`.
+  The CI matrix (`.github/workflows/ci.yml`) runs `ubuntu-latest` + `macos-latest`
+  as the gating signal and collects Windows evidence through a non-blocking
+  `windows-latest` job (`continue-on-error: true`) pending full portability
+  validation — Windows is not a gating CI signal yet.
 - **Frozen 41-tool MCP surface.** The tool names, input properties and
   contract hints are frozen and pinned by an explicit count assertion in
   `core/mcp/server.test.ts` (the surface grew 21 → 41 across versions; every
   addition was additive — the frozen tools keep their exact shape).
 - **Versioning.** The package follows Semantic Versioning with a Keep a
   Changelog format (`CHANGELOG.md`); the public version sequence is `0.1.0` →
-  `0.1.1` (current). The `v0.x` labels used in code comments, tests and design
+  `0.1.1` → `0.1.2` (current). The `v0.x` labels used in code comments, tests and design
   records are internal iteration labels, not public releases (see the
   «Internal version mapping» note in `CHANGELOG.md`). The scene contract
   (`0.6.0`) and board contract (`0.3.0`) version independently of the package
