@@ -38,6 +38,7 @@ import {
   decideResult,
   getScene,
   openSession,
+  recordContext,
   recordResult,
   removeAdapter,
   removeElement,
@@ -45,13 +46,16 @@ import {
   saveScene,
   setVisual,
   transitionSession,
+  updateElement,
 } from "../../src/index.js";
 import type {
+  AgentContext,
   Board,
   DecideResultInput,
   Scene,
   SessionState,
 } from "../../src/index.js";
+import { AGENT_CONTEXTS_MAX, CONTEXT_COMMENT_BODY_MAX } from "../../src/sessions.js";
 import { HUMAN, addNode, makeScene, nodeIdByKey } from "./helpers.js";
 
 let scenesDir: string;
@@ -783,6 +787,84 @@ describe("recordResult / decideResult: results never mutate the design (INV-06)"
     // Acceptance does NOT integrate anything: design integration still goes
     // through an accepted proposal (pinned in v02-consolidate.test.ts).
     expect(getScene(scenesDir, "page:main").semantic_layer.agent_actions).toEqual([]);
+  });
+});
+
+describe("memory hygiene (T1/T2): bounded agent_contexts accumulation and comment bodies", () => {
+  /** A minimal valid context for the board's space (recordContext integrity). */
+  function contextFor(index: number): AgentContext {
+    return {
+      context_id: `ctx:cap-${index}`,
+      space_id: "page:main",
+      scope_keys: ["A1"],
+      included: [],
+      excluded: [],
+      redaction_policy: REDACTION_POLICY_NO_SECRETS,
+      provenance: { kind: "agent", origin: `cap-${index}` },
+    };
+  }
+
+  it("T1: recordContext keeps only the most recent AGENT_CONTEXTS_MAX contexts, newest last", () => {
+    const board = boardWithAdapter();
+    const total = AGENT_CONTEXTS_MAX + 5;
+    let current = board;
+    for (let i = 0; i < total; i += 1) {
+      current = recordContext(current, contextFor(i));
+    }
+    // The cap holds: only the most recent AGENT_CONTEXTS_MAX survive.
+    expect(current.agent_contexts).toHaveLength(AGENT_CONTEXTS_MAX);
+    // Oldest-first order is preserved; the dropped ones are the oldest.
+    expect(current.agent_contexts.map((c) => c.context_id)).toEqual(
+      Array.from({ length: AGENT_CONTEXTS_MAX }, (_, k) => `ctx:cap-${total - AGENT_CONTEXTS_MAX + k}`),
+    );
+    // The just-recorded context is intact and is the newest entry.
+    const newest = current.agent_contexts[current.agent_contexts.length - 1];
+    expect(newest.context_id).toBe(`ctx:cap-${total - 1}`);
+    expect(newest).toEqual(contextFor(total - 1));
+    // Purity: the input board never accumulated anything.
+    expect(board.agent_contexts).toHaveLength(0);
+  });
+
+  it("T1: a context referenced by a work session is never dropped (board integrity)", () => {
+    const board = boardWithAdapter();
+    const scene = richScene();
+    const opened = openSession(board, {
+      adapter_id: "adp:test",
+      originating_space_id: "page:main",
+      scope_keys: ["A1"],
+      goal: "g",
+      scene,
+    });
+    const sessionContextId = opened.session.context_id;
+    let current = opened.board;
+    const fillers = AGENT_CONTEXTS_MAX + 3;
+    for (let i = 0; i < fillers; i += 1) {
+      current = recordContext(current, contextFor(i));
+    }
+    // The session's context survives the cap; total = cap + the referenced one.
+    expect(current.agent_contexts.some((c) => c.context_id === sessionContextId)).toBe(true);
+    expect(current.agent_contexts).toHaveLength(AGENT_CONTEXTS_MAX + 1);
+  });
+
+  it("T2: an over-long comment body is truncated with the explicit marker; a body at the cap travels intact", () => {
+    let scene = richScene();
+    const commentId = scene.semantic_layer.comments[0].id;
+    // Over the cap in code points: cap-1 ASCII chars + an astral emoji + a tail.
+    const overLong = "x".repeat(CONTEXT_COMMENT_BODY_MAX - 1) + "🎨tail";
+    scene = updateElement(scene, commentId, { body: overLong });
+    const context = buildAgentContext(scene, { scope_keys: ["A1"] });
+    const body = context.included[0].comments![0].body!;
+    const prefix = "x".repeat(CONTEXT_COMMENT_BODY_MAX - 1);
+    // Truncated to exactly CONTEXT_COMMENT_BODY_MAX code points + the marker;
+    // the astral emoji is kept whole (never split mid-surrogate-pair).
+    expect(body).toBe(`${prefix}🎨…[truncated]`);
+    // A body exactly at the cap travels intact (no marker).
+    const atCap = "y".repeat(CONTEXT_COMMENT_BODY_MAX);
+    scene = updateElement(scene, commentId, { body: atCap });
+    const intact = buildAgentContext(scene, { scope_keys: ["A1"] });
+    expect(intact.included[0].comments![0].body).toBe(atCap);
+    // The scene itself is never mutated by the context builder (purity).
+    expect(scene.semantic_layer.comments[0].body).toBe(atCap);
   });
 });
 

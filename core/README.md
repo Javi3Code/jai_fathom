@@ -1683,7 +1683,9 @@ are **additive optional** fields — v0.8 T3/T4, v0.9 T2 and v0.9 T4, S3: stored
 **VIAJA (included)** — semantic identity of each selected element (category, semantic
 type, title, key), relations (edges touching the selection, with their relation type),
 containers holding the selection, referenced Documents/Media (as immediate context
-references), comments anchored to the selection, and — for exploration spaces — the
+references), comments anchored to the selection (bodies travel scrubbed **and
+capped** — `CONTEXT_COMMENT_BODY_MAX` code points with the `…[truncated]` marker,
+see «Memory & storage growth»), and — for exploration spaces — the
 parent lineage elements it derives from (`derivation_origin`).
 
 **NO VIAJA (excluded tokens, recorded in `agent_context.excluded`)** — exactly:
@@ -1773,6 +1775,35 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   non-integral stored scene — `getScene` inside the lock throws before any mutate runs.
 - Reads upgrade: `getScene` lifts a stored `0.1.0`, `0.2.0`, `0.3.0`, `0.4.0` or `0.5.0`
   scene to `0.6.0` on read; writes always store `0.6.0`.
+
+### Memory & storage growth
+
+Honest growth characteristics of the persistent documents (no hidden retention):
+
+- **Version snapshots** (`version-snapshots.json`): the store is a **full scene
+  snapshot per recorded version** — every version record carries its own complete
+  scene copy, so the store grows monotonically with the number of recorded
+  versions. **Snapshot retention is future work**: there is no automatic
+  pruning/eviction today, and adding one is a contract decision (snapshots are
+  the recovery anchor of the restore flow — dropping one is never silent).
+- **Command log** (`command-log.json`): **append-only and monotonic** — no
+  update/delete API exists. The only bounded retention is the **explicit**
+  `_command_log_compact` (REM compaction, v0.9 T4): keep the last N entries plus
+  every provenance anchor (crystallization evidence / command-sourced traces);
+  never an automatic sweep on write.
+- **Agent contexts** (`board.json` `agent_contexts[]`): **capped** — the board
+  keeps at most `AGENT_CONTEXTS_MAX` (**200**) contexts, the most recent ones
+  (`core/src/sessions.ts`), so board writes and `_board_get` never bloat
+  unboundedly. A context referenced by a work session is **never** dropped (board
+  integrity: a session's `context_id` must resolve), so a board with many
+  sessions may hold slightly more than the cap. The just-recorded context is
+  always the newest entry and always survives; the cap trims, it never rejects
+  (no error path, no schema change).
+- **Comment bodies in built contexts**: a comment body copied into an agent
+  context is capped at `CONTEXT_COMMENT_BODY_MAX` (**2000** code points) and
+  truncated with the explicit `…[truncated]` marker — one huge comment can never
+  blow up a context. The full body stays in the scene file, untouched; the cap
+  is internal to the context builder (no surface change).
 
 ### Recovery under failure
 
