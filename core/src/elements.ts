@@ -1,7 +1,15 @@
 /**
- * Internal element helpers shared by keys, scene builders and integrity checks.
- * Not part of the frozen public API.
+ * Element helpers: the internal element helpers shared by keys, scene
+ * builders and integrity checks, plus the additive element content read
+ * (`getElementContent` — the context dimension of the «mejorar absolutamente
+ * todos» program): a library-level read that returns ONE element's content
+ * for an agent holding its id (`el:<uuid>` or `el:<slug>`), without a
+ * whole-scene `_scene_get` dump (token-expensive). The frozen 41-tool MCP
+ * surface is untouched; `getElementContent` is the additive public export
+ * consumed by the discovery server's `fathom_element` tool.
  */
+import { FathomIntegrityError, FathomValidationError } from "./errors.js";
+import { getScene } from "./store.js";
 import type {
   Scene,
   SemanticCategory,
@@ -47,4 +55,50 @@ export function replaceElement(scene: Scene, mutated: SemanticElement): void {
     throw new Error(`element ${mutated.id} not found in collection ${COLLECTION_OF[mutated.category]}`);
   }
   collection[index] = mutated;
+}
+
+/**
+ * Element id grammar — mirrors the scene schema `element_id` def
+ * (`^el:[a-z0-9][a-z0-9_-]*$`), the same convention as the private mirror in
+ * bulk.ts (bulk.ts is outside this change's edit surface).
+ */
+const ELEMENT_ID_PATTERN = /^el:[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * Read ONE element's content by id — the additive context-dimension read:
+ * an agent holding an element id (`el:<uuid>` or `el:<slug>`) fetches that
+ * element's content (label, type, category and the content/body fields the
+ * element carries) without a whole-scene `_scene_get` dump.
+ *
+ * Discipline (the existing typed-error conventions, reused — never new codes):
+ * - the element id grammar is checked BEFORE any filesystem access (the v022
+ *   grammar-before-FS convention): an invalid id throws the typed
+ *   `invalid_input` (FathomValidationError);
+ * - a missing space throws the typed `scene_not_found` (FathomStoreError —
+ *   the getScene store convention);
+ * - a missing element throws the typed `unknown_element`
+ *   (FathomIntegrityError — the scene.ts integrity convention).
+ *
+ * Read-only: the scene is loaded through getScene (stored legacy scenes
+ * upgrade on read) and the returned element is a copy — mutating it never
+ * touches the stored scene.
+ */
+export function getElementContent(
+  scenesDir: string,
+  spaceId: string,
+  elementId: string,
+): SemanticElement {
+  if (typeof elementId !== "string" || !ELEMENT_ID_PATTERN.test(elementId)) {
+    throw new FathomValidationError(
+      `invalid element id '${String(elementId)}' (expected the element id grammar ${ELEMENT_ID_PATTERN.source})`,
+      "invalid_input",
+    );
+  }
+  // Missing space -> scene_not_found (the getScene store convention).
+  const scene = getScene(scenesDir, spaceId);
+  const element = findElement(scene, elementId);
+  if (!element) {
+    throw new FathomIntegrityError(`unknown element: '${elementId}'`, "unknown_element");
+  }
+  return structuredClone(element);
 }

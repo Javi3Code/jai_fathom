@@ -200,6 +200,16 @@ export {
 // Referential integrity check (shared by the builders and the scene store)
 export { assertSceneIntegrity } from "./scene.js";
 
+// Additive element content read (the context dimension of the «mejorar
+// absolutamente todos» program): getElementContent returns ONE element's
+// content by id (`el:<uuid>` or `el:<slug>`) without a whole-scene dump.
+// Typed errors reuse the existing conventions: invalid grammar ->
+// `invalid_input` (before any filesystem access), missing space ->
+// `scene_not_found` (the getScene store convention), missing element ->
+// `unknown_element` (the scene.ts integrity convention). Additive: the
+// frozen 41-tool MCP surface is untouched.
+export { getElementContent } from "./elements.js";
+
 // Bulk scene assembly (v0.14, the additive bulk path for the v0.12 scale
 // audit item C): assembles a valid Scene from descriptor arrays in a single
 // O(N) pass — no per-element structuredClone of the whole scene, no
