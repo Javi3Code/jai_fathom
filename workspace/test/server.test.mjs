@@ -920,6 +920,263 @@ test("GET /api/proposals stays behind the loopback guard: non-loopback Host -> 4
   }
 });
 
+// --- UX increment 2 (fathom-ux-workspace T1 inc 2): candidate sets + modify -----
+//
+// A proposal may carry a candidate set (core `variants`, 2..5 entries); the
+// decide endpoint forwards `selected_variant` (required for accepted/modified
+// on a variants proposal) and `patch` (for a modified decision). The bridge
+// stays record-only: the scene file is byte-identical throughout (ADR 0005).
+
+/** A valid 2-entry candidate set for a create proposal on a stored A1 scene. */
+function candidateVariants() {
+  return [
+    {
+      variant_id: "var:a",
+      label: "Concisa",
+      payload: {
+        category: "nodes",
+        input: {
+          semantic_type: "concept",
+          title: "idea — concisa",
+          provenance: { kind: "agent", origin: "test" },
+          key: "A2",
+        },
+      },
+    },
+    {
+      variant_id: "var:b",
+      label: "Extendida",
+      payload: {
+        category: "nodes",
+        input: {
+          semantic_type: "concept",
+          title: "idea — extendida",
+          provenance: { kind: "agent", origin: "test" },
+          key: "A3",
+        },
+      },
+    },
+  ];
+}
+
+test("POST /api/proposals with variants records the candidate set; GET /api/proposals lists the variants", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const dirBefore = readdirSync(dir).sort();
+  const bridge = await startBridge(dir, core);
+  try {
+    const variants = candidateVariants();
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "Add an 'idea' concept",
+      variants,
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.proposals.length, 1);
+    const entry = body.proposals[0];
+    assert.equal(entry.proposal_id, proposal_id);
+    assert.equal(entry.state, "pending");
+    assert.deepEqual(entry.variants, variants, "the candidate set must be listed verbatim");
+    // Record-only (ADR 0005): the scene file is byte-identical, no new document.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    assert.deepEqual(readdirSync(dir).sort(), dirBefore, "no new document may appear");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("POST /api/proposals bad variants -> 400 invalid_input (core grammar: 2..5 unique entries)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha");
+  const bridge = await startBridge(dir, core);
+  try {
+    const one = candidateVariants().slice(0, 1);
+    const dup = [
+      { variant_id: "var:x", label: "X", payload: { category: "nodes", input: { semantic_type: "concept", title: "x" } } },
+      { variant_id: "var:x", label: "Y", payload: { category: "nodes", input: { semantic_type: "concept", title: "y" } } },
+    ];
+    for (const [variants, label] of [
+      ["not-an-array", "non-array variants"],
+      [one, "single-entry candidate set"],
+      [dup, "duplicate variant_id"],
+    ]) {
+      const res = await rawPost(bridge.port, "/api/proposals", {
+        space_id: "page:alpha",
+        actor: "agent:test-harness",
+        change_kind: "create",
+        preview: "p",
+        variants,
+      });
+      assert.equal(res.status, 400, `${label}: expected 400, got ${res.status}`);
+      assert.equal(JSON.parse(res.body).error.code, "invalid_input", `${label}: expected invalid_input`);
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("decide with a valid selected_variant is accepted and recorded (scene byte-identical)", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const variants = candidateVariants();
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "Add an 'idea' concept",
+      variants,
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "accepted",
+      actor: "human:javi",
+      selected_variant: "var:b",
+    });
+    assert.equal(res.status, 200, `expected 200, got ${res.status}: ${res.body}`);
+    const decided = JSON.parse(res.body);
+    assert.equal(decided.state, "accepted");
+    assert.equal(decided.decision.outcome, "accepted");
+    assert.equal(decided.decision.selected_variant, "var:b", "the decision must record the selected candidate");
+    assert.deepEqual(decided.decision.rejected_variants, [{ variant_id: "var:a", label: "Concisa" }]);
+    // The selected variant's payload is the applied payload; the candidate
+    // set is discarded with the decision (core ADR 0014 behavior).
+    assert.deepEqual(decided.payload, variants[1].payload);
+    assert.equal(decided.variants, undefined, "the candidate set must be discarded with the decision");
+    // Record-only (ADR 0005): the scene file stays byte-identical.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after decide");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("decide with an INVALID selected_variant -> 400 invalid_input; the proposal stays pending", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "Add an 'idea' concept",
+      variants: candidateVariants(),
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+
+    const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "accepted",
+      actor: "human:javi",
+      selected_variant: "var:zzz",
+    });
+    assert.equal(res.status, 400, `expected 400, got ${res.status}: ${res.body}`);
+    assert.equal(JSON.parse(res.body).error.code, "invalid_input");
+    // The failed decision changed nothing: the proposal is still pending and
+    // the scene file is byte-identical.
+    const listing = await fetch(`${bridge.base}/api/proposals?space_id=${encodeURIComponent("page:alpha")}`);
+    const listed = await listing.json();
+    assert.equal(listed.proposals[0].state, "pending", "a rejected decision must leave the proposal pending");
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+    // A valid decision afterwards still works.
+    const ok = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "accepted",
+      actor: "human:javi",
+      selected_variant: "var:a",
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(JSON.parse(ok.body).state, "accepted");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("decide accepted on a variants proposal WITHOUT selected_variant -> 400 invalid_input", async () => {
+  const dir = makeTempScenesDir();
+  storeScene(core, dir, "page:alpha", "first node");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      preview: "Add an 'idea' concept",
+      variants: candidateVariants(),
+    });
+    assert.equal(created.status, 201);
+    const { proposal_id } = JSON.parse(created.body);
+    const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "accepted",
+      actor: "human:javi",
+    });
+    assert.equal(res.status, 400, `expected 400, got ${res.status}: ${res.body}`);
+    assert.equal(JSON.parse(res.body).error.code, "invalid_input");
+  } finally {
+    await bridge.close();
+  }
+});
+
+test("decide modified with a patch is recorded; a non-object patch -> 400 invalid_input", async () => {
+  const dir = makeTempScenesDir();
+  const scene = storeScene(core, dir, "page:alpha", "first node");
+  const elementId = scene.semantic_layer.nodes[0].id;
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core);
+  try {
+    const created = await rawPost(bridge.port, "/api/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "modify",
+      payload: { element_id: elementId, patch: { title: "old title" } },
+      preview: "Retitle the first node",
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    const { proposal_id } = JSON.parse(created.body);
+
+    // A non-object patch is a typed invalid_input failure.
+    const bad = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "modified",
+      actor: "human:javi",
+      patch: "not-an-object",
+    });
+    assert.equal(bad.status, 400, `expected 400 for a non-object patch, got ${bad.status}`);
+    assert.equal(JSON.parse(bad.body).error.code, "invalid_input");
+
+    // A valid modified decision with a patch is recorded.
+    const res = await rawPost(bridge.port, `/api/proposals/${encodeURIComponent(proposal_id)}/decide`, {
+      outcome: "modified",
+      actor: "human:javi",
+      patch: { title: "new title" },
+    });
+    assert.equal(res.status, 200, `expected 200, got ${res.status}: ${res.body}`);
+    const decided = JSON.parse(res.body);
+    assert.equal(decided.state, "modified");
+    assert.equal(decided.decision.outcome, "modified");
+    assert.equal(decided.decision.actor, "human:javi");
+    // Record-only (ADR 0005): the scene file stays byte-identical.
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical after decide");
+  } finally {
+    await bridge.close();
+  }
+});
+
 // --- read-only guarantee: NO write endpoint exists ----------------------------
 
 test("no write endpoint exists: POST/PUT/PATCH/DELETE on /api/scenes/:id are rejected", async () => {

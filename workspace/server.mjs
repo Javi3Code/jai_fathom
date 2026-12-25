@@ -59,19 +59,28 @@
  *                                 web-components script (/ui/components.js)
  *                                 from the repo's ui/ directory.
  *   POST /api/proposals        -> { space_id, actor, change_kind, payload?,
- *                                 preview? } creates a PENDING proposal via
- *                                 the core proposeAction (record-only) and
- *                                 records it in the bridge ledger; returns
- *                                 201 { proposal_id, status: "pending" }.
- *                                 400 invalid_input (bad body / empty actor /
- *                                 bad change_kind), 404 scene_not_found
+ *                                 preview?, variants? } creates a PENDING
+ *                                 proposal via the core proposeAction
+ *                                 (record-only) and records it in the bridge
+ *                                 ledger; returns 201 { proposal_id, status:
+ *                                 "pending" }. `variants` is the optional
+ *                                 candidate set (2..5 entries, the core's
+ *                                 grammar — UX increment 2): the proposal
+ *                                 carries the candidate set and a decision
+ *                                 must select one. 400 invalid_input (bad
+ *                                 body / empty actor / bad change_kind /
+ *                                 bad variants), 404 scene_not_found
  *                                 (unknown space). Never writes the scene.
- *   POST /api/proposals/:id/decide -> { outcome, actor } records the human
- *                                 decision (accepted|modified|rejected) via
- *                                 the core decideProposal and returns the
- *                                 decided proposal; 404 not_found (unknown
- *                                 proposal id), 400 invalid_input (bad
- *                                 outcome / missing actor), 409
+ *   POST /api/proposals/:id/decide -> { outcome, actor, selected_variant?,
+ *                                 patch? } records the human decision
+ *                                 (accepted|modified|rejected) via the core
+ *                                 decideProposal and returns the decided
+ *                                 proposal; 404 not_found (unknown proposal
+ *                                 id), 400 invalid_input (bad outcome /
+ *                                 missing actor / bad selected_variant —
+ *                                 unknown variant id on a candidate-set
+ *                                 proposal / missing selected_variant on a
+ *                                 candidate-set decision / bad patch), 409
  *                                 already_decided. Never writes the scene.
  *
  * Bind: 127.0.0.1 only. Port: FATHOM_WORKSPACE_PORT (default 4173).
@@ -329,6 +338,15 @@ function handlePropose(res, scenesDir, core, ledger, body) {
     sendError(res, 400, "invalid_input", "payload must be an object");
     return;
   }
+  // UX increment 2 (candidate sets): the optional `variants` candidate set is
+  // forwarded to the core proposeAction, which owns its grammar (2..5 entries,
+  // unique variant_ids, per-entry payload validation — every failure is a
+  // typed FathomError mapped to 400 invalid_input below). The bridge never
+  // re-implements the candidate-set validation.
+  if (body.variants !== undefined && !Array.isArray(body.variants)) {
+    sendError(res, 400, "invalid_input", "variants must be an array of candidate entries");
+    return;
+  }
 
   let scene;
   try {
@@ -346,6 +364,7 @@ function handlePropose(res, scenesDir, core, ledger, body) {
       preview,
       origin: actor,
       ...(body.payload !== undefined ? { payload: body.payload } : {}),
+      ...(body.variants !== undefined ? { variants: body.variants } : {}),
     });
   } catch (error) {
     if (error instanceof core.FathomError) {
@@ -376,7 +395,10 @@ function handlePropose(res, scenesDir, core, ledger, body) {
 
 /**
  * POST /api/proposals/:id/decide (ADR 0005 / S2): record a human decision on
- * a pending proposal through the core decideProposal. The decision is
+ * a pending proposal through the core decideProposal. The decision may carry
+ * `selected_variant` (UX increment 2 candidate sets: the candidate whose
+ * payload is applied; required for accepted/modified on a proposal with
+ * variants) and `patch` (for a modified decision). The decision is
  * recorded in the bridge ledger and the decided proposal is returned; the
  * scene is read through the core getScene but NEVER written — applying an
  * accepted change to the scene is out of scope for the bridge write path
@@ -430,13 +452,52 @@ function handleDecide(res, scenesDir, core, ledger, rawId, body) {
         },
       };
 
+  // UX increment 2 (candidate sets + modify): the decision may carry
+  // `selected_variant` (the candidate whose payload is applied — REQUIRED for
+  // accepted/modified on a proposal with variants, the core's rule) and
+  // `patch` (for a modified decision, merged over the proposal payload patch).
+  // The bridge validates the shapes and the selected_variant against the
+  // proposal's variant ids BEFORE calling the core; the core stays the
+  // authority (its typed invalid_variant/invalid_input failures map to 400
+  // invalid_input below).
+  const decision = {
+    proposal_id: proposalId,
+    outcome: body.outcome,
+    actor: body.actor,
+  };
+  if (body.selected_variant !== undefined) {
+    if (typeof body.selected_variant !== "string" || body.selected_variant.trim() === "") {
+      sendError(res, 400, "invalid_input", "selected_variant must be a non-empty string");
+      return;
+    }
+    const variants = entry.record.variants;
+    if (
+      variants !== undefined &&
+      !variants.some((variant) => variant.variant_id === body.selected_variant)
+    ) {
+      sendError(
+        res,
+        400,
+        "invalid_input",
+        `unknown selected_variant '${body.selected_variant}' (expected one of ${variants
+          .map((variant) => variant.variant_id)
+          .join(", ")})`,
+      );
+      return;
+    }
+    decision.selected_variant = body.selected_variant;
+  }
+  if (body.patch !== undefined) {
+    if (body.patch === null || typeof body.patch !== "object" || Array.isArray(body.patch)) {
+      sendError(res, 400, "invalid_input", "patch must be an object");
+      return;
+    }
+    decision.patch = body.patch;
+  }
+
   let decidedScene;
   try {
-    decidedScene = core.decideProposal(working, {
-      proposal_id: proposalId,
-      outcome: body.outcome,
-      actor: body.actor,
-    });
+    decidedScene = core.decideProposal(working, decision);
   } catch (error) {
     if (error instanceof core.FathomError) {
       if (error.code === "unknown_proposal") {

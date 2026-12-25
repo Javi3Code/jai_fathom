@@ -50,7 +50,9 @@
   var pbScope = document.getElementById("pb-scope");
   var reviewBar = document.getElementById("review-bar");
   var rbMeta = document.getElementById("rb-meta");
+  var rbVariants = document.getElementById("rb-variants");
   var rbAccept = document.getElementById("rb-accept");
+  var rbModify = document.getElementById("rb-modify");
   var rbUndo = document.getElementById("rb-undo");
   var rbReject = document.getElementById("rb-reject");
   var palette = document.getElementById("palette");
@@ -87,7 +89,7 @@
   // mutates the scene or the store; the viewer stays read-only outside this
   // explicit flow.
   var currentSpaceId = null; // the loaded space — the proposal target
-  var pendingCandidate = null; // { proposal_id, preview, record? } — the candidate under review
+  var pendingCandidate = null; // { proposal_id, preview, record?, selectedVariantId? } — the candidate under review
   var proposalBusy = false; // a propose/decide request is in flight
   var scopePinned = null; // { id, title } — hand-anchored prompt scope (or null)
   // UX increment 1: the pending ledger records of the loaded space (GET
@@ -306,14 +308,17 @@
         var all = (result.body && result.body.proposals) || [];
         pendingProposals = all.filter(function (p) { return p.state === "pending"; });
         // Enrich the candidate under review with its ledger record (the
-        // inspector preview panel reads payload/variants from it).
+        // inspector preview panel reads payload/variants from it) and keep
+        // the selected candidate in sync with the record's candidate set.
         if (pendingCandidate) {
           var rec = pendingRecordById(pendingCandidate.proposal_id);
           if (rec) pendingCandidate.record = rec;
+          syncSelectedVariant();
         }
         if (ghostSelectedId && !pendingRecordById(ghostSelectedId)) ghostSelectedId = null;
         renderGhosts();
         renderInspector();
+        renderVariantPicker();
       })
       .catch(function () {
         if (spaceAtCall !== currentSpaceId) return;
@@ -326,6 +331,7 @@
     var rec = pendingRecordById(proposalId);
     if (!rec) return;
     pendingCandidate = { proposal_id: rec.proposal_id, preview: rec.preview, record: rec };
+    syncSelectedVariant();
     ghostSelectedId = rec.proposal_id;
     renderReviewBar();
     renderGhosts();
@@ -705,6 +711,7 @@
     pbInput.disabled = busy || !sceneReady;
     pbSend.disabled = busy || !sceneReady;
     setFgButtonDisabled(rbAccept, busy || !pendingCandidate);
+    setFgButtonDisabled(rbModify, busy || !pendingCandidate);
     setFgButtonDisabled(rbUndo, busy || !pendingCandidate);
     setFgButtonDisabled(rbReject, busy || !pendingCandidate);
   }
@@ -748,14 +755,109 @@
     return prefix + (best + 1);
   }
 
+  // UX increment 2 (candidate sets): the prompt proposes WITH a candidate set
+  // (2-5 variants, the core's grammar) so a proposal carries alternatives for
+  // the human to pick from. Three deterministic candidates derived from the
+  // prompt text; each variant carries its own create payload (a distinct
+  // stable key, so the applied candidate never collides with the scene).
+  function buildCandidateVariants(text) {
+    var base = nextKey();
+    var m = /^([A-Z]{1,2})([0-9]{1,4})$/.exec(base);
+    var prefix = m[1];
+    var num = parseInt(m[2], 10);
+    var titles = [text, text + " — resumen", text + " — extendida"];
+    var labels = ["A · concisa", "B · estándar", "C · extendida"];
+    var variants = [];
+    for (var i = 0; i < titles.length; i += 1) {
+      variants.push({
+        variant_id: "var:" + String.fromCharCode(97 + i),
+        label: labels[i],
+        payload: {
+          category: "nodes",
+          input: {
+            semantic_type: "concept",
+            title: titles[i],
+            provenance: { kind: "agent", origin: "workspace-viewer" },
+            key: prefix + (num + i),
+          },
+        },
+      });
+    }
+    return variants;
+  }
+
+  // Keep the selected candidate in sync with the record's candidate set:
+  // the first variant by default, the previous selection when it still exists.
+  function syncSelectedVariant() {
+    if (!pendingCandidate) return;
+    var rec = pendingCandidate.record;
+    var variants = rec && rec.variants;
+    if (!variants || variants.length === 0) {
+      pendingCandidate.selectedVariantId = null;
+      return;
+    }
+    var known = false;
+    for (var i = 0; i < variants.length; i += 1) {
+      if (variants[i].variant_id === pendingCandidate.selectedVariantId) known = true;
+    }
+    if (!known) pendingCandidate.selectedVariantId = variants[0].variant_id;
+  }
+
+  // The CANDIDATE PICKER (UX increment 2): the review bar lists the proposal's
+  // variants and selects one — the decision (⏎/⌘⏎, Modificar, Aceptar) carries
+  // the selected variant_id. Read-only until decided: nothing is written to
+  // the scene (ADR 0005).
+  function renderVariantPicker() {
+    if (!rbVariants) return;
+    rbVariants.textContent = "";
+    var rec = pendingCandidate && pendingCandidate.record;
+    var variants = rec && rec.variants;
+    if (!variants || variants.length === 0) {
+      rbVariants.hidden = true;
+      return;
+    }
+    rbVariants.hidden = false;
+    for (var i = 0; i < variants.length; i += 1) {
+      var variant = variants[i];
+      var selected = variant.variant_id === pendingCandidate.selectedVariantId;
+      var chip = el("button", "variant-chip" + (selected ? " selected" : ""), variant.label);
+      chip.type = "button";
+      chip.setAttribute("role", "radio");
+      chip.setAttribute("aria-pressed", selected ? "true" : "false");
+      chip.setAttribute("aria-label", "Candidata " + variant.label + " (" + variant.variant_id + ")");
+      chip.disabled = proposalBusy;
+      chip.addEventListener("click", (function (id) {
+        return function () { selectVariant(id); };
+      })(variant.variant_id));
+      rbVariants.appendChild(chip);
+    }
+  }
+
+  function selectVariant(variantId) {
+    if (!pendingCandidate || proposalBusy) return;
+    pendingCandidate.selectedVariantId = variantId;
+    renderVariantPicker();
+    var rec = pendingCandidate.record;
+    var label = variantId;
+    if (rec && rec.variants) {
+      for (var i = 0; i < rec.variants.length; i += 1) {
+        if (rec.variants[i].variant_id === variantId) label = rec.variants[i].label;
+      }
+    }
+    setStatus("Candidata seleccionada: " + label +
+      " — ⏎/⌘⏎ acepta con esta variante; nada se escribe en la escena (ADR 0005).");
+  }
+
   function renderReviewBar() {
     if (!pendingCandidate) {
       reviewBar.hidden = true;
       rbMeta.textContent = "";
+      renderVariantPicker();
       return;
     }
     reviewBar.hidden = false;
     rbMeta.textContent = "pendiente · " + pendingCandidate.preview;
+    renderVariantPicker();
   }
 
   function clearPendingCandidate() {
@@ -788,21 +890,16 @@
       return;
     }
     setProposalBusy(true);
-    setStatus("Prompt enviado al write path — creando la candidata pendiente…");
+    setStatus("Prompt enviado al write path — creando el conjunto de candidatas pendiente…");
     postJson("/api/proposals", {
       space_id: currentSpaceId,
       actor: "agent:workspace-viewer",
       change_kind: "create",
       preview: text,
-      payload: {
-        category: "nodes",
-        input: {
-          semantic_type: "concept",
-          title: text,
-          provenance: { kind: "agent", origin: "workspace-viewer" },
-          key: nextKey(),
-        },
-      },
+      // UX increment 2: the proposal carries a candidate set (2-5 variants,
+      // the core's grammar) — the review bar becomes a candidate picker and
+      // the decision selects one (selected_variant).
+      variants: buildCandidateVariants(text),
     })
       .then(function (result) {
         if (!result.ok) {
@@ -815,13 +912,15 @@
         setProposalBusy(false);
         renderReviewBar();
         // UX increment 1: the new pending proposal appears as a ghost on the
-        // canvas (the ledger listing is read-only; nothing is written).
+        // canvas (the ledger listing is read-only; nothing is written). The
+        // listing enriches the candidate with its record (the variant set the
+        // picker renders).
         refreshPendingProposals();
         // Two-keystroke accept: the Aceptar button takes focus, so the next ⏎
         // (or ⌘⏎ from anywhere) records the decision. Nothing is written to
         // the scene — the decision goes through the bridge write path only.
-        setStatus("Candidata pendiente " + result.body.proposal_id +
-          " — ⏎ o ⌘⏎ registra la decisión; nada se escribe en la escena (ADR 0005).");
+        setStatus("Candidatas pendientes " + result.body.proposal_id +
+          " — elige una variante en la barra y ⏎ o ⌘⏎ registra la decisión; nada se escribe en la escena (ADR 0005).");
         rbAccept.focus();
       })
       .catch(function (e) {
@@ -830,21 +929,24 @@
       });
   }
 
-  function decidePending(outcome) {
+  function decidePending(outcome, patch) {
     if (!pendingCandidate || proposalBusy) return;
     setProposalBusy(true);
     setStatus("Registrando la decisión (" + outcome + ") en el write path…");
-    postJson("/api/proposals/" + encodeURIComponent(pendingCandidate.proposal_id) + "/decide", {
-      outcome: outcome,
-      actor: "human:viewer",
-    })
+    var body = { outcome: outcome, actor: "human:viewer" };
+    // UX increment 2: the decision carries the selected candidate (required
+    // for accepted/modified on a proposal with variants) and, for a modified
+    // decision, the human patch merged over the proposal payload patch.
+    if (pendingCandidate.selectedVariantId) body.selected_variant = pendingCandidate.selectedVariantId;
+    if (patch !== undefined) body.patch = patch;
+    postJson("/api/proposals/" + encodeURIComponent(pendingCandidate.proposal_id) + "/decide", body)
       .then(function (result) {
         if (!result.ok) {
           setProposalBusy(false);
           setStatus("Decisión fallida — " + errorInfo(result));
           return;
         }
-        var label = outcome === "accepted" ? "aceptada" : "rechazada";
+        var label = outcome === "accepted" ? "aceptada" : outcome === "modified" ? "modificada" : "rechazada";
         setStatus("Propuesta " + label + " — decisión registrada en el bridge; la escena no se muta (ADR 0005).");
         clearPendingCandidate();
         // The decided proposal leaves the pending list: its ghost disappears.
@@ -855,6 +957,31 @@
         setProposalBusy(false);
         setStatus("Decisión fallida — " + e.message + ".");
       });
+  }
+
+  // UX increment 2 (modify): record a "modified" decision with a human patch
+  // (JSON object) merged over the proposal payload patch by the core. The
+  // patch is asked for as JSON (the workspace is a dev surface); an invalid
+  // patch never reaches the write path.
+  function modifyPending() {
+    if (!pendingCandidate || proposalBusy) return;
+    var raw = window.prompt(
+      "Patch JSON para la decisión 'modified' (se fusiona sobre el payload de la propuesta):",
+      '{"title": "nuevo título"}',
+    );
+    if (raw === null) return; // cancelled — nothing is decided
+    var patch;
+    try {
+      patch = JSON.parse(raw);
+    } catch (e) {
+      setStatus("Patch inválido — " + e.message + ". No se registró ninguna decisión.");
+      return;
+    }
+    if (patch === null || typeof patch !== "object" || Array.isArray(patch)) {
+      setStatus("El patch debe ser un objeto JSON. No se registró ninguna decisión.");
+      return;
+    }
+    decidePending("modified", patch);
   }
 
   // Deshacer: dismiss the preview WITHOUT deciding — the proposal stays
@@ -913,6 +1040,7 @@
   });
 
   rbAccept.addEventListener("click", function () { decidePending("accepted"); });
+  rbModify.addEventListener("click", modifyPending);
   rbReject.addEventListener("click", function () { decidePending("rejected"); });
   rbUndo.addEventListener("click", dismissPending);
 
@@ -948,6 +1076,9 @@
     } else if (e.key === "u" || e.key === "U") {
       e.preventDefault();
       dismissPending();
+    } else if (e.key === "m" || e.key === "M") {
+      e.preventDefault();
+      modifyPending();
     }
   });
 
@@ -966,10 +1097,18 @@
       },
       {
         id: "accept", label: "Aceptar la propuesta pendiente", shortcut: "⌘⏎",
-        keywords: "aceptar decidir propuesta",
+        keywords: "aceptar decidir propuesta variante candidata",
         run: function () {
           if (!pendingCandidate) { setStatus("No hay propuesta pendiente que aceptar."); return; }
           decidePending("accepted");
+        },
+      },
+      {
+        id: "modify", label: "Modificar la propuesta pendiente (patch JSON)", shortcut: "M",
+        keywords: "modificar patch decidir propuesta variante",
+        run: function () {
+          if (!pendingCandidate) { setStatus("No hay propuesta pendiente que modificar."); return; }
+          modifyPending();
         },
       },
       {

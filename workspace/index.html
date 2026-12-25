@@ -188,10 +188,39 @@
       position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px;
       z-index: 7;
       max-width: calc(100% - 24px);
+      flex-wrap: wrap;
+      justify-content: center;
     }
     #review-bar[hidden] { display: none; }
     #review-bar .fg-review__meta {
       max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    /* --- UX increment 2 (fathom-ux-workspace T1 inc 2): the CANDIDATE PICKER.
+       The review bar lists the proposal's variants (core candidate set, 2-5)
+       as radio chips; the selected one carries the decision
+       (selected_variant). Existing tokens only — the selected candidate takes
+       the reserved amber-family human-gate color (--proposal-pending), the
+       same family the ghost overlays and the PENDIENTE chip use. No new
+       components: plain buttons styled with the shell's tokens. */
+    .variant-picker {
+      display: flex; flex-wrap: wrap; justify-content: center;
+      gap: 6px; width: 100%;
+    }
+    .variant-picker[hidden] { display: none; }
+    .variant-chip {
+      font: 10px var(--font-mono);
+      color: var(--fg-muted);
+      background: none;
+      border: 1px solid var(--fg-hairline);
+      border-radius: 999px;
+      padding: 3px 10px;
+    }
+    .variant-chip:hover:not(:disabled) { border-color: var(--fg-accent); color: var(--fg-ink); }
+    .variant-chip.selected,
+    .variant-chip[aria-pressed="true"] {
+      color: var(--proposal-pending);
+      border-color: var(--proposal-pending);
+      background: var(--proposal-pending-halo);
     }
     /* --- UX increment 1 (fathom-ux-workspace T1): the pending-proposal ghosts.
        DOM-only overlay over the canvas (the renderer contract is untouched):
@@ -290,8 +319,8 @@
         </button>
         <span class="pb-sep" aria-hidden="true"></span>
         <input id="pb-input" type="text" class="pb-input fg-focus" autocomplete="off" disabled
-               placeholder="Prompt para el agente — ⏎ propone una variante candidata"
-               aria-label="Prompt para el agente (Enter propone)">
+               placeholder="Prompt para el agente — ⏎ propone un conjunto de candidatas"
+               aria-label="Prompt para el agente (Enter propone candidatas)">
         <span id="pb-scope" class="chip">sin alcance</span>
         <button id="pb-send" type="button" class="pb-send" disabled aria-label="Proponer la variante candidata (⏎)">
           <svg viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 8.5 L14 3 L10.5 14.5 L8.5 9.5 Z"/></svg>
@@ -302,14 +331,21 @@
            flow (ADR 0005). Reuses the fg-review-bar structure/classes/material
            (ui/components.js) with the required Aceptar/Deshacer/Rechazar
            actions (the component's native labels are Deshacer/Conservar/
-           Revisar). Aceptar/Rechazar POST /api/proposals/:id/decide; Deshacer
+           Revisar). UX increment 2: the bar carries the CANDIDATE PICKER
+           (#rb-variants — the proposal's variant set as radio chips; the
+           selected candidate travels as selected_variant) and the Modificar
+           action (a "modified" decision with a human JSON patch). Aceptar/
+           Modificar/Rechazar POST /api/proposals/:id/decide; Deshacer
            dismisses the preview (the proposal stays pending in the bridge
            ledger; nothing is written). Hidden until a candidate exists. -->
       <nav id="review-bar" class="fg-review fg-glass" aria-label="Barra de decisión de la propuesta pendiente" hidden>
         <span id="rb-state" class="chip gate">pendiente</span>
         <span id="rb-meta" class="fg-review__meta"></span>
+        <div id="rb-variants" class="variant-picker" role="radiogroup"
+             aria-label="Candidatas de la propuesta (elige una)" hidden></div>
         <div class="fg-review__actions">
           <fg-button id="rb-accept" variant="primary" label="✓ Aceptar  ⌘⏎"></fg-button>
+          <fg-button id="rb-modify" variant="secondary" label="✎ Modificar  M"></fg-button>
           <fg-button id="rb-undo" variant="secondary" label="↩ Deshacer  U"></fg-button>
           <fg-button id="rb-reject" variant="secondary" label="✕ Rechazar  R"></fg-button>
         </div>
