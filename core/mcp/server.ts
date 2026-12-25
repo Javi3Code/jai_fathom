@@ -1283,6 +1283,67 @@ export function createFathomMcpServer(
   }
 
   /**
+   * Shared command-log recording helper (the T1 `cmd:` grammar),
+   * parameterized by the absorption policy the call site's discipline
+   * requires:
+   *
+   * - `"best-effort"`: the mutation that triggers the record has already
+   *   been committed, so a log store failure (missing/corrupt log, lock
+   *   contention — `FathomStoreError`) is absorbed and reported as
+   *   `undefined` (no command recorded) instead of failing a tool whose
+   *   primary effect succeeded; any other error (a domain invariant
+   *   regression) propagates as a tool error.
+   * - `"strict"` (v0.10 T1 A2): the record is part of the committed unit —
+   *   every error propagates so the caller compensates the board write and
+   *   the failure path leaves state unchanged; success always carries the
+   *   command_id.
+   *
+   * `spaceId` is passed through to `recordCommand` (`undefined` = a
+   * board-level command: `recordCommand` treats an undefined `space_id`
+   * identically to an absent one). The named recorders (`recordRoutineCommand`,
+   * `recordOrgChartCommand`, `recordEventCommand`, ...) are thin adapters over
+   * this helper — one absorption implementation, many documented call sites.
+   */
+  function recordCommandWithPolicy(
+    kind: string,
+    actor: string,
+    payload: Record<string, unknown>,
+    spaceId: string | undefined,
+    policy: "strict",
+  ): string;
+  function recordCommandWithPolicy(
+    kind: string,
+    actor: string,
+    payload: Record<string, unknown>,
+    spaceId: string | undefined,
+    policy: "best-effort",
+  ): string | undefined;
+  function recordCommandWithPolicy(
+    kind: string,
+    actor: string,
+    payload: Record<string, unknown>,
+    spaceId: string | undefined,
+    policy: "best-effort" | "strict",
+  ): string | undefined {
+    if (policy === "strict") {
+      const entry = recordCommand(scenesDir, { kind, actor, payload, space_id: spaceId });
+      return entry.command_id;
+    }
+    try {
+      const entry = recordCommand(scenesDir, { kind, actor, payload, space_id: spaceId });
+      return entry.command_id;
+    } catch (error) {
+      // Best-effort: only log store failures stay absorbed (the triggering
+      // mutation is already committed); anything else propagates as a tool
+      // error.
+      if (error instanceof FathomStoreError) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  /**
    * v0.8 T2 (odd/tasks/fathom-core-v0.8.md): record the relation mutation of
    * an accepted/modified `relate`/`unrelate` decision in the append-only
    * command log (the T1 `cmd:` grammar: `cmd:relation-added` /
@@ -1335,17 +1396,7 @@ export function createFathomMcpServer(
       }
       payload = { relation_id: relationId };
     }
-    try {
-      const entry = recordCommand(scenesDir, { kind, actor, payload, space_id: spaceId });
-      return entry.command_id;
-    } catch (error) {
-      // Best-effort: only log store failures stay absorbed (the decision is
-      // already committed); anything else propagates as a tool error.
-      if (error instanceof FathomStoreError) {
-        return undefined;
-      }
-      throw error;
-    }
+    return recordCommandWithPolicy(kind, actor, payload, spaceId, "best-effort");
   }
 
   /**
@@ -1366,15 +1417,7 @@ export function createFathomMcpServer(
     actor: string,
     payload: Record<string, unknown>,
   ): string | undefined {
-    try {
-      const entry = recordCommand(scenesDir, { kind, actor, payload });
-      return entry.command_id;
-    } catch (error) {
-      if (error instanceof FathomStoreError) {
-        return undefined;
-      }
-      throw error;
-    }
+    return recordCommandWithPolicy(kind, actor, payload, undefined, "best-effort");
   }
 
   /**
@@ -1757,6 +1800,22 @@ export function createFathomMcpServer(
     },
   );
 
+  /**
+   * The command-log actor convention, shared by every human-actor tool: the
+   * `actor` argument must be a non-empty string (the runtime cannot verify
+   * human vs agent identity — the documented MCP limitation). Throws the
+   * typed `invalid_input` FathomValidationError on a blank or non-string
+   * actor. `context` appends the tool-specific parenthetical to the message
+   * (e.g. "only a human promotes relations"); the exact per-tool message is
+   * unchanged.
+   */
+  function requireActor(actor: unknown, context?: string): void {
+    if (typeof actor !== "string" || actor.trim() === "") {
+      const suffix = context === undefined ? "" : ` (${context})`;
+      throw new FathomValidationError(`actor must be a non-empty string${suffix}`, "invalid_input");
+    }
+  }
+
   // Tool: _proposal_decide (human actor only reaches terminal states)
   server.registerTool(
     "_proposal_decide",
@@ -1793,9 +1852,7 @@ export function createFathomMcpServer(
         // identity channel). The decision record trusts the supplied actor
         // string; this is a documented constraint of the MCP surface, not a new
         // field or tool.
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError("actor must be a non-empty string", "invalid_input");
-        }
+        requireActor(args.actor);
         // Validate the decision patch (ElementPatch shape) before any write.
         let validatedPatch: ElementPatch | undefined;
         if (args.patch !== undefined) {
@@ -2359,15 +2416,7 @@ export function createFathomMcpServer(
     payload: Record<string, unknown>,
     spaceId: string,
   ): string | undefined {
-    try {
-      const entry = recordCommand(scenesDir, { kind, actor, payload, space_id: spaceId });
-      return entry.command_id;
-    } catch (error) {
-      if (error instanceof FathomStoreError) {
-        return undefined;
-      }
-      throw error;
-    }
+    return recordCommandWithPolicy(kind, actor, payload, spaceId, "best-effort");
   }
 
   // Tool: _relation_crystallize (v0.9 T3: the crystallization promotion)
@@ -2412,12 +2461,7 @@ export function createFathomMcpServer(
       try {
         // The actor is validated at the boundary before any read (the
         // command-log actor convention).
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError(
-            "actor must be a non-empty string (only a human promotes relations)",
-            "invalid_input",
-          );
-        }
+        requireActor(args.actor, "only a human promotes relations");
         assertValidSpaceId(args.space_id);
         const scene = getScene(scenesDir, args.space_id);
         // The documented precedence: unknown_relation -> rel_type grammar ->
@@ -3363,15 +3407,7 @@ export function createFathomMcpServer(
     actor: string,
     payload: Record<string, unknown>,
   ): string | undefined {
-    try {
-      const entry = recordCommand(scenesDir, { kind, actor, payload });
-      return entry.command_id;
-    } catch (error) {
-      if (error instanceof FathomStoreError) {
-        return undefined;
-      }
-      throw error;
-    }
+    return recordCommandWithPolicy(kind, actor, payload, undefined, "best-effort");
   }
 
   // Tool: _delegation_add (v0.8 T3: human-actor delegation topology)
@@ -3400,12 +3436,7 @@ export function createFathomMcpServer(
     },
     async (args) => {
       try {
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError(
-            "actor must be a non-empty string (only a human draws delegation links)",
-            "invalid_input",
-          );
-        }
+        requireActor(args.actor, "only a human draws delegation links");
         let created: DelegationLink | undefined;
         await updateBoard(scenesDir, (current) => {
           const before = new Set((current.delegation_links ?? []).map((l) => l.link_id));
@@ -3457,12 +3488,7 @@ export function createFathomMcpServer(
     },
     async (args) => {
       try {
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError(
-            "actor must be a non-empty string (only a human removes delegation links)",
-            "invalid_input",
-          );
-        }
+        requireActor(args.actor, "only a human removes delegation links");
         await updateBoard(scenesDir, (current) => removeDelegationLink(current, args.link_id));
         const commandId = recordOrgChartCommand("cmd:delegation-removed", args.actor, {
           link_id: args.link_id,
@@ -3627,15 +3653,7 @@ export function createFathomMcpServer(
     actor: string,
     payload: Record<string, unknown>,
   ): string | undefined {
-    try {
-      const entry = recordCommand(scenesDir, { kind, actor, payload });
-      return entry.command_id;
-    } catch (error) {
-      if (error instanceof FathomStoreError) {
-        return undefined;
-      }
-      throw error;
-    }
+    return recordCommandWithPolicy(kind, actor, payload, undefined, "best-effort");
   }
 
   /**
@@ -3947,8 +3965,7 @@ export function createFathomMcpServer(
     actor: string,
     payload: Record<string, unknown>,
   ): string {
-    const entry = recordCommand(scenesDir, { kind, actor, payload });
-    return entry.command_id;
+    return recordCommandWithPolicy(kind, actor, payload, undefined, "strict");
   }
 
   // Tool: _priority_set (v0.9 T2: the scheduler's class assignment)
@@ -3982,9 +3999,7 @@ export function createFathomMcpServer(
       try {
         // The actor is validated at the boundary before any read (the
         // command-log actor convention).
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError("actor must be a non-empty string", "invalid_input");
-        }
+        requireActor(args.actor);
         // v0.10 T2 (B5): the pre-call board, for the lazy-sweep expiry diff
         // (expiredEventTransitions). The A2 compensation no longer restores
         // it — it uses the surgical inverse below (review-f8b72b8c52a07b7e).
@@ -4201,12 +4216,7 @@ export function createFathomMcpServer(
       try {
         // The actor is validated at the boundary before any read (the
         // command-log actor convention).
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError(
-            "actor must be a non-empty string (only a human promotes/demotes routines)",
-            "invalid_input",
-          );
-        }
+        requireActor(args.actor, "only a human promotes/demotes routines");
         let routine: Routine | undefined;
         await updateBoard(scenesDir, (current) => {
           // The domain owns the dispatch (the routine_id grammar, the state
@@ -4270,12 +4280,7 @@ export function createFathomMcpServer(
       try {
         // The actor is validated at the boundary before any read (the
         // command-log actor convention).
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError(
-            "actor must be a non-empty string (only a human compacts the command log)",
-            "invalid_input",
-          );
-        }
+        requireActor(args.actor, "only a human compacts the command log");
         const result = compactCommandLog(
           scenesDir,
           args.keep !== undefined ? { keep: args.keep } : {},
@@ -4332,12 +4337,7 @@ export function createFathomMcpServer(
         // The actor is validated at the boundary before any filesystem access
         // (the command-log actor convention), then the version_id grammar —
         // both before the unknown_version lookup (the _routine_set precedence).
-        if (typeof args.actor !== "string" || args.actor.trim() === "") {
-          throw new FathomValidationError(
-            "actor must be a non-empty string (only a human restores versions)",
-            "invalid_input",
-          );
-        }
+        requireActor(args.actor, "only a human restores versions");
         if (typeof args.version_id !== "string" || !VERSION_ID_PATTERN.test(args.version_id)) {
           throw new FathomValidationError(
             `invalid version_id '${String(args.version_id)}' (expected the version id grammar ${VERSION_ID_GRAMMAR})`,
