@@ -1769,6 +1769,29 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
 - Reads upgrade: `getScene` lifts a stored `0.1.0`, `0.2.0`, `0.3.0`, `0.4.0` or `0.5.0`
   scene to `0.6.0` on read; writes always store `0.6.0`.
 
+### Recovery under failure
+
+`restoreVersion` writes in a fixed order — validate everything first, persist the
+pre-restore backup snapshot, persist the restored version's own snapshot, commit
+BOTH version records in ONE `updateBoard`, and ONLY THEN write the live scene
+(`saveScene` last). The live scene is never overwritten before the snapshots and
+the board commit succeed, so every failure point leaves an identifiable, recoverable
+state:
+
+- **Snapshot-persistence failure** (before the board commit): the live scene and
+  the board are byte-identical; a snapshot already written is an orphan (no board
+  record) that is never read by a version lookup — harmless.
+- **Board-commit failure**: same — the live scene is byte-identical and both
+  snapshots are orphaned but harmless.
+- **Scene-write failure** (after the board commit): the board already records the
+  new version and the `pre_restore_version` backup, while the live scene still
+  holds the pre-restore content.
+
+Because the `pre_restore_version` backup carries its own snapshot, every state is
+recoverable without information loss: restore the backup (or re-run the restore).
+The fault-injection suite
+(`core/test/contract/v024-restore-fault-injection.test.ts`) pins these semantics.
+
 ## MCP server
 
 The package ships a stdio MCP server (`bin`: `fathom-mcp` → `dist/mcp/server.js`) built
