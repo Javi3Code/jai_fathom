@@ -62,12 +62,15 @@ If `fathom-mcp` is not on the client's PATH, use `command: "node"` with
 
 A second stdio bin, `fathom-mcp-discovery`
 (`./dist/mcp/discovery-server.js`), is a discovery proxy over the frozen
-41-tool surface: it exposes 4 tools (`fathom_discover`, `fathom_tools`,
-`fathom_invoke`, `fathom_element`) so a context-budget-constrained agent can
-mount a tiny surface and load tool schemas on demand instead of all 41.
-`fathom_invoke` forwards the real server's result verbatim and the frozen
-surface is untouched. Run it the same way:
-`FATHOM_SCENES_DIR=./scenes node core/dist/mcp/discovery-server.js`.
+41-tool surface: it exposes 7 tools (`fathom_discover`, `fathom_tools`,
+`fathom_invoke`, `fathom_element`, and the three optional memory tools
+`fathom_index_scene`, `fathom_semantic_search`,
+`fathom_suggest_relations` — see
+«[Rhizoma memory provider (optional)](#rhizoma-memory-provider-optional)»
+below) so a context-budget-constrained agent can mount a tiny surface and
+load tool schemas on demand instead of all 41. `fathom_invoke` forwards the
+real server's result verbatim and the frozen surface is untouched. Run it the
+same way: `FATHOM_SCENES_DIR=./scenes node core/dist/mcp/discovery-server.js`.
 
 **Board initialization**: no MCP tool creates the board. Initialize
 `board.json` once through the library (`createBoard()` +
@@ -77,6 +80,100 @@ exposes two resources: `fathom://scene/{space_id}` and `fathom://board`
 (both `application/json`). The full tool table with exact input properties is
 in [`core/README.md`](core/README.md) («MCP server») and in
 [`core/agent-card.json`](core/agent-card.json).
+
+## Rhizoma memory provider (optional)
+
+FATHOM can link to **Rhizoma** — a separate repository (`../jai_rizhoma`), a
+semantic-retrieval engine — as an OPTIONAL memory provider. The integration is
+denied by default: with no provider configured, FATHOM works fully unchanged
+and the memory tools answer the typed `integration_unavailable`. There is no
+hard coupling — Rhizoma is consumed over MCP stdio or the `rhiz` CLI, never
+imported, and the frozen 41-tool surface is untouched by all of it.
+
+### The three memory discovery tools
+
+The memory integration lives on the discovery surface
+(`fathom-mcp-discovery`), which grew from 4 to **7 tools**:
+
+- `fathom_index_scene` `{ space_id }` — indexes every living element of a
+  scene into the provider: one record per element with the deterministic id
+  `fathom:<space_id>:<element_id>` and the full FATHOM provenance
+  (`space_id`, `element_id`, `key`, `title`, `semantic_type`, `text`).
+  Idempotent — re-indexing updates the same record, never duplicates. A
+  partial write is observable: the error payload reports the indexed count,
+  the records committed so far and the failing element (a retry re-indexes
+  idempotently).
+- `fathom_semantic_search` `{ query, top_k?, space_id? }` — delegates to the
+  provider's search. Every hit carries the FATHOM provenance
+  (`space_id`, `element_id` — the coordinates the shipped adapters synthesize
+  from the deterministic record id), so a hit traces back to its scene
+  element.
+- `fathom_suggest_relations` `{ space_id, element_id, query?, rel_type?,
+  top_k? }` — on-demand relation suggestions: queries the provider's related
+  surface over the scene's living elements and creates a **PENDING `relate`
+  proposal** for each related living element that is not already related and
+  does not already carry a pending proposal. ADR 0005: nothing is applied —
+  a human decides via `_proposal_decide`. The default relation type is
+  `rel:suggested`.
+
+### Provider kinds
+
+- `mcp` (default — the product-facing primary path): search (`smart_search`)
+  and related (`find_related`) via the `rhizoma-mcp` binary over MCP stdio.
+  The Rhizoma MCP exposes **no write tool**, so the MCP kind cannot index:
+  `fathom_index_scene` under the MCP kind answers `provider_unsupported`.
+- `cli`: indexing via `rhiz remember` (the canonical MemoryRecord write),
+  with search as the fallback path via `rhiz search`. The `rhiz` CLI has no
+  `find_related` verb, so `fathom_suggest_relations` under the CLI kind
+  degrades to `provider_unsupported`.
+
+### Configuration (`FATHOM_RHIZOMA_*`)
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `FATHOM_RHIZOMA_ENABLED` | enable flag; truthy values `1`, `true`, `yes`, `on` (case-insensitive) | unset — disabled |
+| `FATHOM_RHIZOMA_PROVIDER` | provider kind: `mcp` or `cli` | `mcp` |
+| `FATHOM_RHIZOMA_MCP_BIN` | the `rhizoma-mcp` binary path (a bare name resolves via `PATH`) | `rhizoma-mcp` |
+| `FATHOM_RHIZOMA_CLI_BIN` | the `rhiz` binary path (a bare name resolves via `PATH`) | `rhiz` |
+| `FATHOM_RHIZOMA_STORE` | the canonical store path for the CLI adapter (`rhiz remember` / `rhiz search` require it) | unset |
+
+**Pre-installation preset** — the exact block to add when Rhizoma is
+installed; it activates the integration in one configuration step:
+
+```bash
+FATHOM_RHIZOMA_ENABLED=1
+FATHOM_RHIZOMA_PROVIDER=mcp
+FATHOM_RHIZOMA_MCP_BIN=rhizoma-mcp
+FATHOM_RHIZOMA_CLI_BIN=rhiz
+FATHOM_RHIZOMA_STORE=/absolute/path/to/rhizoma/store
+```
+
+The preset above activates the product-facing primary path (search/related
+via the Rhizoma MCP). To also index scenes (`fathom_index_scene`), switch
+`FATHOM_RHIZOMA_PROVIDER` to `cli` — the Rhizoma MCP exposes no write tool,
+so indexing goes through `rhiz remember` — and set `FATHOM_RHIZOMA_STORE` to
+the canonical store path.
+
+Detection is deny-by-default: no provider configured (enable flag absent or
+not truthy) means no provider, and the memory tools answer the typed
+`integration_unavailable` — everything else works unchanged. When enabled,
+the configured provider's binary presence is checked without crashing (an
+absolute path is checked directly; a bare name resolves through `PATH`); a
+missing binary resolves to a typed unavailable reason, never a crash.
+
+### Typed degradation codes
+
+- `integration_unavailable` — no memory provider is configured (the enable
+  flag is absent or not truthy, or the configured binary was not detected).
+  The tool's own error message names the required variables and the provider
+  kind, so the misconfiguration is discoverable from the message.
+- `provider_unsupported` — the configured provider kind cannot answer the
+  operation: the MCP kind cannot index (the Rhizoma MCP has no write tool);
+  the CLI kind cannot answer `related` (the `rhiz` CLI has no `find_related`
+  verb).
+- `provider_error` — the provider refused or failed (the transport worked).
+  The provider-side vocabulary also includes `provider_unavailable` and
+  `provider_usage`.
 
 ## Library integration
 

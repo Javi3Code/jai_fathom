@@ -57,6 +57,16 @@ tests and design records can cite the iteration that introduced a change.
   through the library proposal flow (ADR 0005 — a human decides, nothing is
   applied); default relation type `rel:suggested`; the CLI provider degrades to a
   typed `provider_unsupported`.
+- **Rhizoma memory-provider integration docs + pre-installation preset**
+  (`INTEGRATIONS.md`, `README.md`): a new «Rhizoma memory provider (optional)»
+  section documenting the optional, deny-by-default adapter — the three memory
+  discovery tools (`fathom_index_scene`, `fathom_semantic_search`,
+  `fathom_suggest_relations`; the discovery surface grew 4 → 7 tools, the frozen
+  41-tool surface untouched), the `mcp` / `cli` provider kinds (the Rhizoma MCP
+  exposes no write tool, so indexing goes through `rhiz remember`), the exact
+  `FATHOM_RHIZOMA_*` env configuration with a copy-pasteable pre-installation
+  preset, and the typed degradation codes (`integration_unavailable`,
+  `provider_unsupported`, `provider_error`). Docs only — no code changes.
 - **Task-oriented workflow documentation** (`WORKFLOWS.md`): six workflow
   walkthroughs over the frozen 41-tool MCP surface — start a thinking session on
   a new idea, explore an idea in an xspace, decide a batch of proposals, roll a
