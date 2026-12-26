@@ -18,7 +18,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { parseFathomRecordId } from "./fathom.js";
 import {
-  MemoryProvider,
+  type MemoryProvider,
   MemoryProviderError,
   type MemoryIndexResult,
   type MemoryRecordInput,
@@ -27,9 +27,11 @@ import {
   type MemorySearchHit,
   type MemorySearchOptions,
 } from "./provider.js";
-
-/** The default `rhizoma-mcp` binary name (resolved via PATH). */
-export const DEFAULT_RHIZOMA_MCP_BINARY = "rhizoma-mcp";
+// The single source of truth for the default binary name (R2-DUPLICATED-
+// BINARY-DEFAULT): config.ts owns it; this adapter imports it. The import
+// cycle (config.ts imports this adapter) is safe: both sides use the
+// imported bindings only at call time, never at module evaluation.
+import { DEFAULT_RHIZOMA_MCP_BINARY } from "./config.js";
 
 /** One MCP tool result, the shape the adapter consumes (SDK CallToolResult subset). */
 export interface McpToolCallResult {

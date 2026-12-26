@@ -35,7 +35,7 @@
  * through the MCP provider against the SAME store, and assert a pending
  * proposal — the enabled-and-related configuration end to end.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -96,7 +96,8 @@ function jsonOf<T>(result: CallToolResult): T {
   return JSON.parse(textOf(result)) as T;
 }
 
-/** The `fathom_suggest_relations` success payload shape. */
+/** The `fathom_suggest_relations` success payload shape (R2-001: aligned with
+ * the real response — the created entries carry the endpoint titles). */
 interface SuggestRelationsBody {
   space_id: string;
   seed: { element_id: string; title: string };
@@ -105,6 +106,8 @@ interface SuggestRelationsBody {
     proposal_id: string;
     source: string;
     target: string;
+    source_title: string;
+    target_title: string;
     rel_type: string;
     state: string;
   }>;
@@ -120,6 +123,8 @@ class ScriptedRelatedProvider implements MemoryProvider {
   readonly name = "scripted-related-memory";
   relatedHits: MemorySearchHit[] = [];
   readonly relatedTargets: MemoryRelatedTarget[] = [];
+  /** The options of every related call (R3-003: top_k forwarding proof). */
+  readonly relatedOptions: Array<MemoryRelatedOptions | undefined> = [];
 
   async index(record: MemoryRecordInput): Promise<{ id: string; created: boolean }> {
     return { id: record.id ?? "fake-record", created: true };
@@ -131,9 +136,10 @@ class ScriptedRelatedProvider implements MemoryProvider {
 
   async related(
     target: MemoryRelatedTarget,
-    _options?: MemoryRelatedOptions,
+    options?: MemoryRelatedOptions,
   ): Promise<MemorySearchHit[]> {
     this.relatedTargets.push(target);
+    this.relatedOptions.push(options);
     return this.relatedHits;
   }
 }
@@ -218,6 +224,10 @@ describe("fathom_suggest_relations (increment 3 — T9/S9: on-demand -> pending 
       expect(body.created[0].proposal_id).toMatch(/^prp:/);
       expect(body.created[0].source).toBe(firstId);
       expect(body.created[0].target).toBe(secondId);
+      // R2-001: the created entries carry the endpoint titles (the type
+      // matches the real response).
+      expect(body.created[0].source_title).toBe("Captura de contexto");
+      expect(body.created[0].target_title).toBe("Preparar el release");
       expect(body.created[0].rel_type).toBe("rel:suggested");
       expect(body.created[0].state).toBe("pending");
       // The skipped pairs are reported with their reason.
@@ -242,6 +252,46 @@ describe("fathom_suggest_relations (increment 3 — T9/S9: on-demand -> pending 
       // The provider was queried over the scene's living elements.
       expect(provider.relatedTargets).toHaveLength(1);
       expect(provider.relatedTargets[0].corpus).toBeDefined();
+    } finally {
+      await close();
+    }
+  });
+
+  it("forwards the query refinement and top_k to the provider's related surface (R3-003)", async () => {
+    const provider = new ScriptedRelatedProvider();
+    const { scenesDir, client, close } = await createTestDiscovery(provider);
+    try {
+      const { firstId, secondId } = seedTwoElementScene(scenesDir);
+      provider.relatedHits = [hitFor(secondId)];
+      const refined = (await client.callTool({
+        name: "fathom_suggest_relations",
+        arguments: {
+          space_id: SUGGEST_SPACE,
+          element_id: firstId,
+          query: "release notes",
+          top_k: 3,
+        },
+      })) as CallToolResult;
+      expect(refined.isError, textOf(refined)).toBeFalsy();
+      // The seed's text anchors the query; the refinement is appended.
+      expect(provider.relatedTargets).toHaveLength(1);
+      const content = provider.relatedTargets[0].content ?? "";
+      expect(content).toContain("Captura de contexto");
+      expect(content.endsWith(" release notes")).toBe(true);
+      // top_k is forwarded to the provider options.
+      expect(provider.relatedOptions).toEqual([{ topK: 3 }]);
+
+      // Without a query the seed text alone anchors the query (no refinement,
+      // no options object).
+      const plain = (await client.callTool({
+        name: "fathom_suggest_relations",
+        arguments: { space_id: SUGGEST_SPACE, element_id: secondId },
+      })) as CallToolResult;
+      expect(plain.isError, textOf(plain)).toBeFalsy();
+      expect(provider.relatedTargets).toHaveLength(2);
+      expect(provider.relatedOptions[1]).toBeUndefined();
+      const plainContent = provider.relatedTargets[1].content ?? "";
+      expect(plainContent).not.toContain("release notes");
     } finally {
       await close();
     }
@@ -506,6 +556,206 @@ describe("fathom_suggest_relations (increment 3 — T9/S9: on-demand -> pending 
     // The explicit-obsId shape stays untouched (the v032 frozen contract).
     await adapter.related({ obsId: 7 });
     expect(calls[1].args).toEqual({ obs_id: 7 });
+  });
+});
+
+describe("fathom_suggest_relations batch write path (R3-002: multi-candidate batch)", () => {
+  /**
+   * Seed THREE living elements: the seed + TWO related candidates — the
+   * multi-candidate batch the single-candidate tests never exercised.
+   */
+  function seedThreeElementScene(scenesDir: string): {
+    seedId: string;
+    candidateA: string;
+    candidateB: string;
+  } {
+    let scene = createScene(SUGGEST_SPACE);
+    scene = addElement(scene, "nodes", {
+      semantic_type: "concept",
+      title: "Captura de contexto",
+      provenance: HUMAN,
+      key: "A1",
+    });
+    scene = addElement(scene, "nodes", {
+      semantic_type: "task",
+      title: "Preparar el release",
+      provenance: HUMAN,
+      key: "A2",
+    });
+    scene = addElement(scene, "nodes", {
+      semantic_type: "note",
+      title: "Tercer elemento",
+      provenance: HUMAN,
+      key: "A3",
+    });
+    saveScene(scenesDir, scene);
+    return {
+      seedId: scene.semantic_layer.nodes[0].id,
+      candidateA: scene.semantic_layer.nodes[1].id,
+      candidateB: scene.semantic_layer.nodes[2].id,
+    };
+  }
+
+  it("applies TWO related hits as TWO pending proposals through ONE updateScene, scene content UNCHANGED", async () => {
+    // The batch path: count the library writes through a counting wrapper of
+    // the REAL updateScene (the batch must be ONE atomic write, never one
+    // write per candidate).
+    vi.resetModules();
+    const updateSceneCalls: string[] = [];
+    vi.doMock("../../src/store.js", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../../src/store.js")>();
+      return {
+        ...actual,
+        updateScene: (...args: Parameters<typeof actual.updateScene>) => {
+          updateSceneCalls.push(args[1]);
+          return actual.updateScene(...args);
+        },
+      };
+    });
+    const { createDiscoveryMcpServer: createFresh } = await import(
+      "../../mcp/discovery-server.js"
+    );
+    const scenesDir = mkdtempSync(join(tmpdir(), "fathom-v034-batch-"));
+    try {
+      const { seedId, candidateA, candidateB } = seedThreeElementScene(scenesDir);
+      const before = getScene(scenesDir, SUGGEST_SPACE);
+
+      const provider = new ScriptedRelatedProvider();
+      provider.relatedHits = [hitFor(candidateA), hitFor(candidateB)];
+      const discovery = await createFresh({ scenesDir, memoryProvider: provider });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "fathom-v034-batch-test", version: "0.0.0" });
+      await Promise.all([
+        client.connect(clientTransport),
+        discovery.server.connect(serverTransport),
+      ]);
+      try {
+        const result = (await client.callTool({
+          name: "fathom_suggest_relations",
+          arguments: { space_id: SUGGEST_SPACE, element_id: seedId },
+        })) as CallToolResult;
+        expect(result.isError, textOf(result)).toBeFalsy();
+        const body = jsonOf<SuggestRelationsBody>(result);
+        // TWO pending proposals — one per related candidate.
+        expect(body.created).toHaveLength(2);
+        expect(body.created.map((entry) => entry.target).sort()).toEqual(
+          [candidateA, candidateB].sort(),
+        );
+        for (const entry of body.created) {
+          expect(entry.state).toBe("pending");
+          expect(entry.source).toBe(seedId);
+          expect(entry.source_title).toBe("Captura de contexto");
+        }
+        // ONE updateScene: the batch is a single atomic write.
+        expect(updateSceneCalls).toEqual([SUGGEST_SPACE]);
+        // ADR 0005: the scene content is UNCHANGED — only pending proposals.
+        const after = getScene(scenesDir, SUGGEST_SPACE);
+        expect(after.semantic_layer.nodes).toEqual(before.semantic_layer.nodes);
+        expect(after.semantic_layer.relations).toHaveLength(0);
+        expect(after.semantic_layer.agent_actions).toHaveLength(2);
+        for (const action of after.semantic_layer.agent_actions) {
+          expect(action.state).toBe("pending");
+          expect(action.change_kind).toBe("relate");
+        }
+      } finally {
+        await client.close();
+        await discovery.close();
+      }
+    } finally {
+      rmSync(scenesDir, { recursive: true, force: true });
+      vi.doUnmock("../../src/store.js");
+      vi.resetModules();
+    }
+  });
+
+  /**
+   * A provider whose FIRST related call GATES (until `release()`): the gated
+   * call's pre-pass getScene has already run (it saw the empty scene) but its
+   * updateScene has NOT — the window the in-mutate dedup re-check exists for.
+   */
+  class GatedRelatedProvider implements MemoryProvider {
+    readonly name = "gated-related-memory";
+    relatedHits: MemorySearchHit[] = [];
+    private relatedCalls = 0;
+    private enteredResolve!: () => void;
+    /** Resolves when the FIRST related call enters the gate. */
+    readonly entered = new Promise<void>((resolve) => {
+      this.enteredResolve = resolve;
+    });
+    private releaseResolve!: () => void;
+    private readonly released = new Promise<void>((resolve) => {
+      this.releaseResolve = resolve;
+    });
+    release(): void {
+      this.releaseResolve();
+    }
+
+    async index(record: MemoryRecordInput): Promise<{ id: string; created: boolean }> {
+      return { id: record.id ?? "fake-record", created: true };
+    }
+
+    async search(): Promise<MemorySearchHit[]> {
+      return [];
+    }
+
+    async related(): Promise<MemorySearchHit[]> {
+      this.relatedCalls += 1;
+      if (this.relatedCalls === 1) {
+        this.enteredResolve();
+        await this.released;
+      }
+      return this.relatedHits;
+    }
+  }
+
+  it("re-checks the dedup INSIDE the mutate: a batch that commits while a call is gated makes the gated call skip both candidates", async () => {
+    const provider = new GatedRelatedProvider();
+    const { scenesDir, client, close } = await createTestDiscovery(provider);
+    try {
+      const { seedId, candidateA, candidateB } = seedThreeElementScene(scenesDir);
+      const before = getScene(scenesDir, SUGGEST_SPACE);
+      provider.relatedHits = [hitFor(candidateA), hitFor(candidateB)];
+
+      // Call A enters the related surface and GATES there: its pre-pass
+      // getScene has already run (it saw the empty scene — both candidates
+      // pass the pre-filter), but its updateScene has NOT.
+      const callA = client.callTool({
+        name: "fathom_suggest_relations",
+        arguments: { space_id: SUGGEST_SPACE, element_id: seedId },
+      });
+      await provider.entered;
+
+      // Call B runs to completion while A is gated: B's pre-pass sees the
+      // same empty scene, so B creates BOTH proposals in one write.
+      const resultB = (await client.callTool({
+        name: "fathom_suggest_relations",
+        arguments: { space_id: SUGGEST_SPACE, element_id: seedId },
+      })) as CallToolResult;
+      expect(resultB.isError, textOf(resultB)).toBeFalsy();
+      const bodyB = jsonOf<SuggestRelationsBody>(resultB);
+      expect(bodyB.created).toHaveLength(2);
+
+      // Release A: its pre-pass saw NOTHING (it ran before B's write), but
+      // the dedup re-check INSIDE the mutate sees B's two pending proposals
+      // and skips both candidates.
+      provider.release();
+      const resultA = (await callA) as CallToolResult;
+      expect(resultA.isError, textOf(resultA)).toBeFalsy();
+      const bodyA = jsonOf<SuggestRelationsBody>(resultA);
+      expect(bodyA.created).toHaveLength(0);
+      expect(bodyA.skipped.filter((entry) => entry.reason === "pending_proposal")).toHaveLength(2);
+
+      // The store carries exactly TWO pending proposals — no duplicates.
+      const after = getScene(scenesDir, SUGGEST_SPACE);
+      expect(after.semantic_layer.agent_actions).toHaveLength(2);
+      for (const action of after.semantic_layer.agent_actions) {
+        expect(action.state).toBe("pending");
+        expect(action.change_kind).toBe("relate");
+      }
+      expect(after.semantic_layer.nodes).toEqual(before.semantic_layer.nodes);
+    } finally {
+      await close();
+    }
   });
 });
 

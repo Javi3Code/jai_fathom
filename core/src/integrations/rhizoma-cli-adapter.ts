@@ -9,15 +9,27 @@
  * the fallback path via `rhiz search --query --top-k --store`. `related` is
  * an MCP-only capability (`find_related`) and refuses here.
  *
+ * Retention (R3-stale-records-never-pruned): the adapter NEVER prunes —
+ * indexed records persist in the Rhizoma store for the store's lifetime.
+ * Pruning stale records is the operator's / Rhizoma's responsibility (the
+ * store is a plain file whose lifecycle `rhiz` manages); the adapter only
+ * writes and reads records.
+ *
  * Output contract (rhizoma-cli/src/lib.rs): one JSON document on stdout, exit
  * code 0 on success, 1 on a runtime/validation refusal (`rhiz: ...` on
  * stderr, empty stdout), 2 on a usage refusal. Parsed accordingly.
+ *
+ * Child-process hardening (increment 5): the child output is BOUNDED
+ * (stdout+stderr byte cap -> typed `provider_error`, child killed on
+ * overflow) and the child environment is NARROWED (system basics + the
+ * `RHIZOMA_*` config family only — credential-shaped parent vars never reach
+ * the third-party binary).
  */
 import { spawn } from "node:child_process";
 
 import { parseFathomRecordId } from "./fathom.js";
 import {
-  MemoryProvider,
+  type MemoryProvider,
   MemoryProviderError,
   type MemoryIndexResult,
   type MemoryRecordInput,
@@ -32,18 +44,69 @@ export interface RhizomaCliAdapterOptions {
   binaryPath?: string;
   /** The canonical store path passed as `--store` (remember/search require it). */
   storePath?: string;
-  /** Extra environment for the child process (merged over process.env). */
+  /**
+   * Extra environment for the child process (merged over the BOUNDED
+   * inherited env: system basics + the `RHIZOMA_*` family — see
+   * `buildChildEnv`; the full parent environment is never forwarded).
+   */
   env?: Record<string, string>;
   /** Child-process kill timeout in milliseconds. Default: 60000. */
   timeoutMs?: number;
+  /**
+   * The maximum child stdout+stderr BYTES before the child is killed and a
+   * typed `provider_error` is raised (R3-unbounded-child-output). Default:
+   * 10 MiB.
+   */
+  maxOutputBytes?: number;
 }
 
 /** The rhiz CLI exit codes (rhizoma-cli/src/lib.rs: 0 ok, 1 runtime, 2 usage). */
 const EXIT_OK = 0;
 const EXIT_USAGE = 2;
 const DEFAULT_TIMEOUT_MS = 60_000;
+/** The default child stdout+stderr byte cap (R3-unbounded-child-output). */
+const DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 /** The memory type every FATHOM record indexes as (verbs.rs MEMORY_TYPE_NAMES). */
 const MEMORY_TYPE = "semantic";
+
+/**
+ * The bounded child environment (R1-full-env-forwarded-to-child): system
+ * basics (the sudo-style inheritance the MCP SDK uses for its own stdio
+ * children) plus the `RHIZOMA_*` config family the rhiz CLI reads
+ * (rhizoma-domain/src/config.rs: RHIZOMA_SETTINGS, RHIZOMA_LOCAL_STORE_PATH,
+ * RHIZOMA_WORKSPACE, ...). Credential-shaped vars in the parent environment
+ * are NEVER forwarded to the third-party binary; the explicit `env` option
+ * still merges over this base. The legacy `JAI_CTX_*`/`NAN_*` alias chains
+ * are deliberately NOT forwarded — the bounded `RHIZOMA_*` family is the
+ * supported configuration surface.
+ */
+const CHILD_ENV_BASE_KEYS = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "USER"];
+const CHILD_ENV_PREFIXES = ["RHIZOMA_"];
+
+/** Build the bounded child env: system basics + `RHIZOMA_*` + the explicit extra. */
+function buildChildEnv(
+  extra: Record<string, string> | undefined,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {};
+  for (const key of CHILD_ENV_BASE_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (CHILD_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      env[key] = value;
+    }
+  }
+  if (extra !== undefined) {
+    Object.assign(env, extra);
+  }
+  return env;
+}
 
 interface CliRunResult {
   exitCode: number;
@@ -56,23 +119,46 @@ function runCli(
   args: string[],
   env: Record<string, string> | undefined,
   timeoutMs: number,
+  maxOutputBytes: number,
 ): Promise<CliRunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(binaryPath, args, {
-      env: env === undefined ? process.env : { ...process.env, ...env },
+      env: buildChildEnv(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
+    let outputBytes = 0;
+    let overflowed = false;
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
     }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
+    const onChunk = (chunk: Buffer, stream: "stdout" | "stderr"): void => {
+      if (overflowed) {
+        return;
+      }
+      if (stream === "stdout") {
+        stdout += chunk.toString("utf8");
+      } else {
+        stderr += chunk.toString("utf8");
+      }
+      outputBytes += chunk.length;
+      if (outputBytes > maxOutputBytes) {
+        // R3-unbounded-child-output: a runaway child is killed and the
+        // overflow surfaces as a typed provider error (never unbounded memory).
+        overflowed = true;
+        clearTimeout(timer);
+        child.kill("SIGKILL");
+        reject(
+          new MemoryProviderError(
+            `rhiz CLI child output exceeded the ${maxOutputBytes}-byte output limit; the child was killed`,
+            "provider_error",
+          ),
+        );
+      }
+    };
+    child.stdout.on("data", (chunk: Buffer) => onChunk(chunk, "stdout"));
+    child.stderr.on("data", (chunk: Buffer) => onChunk(chunk, "stderr"));
     child.on("error", (error: Error) => {
       clearTimeout(timer);
       reject(error);
@@ -113,12 +199,14 @@ export class RhizomaCliAdapter implements MemoryProvider {
   private readonly storePath: string | undefined;
   private readonly env: Record<string, string> | undefined;
   private readonly timeoutMs: number;
+  private readonly maxOutputBytes: number;
 
   constructor(options: RhizomaCliAdapterOptions = {}) {
     this.binaryPath = options.binaryPath ?? "rhiz";
     this.storePath = options.storePath;
     this.env = options.env;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   }
 
   /**
@@ -203,8 +291,18 @@ export class RhizomaCliAdapter implements MemoryProvider {
   private async run(args: string[]): Promise<CliRunResult> {
     let result: CliRunResult;
     try {
-      result = await runCli(this.binaryPath, args, this.env, this.timeoutMs);
+      result = await runCli(
+        this.binaryPath,
+        args,
+        this.env,
+        this.timeoutMs,
+        this.maxOutputBytes,
+      );
     } catch (error) {
+      if (error instanceof MemoryProviderError) {
+        // Already typed (the output-limit overflow) — never re-wrapped.
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       throw new MemoryProviderError(
         `could not run the rhiz CLI binary '${this.binaryPath}': ${message}`,
