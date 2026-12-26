@@ -4,7 +4,7 @@
  * 41-tool surface (odd/tasks/fathom-discovery-surface.md, S1 + S2).
  *
  * Instead of mounting all 41 fathom tools in the agent context, mount this
- * tiny discovery surface — at most 4 tools:
+ * tiny discovery surface — at most 6 tools:
  *
  * - `fathom_discover` { query? } — matching tools (name, title, description,
  *   inputSchema); an absent or empty query lists all;
@@ -19,6 +19,19 @@
  *   the FathomError code (the real server's fail() discipline). The frozen
  *   41-tool surface is untouched — this is a discovery-level tool, never a
  *   real-surface tool.
+ * - `fathom_index_scene` { space_id } — index a scene's living elements into
+ *   the OPTIONAL memory provider (odd/tasks/fathom-rhizoma-adapter.md, T2 —
+ *   S1 + S4): one provider record per element with the deterministic
+ *   provenance carrier `fathom:<space_id>:<element_id>` and the full
+ *   provenance { space_id, element_id, key, title, semantic_type, text }.
+ * - `fathom_semantic_search` { query, top_k?, space_id? } — delegate to the
+ *   configured provider's search; results carry the FATHOM provenance so a
+ *   hit traces back to its element.
+ *
+ * The memory tools are DENY-BY-DEFAULT (S1): with no provider configured
+ * (`memoryProvider` option absent and no `FATHOM_RHIZOMA_*` environment),
+ * both answer the typed `integration_unavailable` and everything else works
+ * unchanged. The frozen 41-tool surface is untouched by all of it.
  *
  * PARITY IS STRUCTURAL (S2, non-negotiable): this server hosts the real fathom
  * MCP server internally — created with `createFathomMcpServer` and connected
@@ -40,8 +53,18 @@ import { pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
-import { getElementContent } from "../src/elements.js";
+import { allElements, getElementContent } from "../src/elements.js";
 import { FathomError } from "../src/errors.js";
+import { getScene } from "../src/store.js";
+import {
+  MemoryProviderError,
+  elementText,
+  fathomProvenance,
+  fathomRecordId,
+  parseFathomRecordId,
+  resolveRhizomaProviderFromEnv,
+  type MemoryProvider,
+} from "../src/integrations/index.js";
 import { createFathomMcpServer, type CreateFathomMcpServerOptions } from "./server.js";
 
 const DISCOVERY_SERVER_NAME = "fathom-mcp-discovery";
@@ -66,6 +89,16 @@ const READ_ONLY_ANNOTATIONS = {
 const MUTATING_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,
+  openWorldHint: false,
+} as const;
+/**
+ * The memory-index write: an idempotent upsert into the external memory
+ * provider (the deterministic record id makes re-indexing update the same
+ * record, never duplicate) — mutating, but not destructive.
+ */
+const MEMORY_WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
   openWorldHint: false,
 } as const;
 
@@ -114,8 +147,56 @@ function matchesQuery(
 export interface DiscoveryServerHandle {
   /** The discovery MCP server (connect a transport to serve it). */
   server: McpServer;
-  /** Close the internal client and the hosted real server. */
+  /** Close the internal client, the hosted real server and an owned provider. */
   close(): Promise<void>;
+}
+
+export interface DiscoveryMcpServerOptions extends CreateFathomMcpServerOptions {
+  /**
+   * The memory provider the two memory discovery tools delegate to
+   * (odd/tasks/fathom-rhizoma-adapter.md, T2). When OMITTED, the provider is
+   * resolved from the `FATHOM_RHIZOMA_*` environment (T3, deny-by-default:
+   * nothing configured -> no provider). Pass `null` to force the unavailable
+   * path explicitly (tests). An injected provider stays owned by the caller —
+   * only an env-resolved one is closed with the server.
+   */
+  memoryProvider?: MemoryProvider | null;
+}
+
+/**
+ * The typed deny-by-default answer of the memory tools when no provider is
+ * configured (S1): isError content carrying the `integration_unavailable`
+ * code — the same fail() discipline as the typed domain errors, and nothing
+ * else changes.
+ */
+function integrationUnavailable(tool: string): CallToolResult {
+  return {
+    isError: true as const,
+    content: [
+      {
+        type: "text" as const,
+        text:
+          `integration_unavailable: no memory provider is configured — ${tool} requires the ` +
+          "optional memory integration (set FATHOM_RHIZOMA_ENABLED to a truthy value and " +
+          "configure FATHOM_RHIZOMA_PROVIDER / FATHOM_RHIZOMA_MCP_BIN / FATHOM_RHIZOMA_CLI_BIN)",
+      },
+    ],
+  };
+}
+
+/**
+ * Map a tool-handler failure to the typed-error discipline: a FathomError
+ * carries its own code, a MemoryProviderError carries its provider code,
+ * anything else is `internal`.
+ */
+function typedErrorCode(error: unknown): string {
+  if (error instanceof FathomError) {
+    return error.code;
+  }
+  if (error instanceof MemoryProviderError) {
+    return error.code;
+  }
+  return "internal";
 }
 
 /**
@@ -123,16 +204,30 @@ export interface DiscoveryServerHandle {
  *
  * `options` are forwarded verbatim to `createFathomMcpServer` (the same
  * scenesDir resolution: option → `FATHOM_SCENES_DIR` → `./scenes`), so the
- * hosted server reads exactly the store the real server would read.
+ * hosted server reads exactly the store the real server would read. The
+ * additive `memoryProvider` option (or the `FATHOM_RHIZOMA_*` environment
+ * when omitted) feeds the two memory discovery tools; deny-by-default.
  */
 export async function createDiscoveryMcpServer(
-  options: CreateFathomMcpServerOptions = {},
+  options: DiscoveryMcpServerOptions = {},
 ): Promise<DiscoveryServerHandle> {
   // The scenes dir the `fathom_element` read resolves through — the SAME
   // resolution order as the hosted real server (option -> FATHOM_SCENES_DIR ->
   // ./scenes; the server.ts resolveScenesDir convention), so the discovery
   // read and the hosted server read exactly the same store.
   const scenesDir = options.scenesDir ?? process.env.FATHOM_SCENES_DIR ?? "./scenes";
+
+  // The memory provider (T2/T3): an explicit option wins; otherwise resolve
+  // from the FATHOM_RHIZOMA_* environment (deny-by-default: nothing
+  // configured -> null -> the typed integration_unavailable). Detection
+  // never crashes — a missing binary resolves to null with a reason.
+  const memoryProvider =
+    options.memoryProvider !== undefined
+      ? options.memoryProvider
+      : resolveRhizomaProviderFromEnv().provider;
+  // Only an env-resolved provider is owned by this server (closed with it);
+  // an injected provider stays owned by the caller.
+  const ownsMemoryProvider = options.memoryProvider === undefined && memoryProvider !== null;
 
   // Structural parity (S2): host the real server internally over the SDK
   // in-memory transport. The internal client IS the forwarding channel.
@@ -272,11 +367,149 @@ export async function createDiscoveryMcpServer(
     },
   );
 
+  // Tool: fathom_index_scene — index a scene's living elements into the
+  // memory provider (T2 — S4 «Por elemento con procedencia»): ONE provider
+  // record per element, id `fathom:<space_id>:<element_id>` (the deterministic
+  // provenance carrier: re-indexing updates the same record, search hits trace
+  // back to elements), provenance { space_id, element_id, key, title,
+  // semantic_type, text }. Deny-by-default: no provider -> the typed
+  // integration_unavailable; a missing space -> the typed scene_not_found
+  // (the getScene store convention).
+  server.registerTool(
+    "fathom_index_scene",
+    {
+      title: "Index a scene into the memory provider",
+      description:
+        "Index every living element of a scene into the OPTIONAL memory provider (the Rhizoma memory integration) — one provider record per element with the deterministic id fathom:<space_id>:<element_id> and the full FATHOM provenance (space_id, element_id, key, title, semantic_type, text). Re-indexing is idempotent: the same element updates the same record, never duplicates. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read of the scene, write to the provider; the frozen 41-tool surface is untouched.",
+      inputSchema: {
+        space_id: z
+          .string()
+          .describe("The space id whose scene elements are indexed (e.g. page:<slug>)."),
+      },
+      annotations: MEMORY_WRITE_ANNOTATIONS,
+    },
+    async (args) => {
+      if (memoryProvider === null) {
+        return integrationUnavailable("fathom_index_scene");
+      }
+      try {
+        const scene = getScene(scenesDir, args.space_id);
+        const records: Array<{
+          element_id: string;
+          key?: string;
+          title: string;
+          semantic_type: string;
+          record_id: string;
+          created: boolean;
+        }> = [];
+        for (const element of allElements(scene)) {
+          const result = await memoryProvider.index({
+            id: fathomRecordId(args.space_id, element.id),
+            content: elementText(element),
+            title: element.title,
+            semanticType: element.semantic_type,
+            provenance: fathomProvenance(args.space_id, element),
+          });
+          records.push({
+            element_id: element.id,
+            ...(element.key !== undefined ? { key: element.key } : {}),
+            title: element.title,
+            semantic_type: element.semantic_type,
+            record_id: result.id,
+            created: result.created,
+          });
+        }
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify(
+                { space_id: args.space_id, indexed: records.length, records },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      } catch (error) {
+        // The real server's fail() discipline: isError content carrying the
+        // typed code (FathomError code, MemoryProviderError code) and message.
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          isError: true as const,
+          content: [{ type: "text" as const, text: `${typedErrorCode(error)}: ${message}` }],
+        };
+      }
+    },
+  );
+
+  // Tool: fathom_semantic_search — delegate to the configured provider's
+  // search (T2): results carry the FATHOM provenance so a hit traces back to
+  // its element. Optional space_id filter over the hits' provenance. Read-
+  // only; deny-by-default: no provider -> the typed integration_unavailable.
+  server.registerTool(
+    "fathom_semantic_search",
+    {
+      title: "Semantic search over indexed FATHOM elements",
+      description:
+        "Search the OPTIONAL memory provider (the Rhizoma memory integration) over the elements indexed by fathom_index_scene — results carry the FATHOM provenance (space_id, element_id, key, title, semantic_type) so every hit traces back to its scene element. Optionally filter by space_id. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read-only; the frozen 41-tool surface is untouched.",
+      inputSchema: {
+        query: z.string().describe("The semantic query to search for."),
+        top_k: z
+          .number()
+          .int()
+          .optional()
+          .describe("Maximum number of hits (provider default when omitted)."),
+        space_id: z
+          .string()
+          .optional()
+          .describe("When given, keep only the hits whose provenance belongs to this space."),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (args) => {
+      if (memoryProvider === null) {
+        return integrationUnavailable("fathom_semantic_search");
+      }
+      try {
+        const hits = await memoryProvider.search(args.query, { topK: args.top_k });
+        const results =
+          args.space_id === undefined
+            ? hits
+            : hits.filter((hit) => {
+                const provenanceSpace = hit.provenance?.["space_id"];
+                if (typeof provenanceSpace === "string") {
+                  return provenanceSpace === args.space_id;
+                }
+                // No provenance metadata: fall back to the deterministic record id.
+                return parseFathomRecordId(hit.id)?.spaceId === args.space_id;
+              });
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ query: args.query, results }, null, 2),
+            },
+          ],
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          isError: true as const,
+          content: [{ type: "text" as const, text: `${typedErrorCode(error)}: ${message}` }],
+        };
+      }
+    },
+  );
+
   return {
     server,
     close: async () => {
       await internalClient.close();
       await internalServer.close();
+      if (ownsMemoryProvider && memoryProvider !== null) {
+        await memoryProvider.close?.();
+      }
     },
   };
 }
