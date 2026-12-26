@@ -27,6 +27,15 @@ tests and design records can cite the iteration that introduced a change.
 
 ### Added
 
+- **Optional Rhizoma memory-provider adapter (increment 1)**
+  (`core/src/integrations/`): a generic `MemoryProvider` abstraction with
+  `RhizomaMcpAdapter` (search/related via MCP stdio — the product-facing primary
+  path) and `RhizomaCliAdapter` (index via `rhiz remember`, search fallback), plus
+  two additive discovery tools `fathom_index_scene` and `fathom_semantic_search` —
+  the discovery surface grows from 4 to **6 tools** (the frozen 41-tool surface is
+  untouched); per-element provenance on indexed memories, `FATHOM_RHIZOMA_*` env
+  configuration, and deny-by-default degradation through a typed
+  `integration_unavailable` error.
 - **Task-oriented workflow documentation** (`WORKFLOWS.md`): six workflow
   walkthroughs over the frozen 41-tool MCP surface — start a thinking session on
   a new idea, explore an idea in an xspace, decide a batch of proposals, roll a

@@ -567,6 +567,44 @@ export {
   FathomStoreError,
 } from "./errors.js";
 
+// Memory-provider integrations (odd/tasks/fathom-rhizoma-adapter.md, T1):
+// the generic MemoryProvider abstraction (index / search / related — other
+// memory systems pluggable, S3) plus the two Rhizoma adapters —
+// RhizomaMcpAdapter (MCP stdio to rhizoma-mcp: smart_search / find_related,
+// the product-facing primary path) and RhizomaCliAdapter (the rhiz CLI:
+// remember indexing + search fallback) — and the FATHOM_RHIZOMA_* config
+// wiring (T3): deny-by-default (S1), binary detection without crashing (S2).
+// The frozen 41-tool MCP surface is untouched; the adapters are consumed by
+// the discovery server's additive fathom_index_scene / fathom_semantic_search.
+export {
+  MemoryProviderError,
+  RhizomaCliAdapter,
+  RhizomaMcpAdapter,
+  createMemoryProvider,
+  detectRhizomaProvider,
+  elementText,
+  fathomProvenance,
+  fathomRecordId,
+  parseFathomRecordId,
+  resolveRhizomaConfig,
+  resolveRhizomaProviderFromEnv,
+  type McpToolCallResult,
+  type McpToolClient,
+  type MemoryIndexResult,
+  type MemoryProvider,
+  type MemoryRecordInput,
+  type MemoryRelatedOptions,
+  type MemoryRelatedTarget,
+  type MemorySearchHit,
+  type MemorySearchOptions,
+  type RhizomaCliAdapterOptions,
+  type RhizomaConfig,
+  type RhizomaMcpAdapterOptions,
+  type RhizomaProviderDetection,
+  type RhizomaProviderKind,
+  type RhizomaProviderResolution,
+} from "./integrations/index.js";
+
 // Contract types and constants
 export {
   SEMANTIC_CATEGORIES,

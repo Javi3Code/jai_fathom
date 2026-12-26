@@ -64,6 +64,11 @@ import {
   saveScene,
   type Scene,
 } from "../src/index.js";
+import type {
+  MemoryProvider,
+  MemoryRecordInput,
+  MemorySearchHit,
+} from "../src/integrations/index.js";
 
 const HUMAN = { kind: "human", origin: "operator" } as const;
 
@@ -398,16 +403,22 @@ describe("fathom_element (additive discovery read — the context dimension)", (
   it("is listed among the discovery tools (the 4th tool, alongside the three discovery tools)", async () => {
     const { tools } = await globalPair.discoveryClient.listTools();
     const names = tools.map((t) => t.name);
-    expect(names).toHaveLength(4);
+    // 4 discovery tools + the 2 memory-provider discovery tools
+    // (fathom-rhizoma-adapter T2: fathom_index_scene, fathom_semantic_search).
+    expect(names).toHaveLength(6);
     expect(names).toContain("fathom_discover");
     expect(names).toContain("fathom_tools");
     expect(names).toContain("fathom_invoke");
     expect(names).toContain("fathom_element");
-    // The frozen real surface stays at 41: fathom_element is a discovery-level
-    // read, never a real-surface tool.
+    expect(names).toContain("fathom_index_scene");
+    expect(names).toContain("fathom_semantic_search");
+    // The frozen real surface stays at 41: the discovery tools are never
+    // real-surface tools.
     const { tools: liveTools } = await globalPair.directClient.listTools();
     expect(liveTools).toHaveLength(41);
     expect(liveTools.map((t) => t.name)).not.toContain("fathom_element");
+    expect(liveTools.map((t) => t.name)).not.toContain("fathom_index_scene");
+    expect(liveTools.map((t) => t.name)).not.toContain("fathom_semantic_search");
   });
 
   it("returns the content of a seeded element (id, category, key — no whole-scene dump)", async () => {
@@ -449,6 +460,219 @@ describe("fathom_element (additive discovery read — the context dimension)", (
     })) as CallToolResult;
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("invalid_input");
+  });
+});
+
+describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4)", () => {
+  /**
+   * A minimal in-memory provider injected through the discovery server's
+   * `memoryProvider` option: the happy-path proof runs without any Rhizoma
+   * installation (the adapters themselves are proven in
+   * test/contract/v032-memory-provider.test.ts).
+   */
+  class FakeProvider implements MemoryProvider {
+    readonly name = "fake-memory";
+    readonly records = new Map<string, MemoryRecordInput>();
+
+    async index(record: MemoryRecordInput): Promise<{ id: string; created: boolean }> {
+      const id = record.id ?? `fake-${this.records.size + 1}`;
+      const created = !this.records.has(id);
+      this.records.set(id, { ...record, id });
+      return { id, created };
+    }
+
+    async search(
+      query: string,
+      options?: { topK?: number },
+    ): Promise<MemorySearchHit[]> {
+      const q = query.toLowerCase();
+      return [...this.records.values()]
+        .filter((record) => record.content.toLowerCase().includes(q))
+        .slice(0, options?.topK ?? 10)
+        .map((record) => ({
+          id: record.id as string,
+          title: record.title,
+          content: record.content,
+          provenance: record.provenance,
+        }));
+    }
+
+    async related(): Promise<MemorySearchHit[]> {
+      return [];
+    }
+  }
+
+  /** A discovery server + connected client on a fresh temp scenes dir. */
+  async function createTestDiscovery(
+    memoryProvider: MemoryProvider | null,
+  ): Promise<{ scenesDir: string; client: Client; close: () => Promise<void> }> {
+    const scenesDir = mkdtempSync(join(tmpdir(), "fathom-mcp-memory-"));
+    seedFixture(scenesDir);
+    const discovery = await createDiscoveryMcpServer({ scenesDir, memoryProvider });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "fathom-mcp-memory-test", version: "0.0.0" });
+    await Promise.all([
+      client.connect(clientTransport),
+      discovery.server.connect(serverTransport),
+    ]);
+    return {
+      scenesDir,
+      client,
+      close: async () => {
+        await client.close();
+        await discovery.close();
+        rmSync(scenesDir, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("fathom_index_scene indexes the scene's living elements as provider records with provenance", async () => {
+    const provider = new FakeProvider();
+    const { client, close } = await createTestDiscovery(provider);
+    try {
+      const result = (await client.callTool({
+        name: "fathom_index_scene",
+        arguments: { space_id: DISCOVERY_SPACE },
+      })) as CallToolResult;
+      expect(result.isError).toBeFalsy();
+      const body = jsonOf<{
+        space_id: string;
+        indexed: number;
+        records: Array<{
+          element_id: string;
+          key?: string;
+          title: string;
+          semantic_type: string;
+          record_id: string;
+          created: boolean;
+        }>;
+      }>(result);
+      expect(body.space_id).toBe(DISCOVERY_SPACE);
+      expect(body.indexed).toBe(1);
+      expect(body.records).toHaveLength(1);
+      expect(body.records[0]).toMatchObject({
+        key: "A1",
+        title: "Captura de contexto",
+        semantic_type: "concept",
+        created: true,
+      });
+      // The record id is the deterministic FATHOM carrier of the provenance.
+      expect(body.records[0].record_id).toBe(
+        `fathom:${DISCOVERY_SPACE}:${body.records[0].element_id}`,
+      );
+      // The provider received the record with the full FATHOM provenance.
+      const stored = [...provider.records.values()][0];
+      expect(stored.provenance).toMatchObject({
+        space_id: DISCOVERY_SPACE,
+        element_id: body.records[0].element_id,
+        key: "A1",
+        title: "Captura de contexto",
+        semantic_type: "concept",
+      });
+      expect(typeof stored.provenance?.text).toBe("string");
+      expect(stored.content).toContain("Captura de contexto");
+    } finally {
+      await close();
+    }
+  });
+
+  it("fathom_index_scene maps a missing space to the typed scene_not_found error", async () => {
+    const { client, close } = await createTestDiscovery(new FakeProvider());
+    try {
+      const result = (await client.callTool({
+        name: "fathom_index_scene",
+        arguments: { space_id: "page:no-such-space" },
+      })) as CallToolResult;
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("scene_not_found");
+    } finally {
+      await close();
+    }
+  });
+
+  it("fathom_semantic_search delegates to the provider and carries the FATHOM provenance", async () => {
+    const provider = new FakeProvider();
+    const { client, close } = await createTestDiscovery(provider);
+    try {
+      await provider.index({
+        id: `fathom:${DISCOVERY_SPACE}:el:seeded`,
+        content: "Captura de contexto semantic search fixture",
+        title: "Captura de contexto",
+        semanticType: "concept",
+        provenance: {
+          space_id: DISCOVERY_SPACE,
+          element_id: "el:seeded",
+          key: "A1",
+          title: "Captura de contexto",
+          semantic_type: "concept",
+          text: "Captura de contexto",
+        },
+      });
+      const result = (await client.callTool({
+        name: "fathom_semantic_search",
+        arguments: { query: "semantic search fixture", top_k: 5 },
+      })) as CallToolResult;
+      expect(result.isError).toBeFalsy();
+      const body = jsonOf<{ query: string; results: MemorySearchHit[] }>(result);
+      expect(body.query).toBe("semantic search fixture");
+      expect(body.results).toHaveLength(1);
+      // Results carry the FATHOM provenance so they trace back to elements.
+      expect(body.results[0].provenance).toMatchObject({
+        space_id: DISCOVERY_SPACE,
+        element_id: "el:seeded",
+        key: "A1",
+      });
+    } finally {
+      await close();
+    }
+  });
+
+  it("fathom_semantic_search filters by space_id when given", async () => {
+    const provider = new FakeProvider();
+    const { client, close } = await createTestDiscovery(provider);
+    try {
+      await provider.index({
+        id: `fathom:${DISCOVERY_SPACE}:el:here`,
+        content: "shared fixture text",
+        provenance: { space_id: DISCOVERY_SPACE, element_id: "el:here" },
+      });
+      await provider.index({
+        id: "fathom:page:other:el:there",
+        content: "shared fixture text",
+        provenance: { space_id: "page:other", element_id: "el:there" },
+      });
+      const result = (await client.callTool({
+        name: "fathom_semantic_search",
+        arguments: { query: "shared fixture", space_id: DISCOVERY_SPACE },
+      })) as CallToolResult;
+      expect(result.isError).toBeFalsy();
+      const body = jsonOf<{ results: MemorySearchHit[] }>(result);
+      expect(body.results).toHaveLength(1);
+      expect(body.results[0].provenance).toMatchObject({ space_id: DISCOVERY_SPACE });
+    } finally {
+      await close();
+    }
+  });
+
+  it("both tools answer the typed integration_unavailable when no provider is configured (deny-by-default, S1)", async () => {
+    const { client, close } = await createTestDiscovery(null);
+    try {
+      const indexResult = (await client.callTool({
+        name: "fathom_index_scene",
+        arguments: { space_id: DISCOVERY_SPACE },
+      })) as CallToolResult;
+      expect(indexResult.isError).toBe(true);
+      expect(textOf(indexResult)).toContain("integration_unavailable");
+
+      const searchResult = (await client.callTool({
+        name: "fathom_semantic_search",
+        arguments: { query: "anything" },
+      })) as CallToolResult;
+      expect(searchResult.isError).toBe(true);
+      expect(textOf(searchResult)).toContain("integration_unavailable");
+    } finally {
+      await close();
+    }
   });
 });
 
