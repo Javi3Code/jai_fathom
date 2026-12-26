@@ -401,18 +401,20 @@ describe("fathom_discover", () => {
 });
 
 describe("fathom_element (additive discovery read — the context dimension)", () => {
-  it("is listed among the discovery tools (the 4th tool, alongside the three discovery tools)", async () => {
+  it("is listed among the discovery tools (the 7th tool, alongside the discovery reads)", async () => {
     const { tools } = await globalPair.discoveryClient.listTools();
     const names = tools.map((t) => t.name);
-    // 4 discovery tools + the 2 memory-provider discovery tools
-    // (fathom-rhizoma-adapter T2: fathom_index_scene, fathom_semantic_search).
-    expect(names).toHaveLength(6);
+    // 4 discovery tools + the 3 memory-provider discovery tools
+    // (fathom-rhizoma-adapter T2/T9: fathom_index_scene, fathom_semantic_search,
+    // fathom_suggest_relations).
+    expect(names).toHaveLength(7);
     expect(names).toContain("fathom_discover");
     expect(names).toContain("fathom_tools");
     expect(names).toContain("fathom_invoke");
     expect(names).toContain("fathom_element");
     expect(names).toContain("fathom_index_scene");
     expect(names).toContain("fathom_semantic_search");
+    expect(names).toContain("fathom_suggest_relations");
     // The frozen real surface stays at 41: the discovery tools are never
     // real-surface tools.
     const { tools: liveTools } = await globalPair.directClient.listTools();
@@ -420,6 +422,7 @@ describe("fathom_element (additive discovery read — the context dimension)", (
     expect(liveTools.map((t) => t.name)).not.toContain("fathom_element");
     expect(liveTools.map((t) => t.name)).not.toContain("fathom_index_scene");
     expect(liveTools.map((t) => t.name)).not.toContain("fathom_semantic_search");
+    expect(liveTools.map((t) => t.name)).not.toContain("fathom_suggest_relations");
   });
 
   it("returns the content of a seeded element (id, category, key — no whole-scene dump)", async () => {

@@ -47,6 +47,16 @@ tests and design records can cite the iteration that introduced a change.
   the real provenance (`space_id`, `element_id` — no key/title/semantic_type
   overclaim); and `integration_unavailable` guidance names the provider kind
   (indexing requires `FATHOM_RHIZOMA_PROVIDER=cli`; the MCP kind cannot index).
+- **Rhizoma memory-provider adapter (increment 3)**
+  (`core/mcp/discovery-server.ts`,
+  `core/test/contract/v034-suggest-relations.test.ts`): a new discovery tool
+  `fathom_suggest_relations` — the discovery surface grows from 6 to **7 tools**
+  (the frozen 41-tool surface is untouched) — that queries the memory provider's
+  related surface, maps hits back to living scene elements via provenance, dedups
+  existing relations and pending proposals, and creates PENDING `relate` proposals
+  through the library proposal flow (ADR 0005 — a human decides, nothing is
+  applied); default relation type `rel:suggested`; the CLI provider degrades to a
+  typed `provider_unsupported`.
 - **Task-oriented workflow documentation** (`WORKFLOWS.md`): six workflow
   walkthroughs over the frozen 41-tool MCP surface — start a thinking session on
   a new idea, explore an idea in an xspace, decide a batch of proposals, roll a

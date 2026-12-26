@@ -149,7 +149,16 @@ export class RhizomaMcpAdapter implements MemoryProvider {
     return Array.isArray(payload) ? payload.map(mapMcpHit) : [];
   }
 
-  /** Delegate to the frozen `find_related` tool. */
+  /**
+   * Delegate to the frozen `find_related` tool.
+   *
+   * The frozen schema REQUIRES an integer `obs_id`. When the caller supplies
+   * `content`/`corpus` they win over every resolution and `obs_id` only
+   * excludes the observation itself from the neighbourhood — so without an
+   * explicit `obsId` the adapter sends the documented placeholder `0` (it
+   * matches no record; FATHOM records carry string record ids, never Engram
+   * observation ids). An explicit `obsId` is forwarded verbatim.
+   */
   async related(
     target: MemoryRelatedTarget,
     options?: MemoryRelatedOptions,
@@ -157,6 +166,8 @@ export class RhizomaMcpAdapter implements MemoryProvider {
     const args: Record<string, unknown> = {};
     if (target.obsId !== undefined) {
       args.obs_id = target.obsId;
+    } else if (target.content !== undefined || target.corpus !== undefined) {
+      args.obs_id = 0;
     }
     if (target.content !== undefined) {
       args.content = target.content;
