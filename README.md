@@ -39,6 +39,8 @@ Three pillars:
   test; [`core/bench/README.md`](core/bench/README.md)).
 - **Process** — [`INTEGRATIONS.md`](INTEGRATIONS.md) (external developer guide: MCP
   deployment, library integration, the agent-creation tutorial, contract migrations),
+  [`WORKFLOWS.md`](WORKFLOWS.md) (task-oriented workflow walkthroughs over the frozen
+  41-tool MCP surface, plus the end-to-end idea → diagram walkthrough),
   [`RELEASING.md`](RELEASING.md) (the `@fathom/core` release procedure), and
   [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (core install/test/typecheck/
   build on `ubuntu-latest` + `macos-latest`, plus a non-blocking `windows-latest` job
@@ -100,3 +102,15 @@ pnpm --dir core typecheck   # tsc --noEmit
 ## License
 
 Apache 2.0-NC — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+**About this license.** Despite the «-NC» name, this is not a general
+non-commercial license, and it is not standard Apache 2.0. The operative
+restriction is the Excluded-Parties clause (Section 10 of the LICENSE): all
+rights are withheld from a named set of Excluded Parties (Anthropic, PBC, its
+affiliates, persons acting for them, and their automated systems), with
+enumerated excluded uses for those parties (including model training,
+evaluation, and commercial products). Licensees who are not Excluded Parties
+receive the copyright and patent grants of Sections 2 and 3 without a general
+non-commercial restriction; the no-pass-through rule of Section 10(c) applies
+to everyone. The LICENSE file carries a clearly marked non-operative
+clarification note stating the same; no operative term was changed.

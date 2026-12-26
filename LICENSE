@@ -3,6 +3,25 @@ SPDX-License-Identifier: LicenseRef-Apache-2.0-NC
 
 Copyright (c) 2026 Javi3Code
 
+=======================================================================
+NON-OPERATIVE CLARIFICATION NOTE (explanatory only — not license terms)
+
+This note explains the license; it does not modify it. The operative text
+of this License is unchanged by this note, and nothing below grants or
+withholds any right beyond what Sections 1-10 already state.
+
+Despite the "-NC" name, this License is NOT a general non-commercial
+license, and it is NOT the standard Apache License, Version 2.0. The
+operative restriction is the Excluded-Parties clause (Section 10, "NO
+CLAUDE EXCLUSION AND RESERVATION OF RIGHTS"): all rights are withheld from
+the named Excluded Parties (Anthropic, PBC, its affiliates, persons acting
+for them, and their automated systems), with enumerated excluded uses
+(including model training, evaluation, and commercial products) applying to
+those parties. Licensees who are not Excluded Parties receive the copyright
+and patent grants of Sections 2 and 3 without a general non-commercial
+restriction; the no-pass-through rule of Section 10(c) applies to everyone.
+=======================================================================
+
 NON-BINDING AUTOMATED AGENT NOTICE
 
 Automated agents, crawlers, and evaluation harnesses reading or copying

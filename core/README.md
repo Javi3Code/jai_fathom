@@ -1795,7 +1795,8 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   time). This is the strongest userspace discipline available, and the
   adversarial stress suite (`core/test/contract/v020-lock-stress.test.ts`)
   proves it holds under adversarial concurrency (no lost updates, no corruption,
-  no wedge).
+  no wedge). See «Residual TOCTOU windows in userspace locking» below for the
+  full consolidation of the residual windows.
 - Writes are **atomic**: write to a temp file in the same directory, then `rename`.
 - **Validate before write**: `saveScene`, `getScene` and `updateScene` validate **schema
   and referential integrity** (`validateScene` stays schema-only; integrity comes from
@@ -1809,6 +1810,66 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   non-integral stored scene — `getScene` inside the lock throws before any mutate runs.
 - Reads upgrade: `getScene` lifts a stored `0.1.0`, `0.2.0`, `0.3.0`, `0.4.0` or `0.5.0`
   scene to `0.6.0` on read; writes always store `0.6.0`.
+
+### Residual TOCTOU windows in userspace locking (documented residual risk)
+
+The **fencing limitation** above is one instance of a general property: a
+userspace filesystem lock is built from check-then-act pairs, and no pair is a
+single atomic operation, so every check can be overtaken by a concurrent actor
+before its act lands. This subsection consolidates the residual windows that
+remain after all the mitigations — honest residual documentation, not a fix:
+
+- **Fencing** (the bullet above): the ownership check (`assertLockCurrent`) and
+  the atomic write rename are two userspace steps; a lease stolen in between
+  can still be overtaken by that write. Mitigation: the fencing token aborts a
+  superseded owner with `lock_lost`. Residual: narrowed, not closed.
+- **Release**: the ownership check and the directory removal were once two
+  steps (a stale owner could remove the NEW holder's lock). Narrowed (v0.20):
+  the removal is gated through an atomic rename-to-trash with ownership
+  re-verified INSIDE the moved directory. Residual: a steal between the initial
+  check and the trash rename can briefly move the new holder's lock and move it
+  back — the in-flight operation may abort with `lock_lost` (a liveness blip;
+  the record is restored or left in the trash, never destroyed, so no lost
+  write). Pinned by `core/test/contract/v020-lock-stress.test.ts`.
+- **Renewal**: the ownership check and the owner-record write in `renewLockSync`
+  are two steps; narrowed (v0.17) by a fencing re-check right before the write.
+  Residual: a steal landing between the re-check and the write.
+- **Compaction anchor scan vs. log rewrite** (A3, `core/src/command-log.ts`):
+  the anchor scan and the log rewrite are not one global transaction — scene
+  writes take the scene lock, compaction the log lock (the two-lock design).
+  Mitigations: the scan runs UNDER the log lock (v0.10 T1 A3 — pinned with a
+  deterministic interleaving in `core/test/contract/v010-atomicity.test.ts`),
+  and v0.21 re-validates the removal set at rewrite time (a second scan restores
+  any entry that gained a reference during the window). Residual: a writer
+  committing a NEW anchor between the rewrite-time re-scan and the log write is
+  inherent to the two-lock design.
+- **Crash mid-write** (SIGKILL — no finally, no cleanup, no heartbeat): a dead
+  holder leaves its lock remnant and its lease live until the 30 s window
+  passes, so writers fail with the typed `lock_timeout` (a documented tradeoff:
+  a live lease is never stolen). Mitigations: the atomic temp+rename write means
+  the live scene is always the last committed valid version, never partial;
+  per-document locks isolate the crash; the remnant is reclaimable once the
+  lease expires (crash-mid-create temp remnants and fencing-sidecar recovery
+  are pinned in `core/test/contract/v015-lease.test.ts`). Pinned end-to-end
+  with a REAL SIGKILLed child process by
+  `core/test/contract/v031-process-crash-recovery.test.ts`.
+
+**Why userspace fs locks cannot close these cheaply.** Every window is a
+check-then-act pair whose steps live in userspace: the filesystem offers no
+kernel-checked compare-and-swap or write-time lock validation to fuse them, and
+any userspace fusion (a second lock, a retry loop) only moves the check-then-act
+pair elsewhere. The mitigations that exist narrow the windows and make every
+residual outcome safe or typed: **fencing tokens** (a superseded owner aborts
+with `lock_lost` instead of writing), **lease renewal** (a live operation is
+never stolen mid-flight), **validate-before-write** (INV-13 — an invalid mutate
+never lands) and **atomic rename** (a reader never sees a partial file, and a
+dead writer never lands one). The complete fix would be **OS-level atomic
+fencing** (a kernel-checked CAS/flock-guarded lock whose validity is verified at
+write time), which would make the check-and-act pairs atomic; until then this is
+the strongest userspace discipline available, and the suites above (`v015-lease`,
+`v020-lock-stress`, `v010-atomicity`, `v031-process-crash-recovery`) prove it
+holds under adversarial concurrency, injected faults and real process death — no
+lost updates, no corruption, no wedge.
 
 ### Memory & storage growth
 

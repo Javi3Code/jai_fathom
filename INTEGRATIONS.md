@@ -14,7 +14,9 @@ references are `core/README.md`, `core/agent-card.json` and the source under
 stable element keys, agent actions as proposals with human approval, an atomic
 locked document store, and a frozen 41-tool stdio MCP surface. It is usable
 both as a library and as an MCP server. Full architectural detail:
-[`core/README.md`](core/README.md).
+[`core/README.md`](core/README.md). Task-oriented workflow walkthroughs over the
+frozen tool surface (sessions, exploration, batch decisions, version restore,
+the discovery surface, the decision queue): [`WORKFLOWS.md`](WORKFLOWS.md).
 
 ## Installation and running the MCP server
 

@@ -25,6 +25,35 @@ tests and design records can cite the iteration that introduced a change.
 
 ## [Unreleased]
 
+### Added
+
+- **Task-oriented workflow documentation** (`WORKFLOWS.md`): six workflow
+  walkthroughs over the frozen 41-tool MCP surface — start a thinking session on
+  a new idea, explore an idea in an xspace, decide a batch of proposals, roll a
+  space back with version restore, mount the discovery surface under a context
+  budget, and clear the human decision queue — each with the exact tool sequence
+  and the human decision points (ADR 0005), plus an end-to-end narrative
+  walkthrough (idea → discussion → proposal → approval → diagram) mapped to the
+  deterministic e2e script (`core/test/e2e/mcp-e2e.mjs`) and the workspace viewer
+  (`workspace/`). Linked from `README.md` and `INTEGRATIONS.md`. Docs only — the
+  frozen API is untouched; no new tools, no code changes.
+- **License clarification (non-operative)**: an «About this license» note in
+  `README.md` and a clearly marked non-operative clarification block in
+  `LICENSE` stating that the operative restriction is the Excluded-Parties
+  clause (Section 10) — a named-entity exclusion with enumerated excluded uses —
+  not a general non-commercial clause, and that the license is not standard
+  Apache 2.0. No operative term changed; the license is not renamed.
+- **Process-crash recovery contract suite**
+  (`core/test/contract/v031-process-crash-recovery.test.ts`): a REAL crash — a child
+  process SIGKILLed mid-write while holding the scene lock inside a long mutate (no
+  finally, no cleanup, no heartbeat) — and the store recovers from the remnants
+  userspace locking cannot prevent: the live scene is always the last committed valid
+  version (atomic temp+rename, never partial), typed reads keep working (a write
+  against the dead holder's live lease fails with typed `lock_timeout`, never a
+  crash), and the lock remnant is reclaimable once the dead holder's lease window
+  passes, with per-document locking isolating the crash. Documented in the new
+  «Residual TOCTOU windows in userspace locking» subsection of `core/README.md`.
+
 ---
 
 ## [0.1.2] — 2026-12-25
