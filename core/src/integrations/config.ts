@@ -61,6 +61,13 @@ export interface RhizomaProviderDetection {
   available: boolean;
   /** The diagnostic reason when `available` is false. */
   reason?: string;
+  /**
+   * The RESOLVED binary path (absolute when a bare name was resolved through
+   * PATH) when detection succeeded. `createMemoryProvider` builds the adapter
+   * from this resolved path, so the PATH resolution is not discarded
+   * (R2-RESOLVED-BINARY-PATH-IGNORED).
+   */
+  resolvedBinaryPath?: string;
 }
 
 export interface RhizomaProviderResolution {
@@ -146,7 +153,7 @@ export function detectRhizomaProvider(
       reason: `the ${config.provider} provider binary '${binaryPath}' was not found`,
     };
   }
-  return { available: true };
+  return { available: true, resolvedBinaryPath: resolved };
 }
 
 /**
@@ -160,13 +167,18 @@ export function createMemoryProvider(
   if (!config.enabled || !detection.available) {
     return null;
   }
+  // The RESOLVED path wins over the raw configured path when detection
+  // resolved it (R2-RESOLVED-BINARY-PATH-IGNORED); a direct caller without a
+  // detection resolution falls back to the configured path.
   if (config.provider === "cli") {
     return new RhizomaCliAdapter({
-      binaryPath: config.cliBinaryPath,
+      binaryPath: detection.resolvedBinaryPath ?? config.cliBinaryPath,
       storePath: config.storePath,
     });
   }
-  return new RhizomaMcpAdapter({ binaryPath: config.mcpBinaryPath });
+  return new RhizomaMcpAdapter({
+    binaryPath: detection.resolvedBinaryPath ?? config.mcpBinaryPath,
+  });
 }
 
 /** Resolve + detect + build in one call (the discovery server's entry point). */

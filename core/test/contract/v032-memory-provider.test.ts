@@ -27,11 +27,12 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  DEFAULT_RHIZOMA_MCP_BINARY,
   MemoryProviderError,
   RhizomaCliAdapter,
   RhizomaMcpAdapter,
@@ -411,6 +412,127 @@ describe("RhizomaMcpAdapter (stub tool client — delegation and error mapping)"
     const adapter = new RhizomaMcpAdapter({ client });
     await adapter.close?.();
     expect(client.closed).toBe(true);
+  });
+});
+
+// --- Increment 5 (T11b): CLI adapter child-process hardening -------------------------
+
+/**
+ * The hardening findings over the CLI adapter's child process:
+ * R3-unbounded-child-output (bounded stdout/stderr -> typed error),
+ * R1-full-env-forwarded-to-child (bounded inherited env, no credential
+ * leakage to the third-party binary), R2-RESOLVED-BINARY-PATH-IGNORED (the
+ * provider built from a detection spawns the RESOLVED path), and
+ * R2-DUPLICATED-BINARY-DEFAULT (one config-owned default constant).
+ * All deterministic: fake child scripts in a temp dir, no live rhiz needed.
+ */
+describe("RhizomaCliAdapter child-process hardening (increment 5)", () => {
+  it("kills the child and raises a typed error when its output exceeds the cap (R3-unbounded-child-output)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fathom-v032-cap-"));
+    try {
+      const script = join(dir, "chatty.sh");
+      // ~200 KiB of stdout — far above the 1 KiB cap under test.
+      writeFileSync(script, "#!/bin/sh\nhead -c 200000 /dev/zero | tr '\\0' 'x'\n", {
+        mode: 0o755,
+      });
+      const adapter = new RhizomaCliAdapter({ binaryPath: script, maxOutputBytes: 1024 });
+      await expect(adapter.search("q")).rejects.toMatchObject({
+        name: "MemoryProviderError",
+        code: "provider_error",
+      });
+      await expect(adapter.search("q")).rejects.toThrowError(/output limit/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses a well-formed child document under the cap (the normal path is preserved)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fathom-v032-ok-"));
+    try {
+      const script = join(dir, "quiet.sh");
+      writeFileSync(script, `#!/bin/sh\nprintf '{"id":"rec-1","created":true}'\n`, {
+        mode: 0o755,
+      });
+      const adapter = new RhizomaCliAdapter({
+        binaryPath: script,
+        maxOutputBytes: 1024 * 1024,
+      });
+      const result = await adapter.index({ content: "hello" });
+      expect(result).toEqual({ id: "rec-1", created: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("forwards only a bounded env to the child — credential-shaped vars stay out (R1-full-env-forwarded-to-child)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fathom-v032-env-"));
+    const envFile = join(dir, "child-env.json");
+    try {
+      const script = join(dir, "envdump.sh");
+      writeFileSync(
+        script,
+        `#!/bin/sh\nnode -e 'require("fs").writeFileSync("${envFile}", JSON.stringify(process.env))'\nprintf '{"results":[]}'\n`,
+        { mode: 0o755 },
+      );
+      // Sentinel parent vars: the credential-shaped one must NEVER reach the
+      // third-party child; the RHIZOMA_* config family must (the CLI reads it).
+      process.env.FATHOM_TEST_CREDENTIAL = "sentinel-credential";
+      process.env.RHIZOMA_TEST_CONFIG = "sentinel-rhizoma";
+      try {
+        const adapter = new RhizomaCliAdapter({
+          binaryPath: script,
+          env: { FATHOM_TEST_EXPLICIT: "kept" },
+        });
+        const hits = await adapter.search("q");
+        expect(hits).toEqual([]);
+        const childEnv = JSON.parse(readFileSync(envFile, "utf8")) as Record<string, string>;
+        // The credential-shaped parent var never reaches the child.
+        expect(childEnv.FATHOM_TEST_CREDENTIAL).toBeUndefined();
+        // The Rhizoma config family passes through (rhiz reads RHIZOMA_*).
+        expect(childEnv.RHIZOMA_TEST_CONFIG).toBe("sentinel-rhizoma");
+        // The explicit env option still merges over the bounded base.
+        expect(childEnv.FATHOM_TEST_EXPLICIT).toBe("kept");
+        // The system basics the CLI needs are present.
+        expect(typeof childEnv.PATH).toBe("string");
+        expect(typeof childEnv.HOME).toBe("string");
+      } finally {
+        delete process.env.FATHOM_TEST_CREDENTIAL;
+        delete process.env.RHIZOMA_TEST_CONFIG;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the provider built from a detection spawns the RESOLVED binary path (R2-RESOLVED-BINARY-PATH-IGNORED)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fathom-v032-resolved-"));
+    try {
+      const binName = "rhiz-fake-resolved-test";
+      const script = join(dir, binName);
+      writeFileSync(script, `#!/bin/sh\nprintf '{"results":[]}'\n`, { mode: 0o755 });
+      const config = resolveRhizomaConfig({
+        FATHOM_RHIZOMA_ENABLED: "true",
+        FATHOM_RHIZOMA_PROVIDER: "cli",
+        FATHOM_RHIZOMA_CLI_BIN: binName,
+      });
+      const detection = detectRhizomaProvider(config, { PATH: dir });
+      expect(detection.available).toBe(true);
+      expect(detection.resolvedBinaryPath).toBe(script);
+      const provider = createMemoryProvider(config, detection);
+      expect(provider?.name).toBe("rhizoma-cli");
+      // The bare name is NOT on the test process's PATH: only the resolved
+      // absolute path can spawn successfully (the raw path would ENOENT).
+      const hits = await provider?.search("q");
+      expect(hits).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("DEFAULT_RHIZOMA_MCP_BINARY has a single config-owned source (R2-DUPLICATED-BINARY-DEFAULT)", () => {
+    expect(DEFAULT_RHIZOMA_MCP_BINARY).toBe("rhizoma-mcp");
+    const config = resolveRhizomaConfig({ FATHOM_RHIZOMA_ENABLED: "1" });
+    expect(config.mcpBinaryPath).toBe(DEFAULT_RHIZOMA_MCP_BINARY);
   });
 });
 

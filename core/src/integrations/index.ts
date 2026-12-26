@@ -31,7 +31,6 @@ export {
 
 export {
   RhizomaMcpAdapter,
-  DEFAULT_RHIZOMA_MCP_BINARY,
   type McpToolCallResult,
   type McpToolClient,
   type RhizomaMcpAdapterOptions,
@@ -39,6 +38,7 @@ export {
 
 export {
   DEFAULT_RHIZOMA_CLI_BINARY,
+  DEFAULT_RHIZOMA_MCP_BINARY,
   RHIZOMA_CLI_BIN_ENV,
   RHIZOMA_ENABLED_ENV,
   RHIZOMA_MCP_BIN_ENV,
