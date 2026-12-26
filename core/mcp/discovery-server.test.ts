@@ -66,6 +66,7 @@ import {
 } from "../src/index.js";
 import {
   MemoryProviderError,
+  parseFathomRecordId,
   type MemoryProvider,
   type MemoryRecordInput,
   type MemorySearchHit,
@@ -493,12 +494,28 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
       return [...this.records.values()]
         .filter((record) => record.content.toLowerCase().includes(q))
         .slice(0, options?.topK ?? 10)
-        .map((record) => ({
-          id: record.id as string,
-          title: record.title,
-          content: record.content,
-          provenance: record.provenance,
-        }));
+        .map((record) => {
+          // R2-FAKE-PROVIDER: the shipped adapters synthesize the hit
+          // provenance from the deterministic record id and emit ONLY
+          // space_id + element_id — the fake must not prove a wider contract
+          // than the adapters implement. The record's full provenance is an
+          // INDEX-side input (what `index` receives), never a search-side
+          // output.
+          const coordinates = parseFathomRecordId(record.id as string);
+          return {
+            id: record.id as string,
+            title: record.title,
+            content: record.content,
+            ...(coordinates !== null
+              ? {
+                  provenance: {
+                    space_id: coordinates.spaceId,
+                    element_id: coordinates.elementId,
+                  },
+                }
+              : {}),
+          };
+        });
     }
 
     async related(): Promise<MemorySearchHit[]> {
@@ -594,7 +611,7 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
     }
   });
 
-  it("fathom_semantic_search delegates to the provider and carries the FATHOM provenance", async () => {
+  it("fathom_semantic_search delegates to the provider and carries the FATHOM provenance the adapters emit (space_id + element_id only — R2-FAKE-PROVIDER)", async () => {
     const provider = new FakeProvider();
     const { client, close } = await createTestDiscovery(provider);
     try {
@@ -620,11 +637,15 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
       const body = jsonOf<{ query: string; results: MemorySearchHit[] }>(result);
       expect(body.query).toBe("semantic search fixture");
       expect(body.results).toHaveLength(1);
-      // Results carry the FATHOM provenance so they trace back to elements.
-      expect(body.results[0].provenance).toMatchObject({
+      // Results carry the FATHOM provenance so they trace back to elements —
+      // EXACTLY the coordinates the shipped adapters synthesize from the
+      // deterministic record id (space_id + element_id). The record was
+      // indexed with the full provenance (key/title/semantic_type), but the
+      // search-side contract is the narrower one: the fake must not return
+      // fields no adapter can emit (R2-FAKE-PROVIDER).
+      expect(body.results[0].provenance).toEqual({
         space_id: DISCOVERY_SPACE,
         element_id: "el:seeded",
-        key: "A1",
       });
     } finally {
       await close();
@@ -749,6 +770,88 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
     }
   });
 
+  /**
+   * A provider that refuses the VERY FIRST record: the first-element failure
+   * case of the partial-write observability proof (R3-partial-write-first-
+   * element-failure-uncovered) — indexed: 0, empty records, still isError.
+   */
+  class FirstElementFailProvider implements MemoryProvider {
+    readonly name = "first-fail-memory";
+
+    async index(): Promise<{ id: string; created: boolean }> {
+      throw new MemoryProviderError("store refused the very first write", "provider_error");
+    }
+
+    async search(): Promise<MemorySearchHit[]> {
+      return [];
+    }
+
+    async related(): Promise<MemorySearchHit[]> {
+      return [];
+    }
+  }
+
+  it("fathom_index_scene reports indexed: 0 and the failing FIRST element when the very first write fails", async () => {
+    // A scene with TWO living elements: the provider refuses the FIRST index
+    // call — the partial state must be observable (indexed: 0, empty records,
+    // the failing element), not a bare `code: message`.
+    const scenesDir = mkdtempSync(join(tmpdir(), "fathom-mcp-firstfail-"));
+    try {
+      let scene = createScene(DISCOVERY_SPACE);
+      scene = addElement(scene, "nodes", {
+        semantic_type: "concept",
+        title: "First element",
+        provenance: HUMAN,
+        key: "A1",
+      });
+      scene = addElement(scene, "nodes", {
+        semantic_type: "task",
+        title: "Second element",
+        provenance: HUMAN,
+        key: "A2",
+      });
+      const firstId = scene.semantic_layer.nodes[0].id;
+      saveScene(scenesDir, scene);
+
+      const discovery = await createDiscoveryMcpServer({
+        scenesDir,
+        memoryProvider: new FirstElementFailProvider(),
+      });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "fathom-mcp-firstfail-test", version: "0.0.0" });
+      await Promise.all([
+        client.connect(clientTransport),
+        discovery.server.connect(serverTransport),
+      ]);
+      try {
+        const result = (await client.callTool({
+          name: "fathom_index_scene",
+          arguments: { space_id: DISCOVERY_SPACE },
+        })) as CallToolResult;
+        expect(result.isError).toBe(true);
+        const body = jsonOf<{
+          space_id: string;
+          indexed: number;
+          records: Array<{ element_id: string }>;
+          failure: { element_id: string; code: string; message: string };
+        }>(result);
+        expect(body.space_id).toBe(DISCOVERY_SPACE);
+        // Nothing was committed: the FIRST element already failed.
+        expect(body.indexed).toBe(0);
+        expect(body.records).toEqual([]);
+        // The failing element, the typed code and the provider message.
+        expect(body.failure.element_id).toBe(firstId);
+        expect(body.failure.code).toBe("provider_error");
+        expect(body.failure.message).toContain("very first write");
+      } finally {
+        await client.close();
+        await discovery.close();
+      }
+    } finally {
+      rmSync(scenesDir, { recursive: true, force: true });
+    }
+  });
+
   it("the fathom_semantic_search description advertises exactly the provenance the adapters emit (S6)", async () => {
     const { tools } = await globalPair.discoveryClient.listTools();
     const description =
@@ -797,7 +900,7 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
     }
   });
 
-  it("both tools answer the typed integration_unavailable when no provider is configured (deny-by-default, S1)", async () => {
+  it("all three memory tools answer the typed integration_unavailable when no provider is configured (deny-by-default, S1)", async () => {
     const { client, close } = await createTestDiscovery(null);
     try {
       const indexResult = (await client.callTool({
@@ -813,6 +916,16 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
       })) as CallToolResult;
       expect(searchResult.isError).toBe(true);
       expect(textOf(searchResult)).toContain("integration_unavailable");
+
+      // R2-STALE-TEST-TITLE: the title said «both tools» — the memory surface
+      // grew to THREE tools in increment 3 (fathom_suggest_relations); the
+      // deny-by-default answer covers all of them.
+      const suggestResult = (await client.callTool({
+        name: "fathom_suggest_relations",
+        arguments: { space_id: DISCOVERY_SPACE, element_id: "el:whatever" },
+      })) as CallToolResult;
+      expect(suggestResult.isError).toBe(true);
+      expect(textOf(suggestResult)).toContain("integration_unavailable");
     } finally {
       await close();
     }

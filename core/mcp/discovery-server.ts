@@ -69,7 +69,7 @@ import { allElements, findElement, getElementContent } from "../src/elements.js"
 import { FathomError, FathomProposalError } from "../src/errors.js";
 import { proposeAction } from "../src/proposals.js";
 import { getScene, updateScene } from "../src/store.js";
-import { RELATION_TYPE_PATTERN, type Scene } from "../src/types.js";
+import { RELATION_TYPE_PATTERN, SPACE_ID_PATTERN, type Scene, type SemanticElement } from "../src/types.js";
 import {
   MemoryProviderError,
   elementText,
@@ -108,17 +108,38 @@ const MUTATING_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 /**
- * The memory-provider writes: `fathom_index_scene` is an idempotent upsert
+ * The memory-provider tools: `fathom_index_scene` is an idempotent upsert
  * into the external memory provider (the deterministic record id makes
  * re-indexing update the same record, never duplicate); `fathom_suggest_relations`
  * appends PENDING proposals to the scene (ADR 0005: nothing is applied — a
- * human decides). Both are mutating, but not destructive.
+ * human decides). Both are mutating, but not destructive. They call an
+ * EXTERNAL memory provider (the Rhizoma process/store), so they carry
+ * `openWorldHint: true` (R3-open-world-hint-false): a host that gates
+ * auto-execution on the hint must see them as open-world.
  */
 const MEMORY_WRITE_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: false,
-  openWorldHint: false,
+  openWorldHint: true,
 } as const;
+/**
+ * The memory-provider READ (`fathom_semantic_search`): read-only over the
+ * FATHOM store, but it queries the EXTERNAL memory provider — open world
+ * (R3-open-world-hint-false), same discipline as the write annotations.
+ */
+const MEMORY_READ_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  openWorldHint: true,
+} as const;
+
+/**
+ * The bounded top_k range of the provider-facing tools (R3-top-k-unbounded):
+ * outside it the tool answers the typed `invalid_input` BEFORE the provider
+ * call — an unbounded top_k is never forwarded to the external provider.
+ */
+const TOP_K_MIN = 1;
+const TOP_K_MAX = 100;
 
 /**
  * The tool summary carried by `fathom_discover` / `fathom_tools`: name,
@@ -187,9 +208,13 @@ export interface DiscoveryMcpServerOptions extends CreateFathomMcpServerOptions 
  * code — the same fail() discipline as the typed domain errors, and nothing
  * else changes. The guidance names the provider kind (S8): indexing requires
  * the CLI provider (Rhizoma MCP exposes no write tool), so the
- * misconfiguration is discoverable from the tool's own error message.
+ * misconfiguration is discoverable from the tool's own error message. The
+ * env-resolution diagnostic `reason` is surfaced when present
+ * (R2-ENV-REASON-DROPPED): a misconfigured binary ("... was not found") is
+ * distinguishable from an unconfigured integration ("... not set to a truthy
+ * value").
  */
-function integrationUnavailable(tool: string): CallToolResult {
+function integrationUnavailable(tool: string, resolutionReason?: string): CallToolResult {
   const guidance =
     tool === "fathom_index_scene"
       ? "indexing requires the CLI provider kind: set FATHOM_RHIZOMA_ENABLED to a truthy " +
@@ -199,6 +224,8 @@ function integrationUnavailable(tool: string): CallToolResult {
         "provider kind (mcp for search/related — the product-facing path; cli for indexing, " +
         "since Rhizoma MCP exposes no write tool), with FATHOM_RHIZOMA_MCP_BIN / " +
         "FATHOM_RHIZOMA_CLI_BIN";
+  const diagnostic =
+    resolutionReason !== undefined ? `; resolution diagnostic: ${resolutionReason}` : "";
   return {
     isError: true as const,
     content: [
@@ -206,7 +233,7 @@ function integrationUnavailable(tool: string): CallToolResult {
         type: "text" as const,
         text:
           `integration_unavailable: no memory provider is configured — ${tool} requires the ` +
-          `optional memory integration (${guidance})`,
+          `optional memory integration (${guidance})${diagnostic}`,
       },
     ],
   };
@@ -317,11 +344,16 @@ export async function createDiscoveryMcpServer(
   // The memory provider (T2/T3): an explicit option wins; otherwise resolve
   // from the FATHOM_RHIZOMA_* environment (deny-by-default: nothing
   // configured -> null -> the typed integration_unavailable). Detection
-  // never crashes — a missing binary resolves to null with a reason.
-  const memoryProvider =
+  // never crashes — a missing binary resolves to null with a reason, and the
+  // reason is surfaced in the integration_unavailable message
+  // (R2-ENV-REASON-DROPPED): a misconfigured binary is distinguishable from
+  // an unconfigured integration.
+  const resolution =
     options.memoryProvider !== undefined
-      ? options.memoryProvider
-      : resolveRhizomaProviderFromEnv().provider;
+      ? { provider: options.memoryProvider, reason: undefined as string | undefined }
+      : resolveRhizomaProviderFromEnv();
+  const memoryProvider = resolution.provider;
+  const providerResolutionReason = resolution.reason;
   // Only an env-resolved provider is owned by this server (closed with it);
   // an injected provider stays owned by the caller.
   const ownsMemoryProvider = options.memoryProvider === undefined && memoryProvider !== null;
@@ -477,7 +509,7 @@ export async function createDiscoveryMcpServer(
     {
       title: "Index a scene into the memory provider",
       description:
-        "Index every living element of a scene into the OPTIONAL memory provider (the Rhizoma memory integration) — one provider record per element with the deterministic id fathom:<space_id>:<element_id> and the full FATHOM provenance (space_id, element_id, key, title, semantic_type, text). Re-indexing is idempotent: the same element updates the same record, never duplicates. If a write fails partway, the error payload reports the indexed count, the records committed so far and the failing element, so a partial write is observable (a retry re-indexes idempotently). Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read of the scene, write to the provider; the frozen 41-tool surface is untouched.",
+        "Index every living element of a scene into the OPTIONAL memory provider (the Rhizoma memory integration) — one provider record per element with the deterministic id fathom:<space_id>:<element_id> and the full FATHOM provenance (space_id, element_id, key, title, semantic_type, text). Re-indexing is idempotent: the same element updates the same record, never duplicates. Write boundary: indexing copies each element's text — including comment bodies and embedded prompts — into the external memory provider (opt-in, operator-initiated; there is no allow-list). Errors come in two shapes: a pre-index failure (no provider, unknown space, malformed scene) answers a bare `code: message` text; a per-element partial-write failure answers a JSON payload with the space_id, the indexed count, the records committed so far and the failing element, so a partial write is observable (a retry re-indexes idempotently). Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read of the scene, write to the provider; the frozen 41-tool surface is untouched.",
       inputSchema: {
         space_id: z
           .string()
@@ -487,7 +519,16 @@ export async function createDiscoveryMcpServer(
     },
     async (args) => {
       if (memoryProvider === null) {
-        return integrationUnavailable("fathom_index_scene");
+        return integrationUnavailable("fathom_index_scene", providerResolutionReason);
+      }
+      // R1-unvalidated-space-id-to-store: the space-id grammar is checked
+      // BEFORE any scene/store access — a malformed space id never reaches
+      // the store (typed invalid_input, never a path-traversal attempt).
+      if (!SPACE_ID_PATTERN.test(args.space_id)) {
+        return typedFailure(
+          "invalid_input",
+          `invalid space_id '${args.space_id}' (expected the space id grammar ${SPACE_ID_PATTERN.source})`,
+        );
       }
       let scene: Scene;
       try {
@@ -501,6 +542,16 @@ export async function createDiscoveryMcpServer(
           content: [{ type: "text" as const, text: `${typedErrorCode(error)}: ${message}` }],
         };
       }
+      // R3-index-scene-loop-prelude-uncaught: the scene materialization sits
+      // INSIDE the typed fail() discipline — a malformed scene answers a
+      // typed `code: message`, never a raw exception.
+      let elements: SemanticElement[];
+      try {
+        elements = allElements(scene);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return typedFailure(typedErrorCode(error), message);
+      }
       const records: Array<{
         element_id: string;
         key?: string;
@@ -509,7 +560,7 @@ export async function createDiscoveryMcpServer(
         record_id: string;
         created: boolean;
       }> = [];
-      for (const element of allElements(scene)) {
+      for (const element of elements) {
         try {
           const result = await memoryProvider.index({
             id: fathomRecordId(args.space_id, element.id),
@@ -580,24 +631,41 @@ export async function createDiscoveryMcpServer(
     {
       title: "Semantic search over indexed FATHOM elements",
       description:
-        "Search the OPTIONAL memory provider (the Rhizoma memory integration) over the elements indexed by fathom_index_scene — each hit carries the FATHOM provenance (space_id, element_id), the coordinates the shipped adapters synthesize from the deterministic record id, so every hit traces back to its scene element. Optionally filter by space_id. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read-only; the frozen 41-tool surface is untouched.",
+        "Search the OPTIONAL memory provider (the Rhizoma memory integration) over the elements indexed by fathom_index_scene — each hit carries the FATHOM provenance (space_id, element_id), the coordinates the shipped adapters synthesize from the deterministic record id, so every hit traces back to its scene element. With no space_id the search spans the whole provider store — every indexed space; pass space_id to scope the results to one space. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read-only; the frozen 41-tool surface is untouched.",
       inputSchema: {
         query: z.string().describe("The semantic query to search for."),
         top_k: z
           .number()
           .int()
           .optional()
-          .describe("Maximum number of hits (provider default when omitted)."),
+          .describe(
+            `Maximum number of hits, ${TOP_K_MIN}..${TOP_K_MAX} (provider default when omitted; outside the range -> typed invalid_input).`,
+          ),
         space_id: z
           .string()
           .optional()
           .describe("When given, keep only the hits whose provenance belongs to this space."),
       },
-      annotations: READ_ONLY_ANNOTATIONS,
+      annotations: MEMORY_READ_ANNOTATIONS,
     },
     async (args) => {
       if (memoryProvider === null) {
-        return integrationUnavailable("fathom_semantic_search");
+        return integrationUnavailable("fathom_semantic_search", providerResolutionReason);
+      }
+      // R1-unvalidated-space-id-to-store: the filter's space id is validated
+      // against the grammar BEFORE the provider call.
+      if (args.space_id !== undefined && !SPACE_ID_PATTERN.test(args.space_id)) {
+        return typedFailure(
+          "invalid_input",
+          `invalid space_id '${args.space_id}' (expected the space id grammar ${SPACE_ID_PATTERN.source})`,
+        );
+      }
+      // R3-top-k-unbounded: the bound is checked BEFORE the provider call.
+      if (args.top_k !== undefined && (args.top_k < TOP_K_MIN || args.top_k > TOP_K_MAX)) {
+        return typedFailure(
+          "invalid_input",
+          `top_k must be an integer between ${TOP_K_MIN} and ${TOP_K_MAX} (got ${args.top_k})`,
+        );
       }
       try {
         const hits = await memoryProvider.search(args.query, { topK: args.top_k });
@@ -609,7 +677,14 @@ export async function createDiscoveryMcpServer(
                 if (typeof provenanceSpace === "string") {
                   return provenanceSpace === args.space_id;
                 }
-                // No provenance metadata: fall back to the deterministic record id.
+                // R2-DEAD-RECORD-ID-FALLBACK (documented, kept): the shipped
+                // adapters ALWAYS synthesize the provenance from the
+                // deterministic record id, so with them this fallback is
+                // unreachable — it is the path for a custom provider that
+                // carries no provenance metadata: the deterministic record
+                // id `fathom:<space_id>:<element_id>` is the only coordinate
+                // left to filter on. Pinned by v035
+                // (R3-space-filter-fallback-unproved).
                 return parseFathomRecordId(hit.id)?.spaceId === args.space_id;
               });
         return {
@@ -675,14 +750,16 @@ export async function createDiscoveryMcpServer(
           .number()
           .int()
           .optional()
-          .describe("Maximum number of related hits (provider default when omitted)."),
+          .describe(
+            `Maximum number of related hits, ${TOP_K_MIN}..${TOP_K_MAX} (provider default when omitted; outside the range -> typed invalid_input).`,
+          ),
       },
       annotations: MEMORY_WRITE_ANNOTATIONS,
     },
     async (args) => {
       // Deny-by-default (S1): no provider -> the typed integration_unavailable.
       if (memoryProvider === null) {
-        return integrationUnavailable("fathom_suggest_relations");
+        return integrationUnavailable("fathom_suggest_relations", providerResolutionReason);
       }
       // The suggestion anchors on one seed element: element_id is required —
       // an ADR 0005 relate proposal carries concrete living endpoints, and a
@@ -703,6 +780,22 @@ export async function createDiscoveryMcpServer(
           `invalid rel_type '${relType}' (expected the relation type grammar ${RELATION_TYPE_PATTERN.source})`,
         );
       }
+      // R1-unvalidated-space-id-to-store: the space-id grammar is checked
+      // BEFORE any scene/store access — a malformed space id never reaches
+      // the store (typed invalid_input, never a path-traversal attempt).
+      if (!SPACE_ID_PATTERN.test(args.space_id)) {
+        return typedFailure(
+          "invalid_input",
+          `invalid space_id '${args.space_id}' (expected the space id grammar ${SPACE_ID_PATTERN.source})`,
+        );
+      }
+      // R3-top-k-unbounded: the bound is checked BEFORE the provider call.
+      if (args.top_k !== undefined && (args.top_k < TOP_K_MIN || args.top_k > TOP_K_MAX)) {
+        return typedFailure(
+          "invalid_input",
+          `top_k must be an integer between ${TOP_K_MIN} and ${TOP_K_MAX} (got ${args.top_k})`,
+        );
+      }
       let scene: Scene;
       try {
         scene = getScene(scenesDir, args.space_id);
@@ -720,11 +813,21 @@ export async function createDiscoveryMcpServer(
       // Query the provider's related surface over the scene's living elements:
       // the corpus IS the scene's elements (the neighbourhood ranks within
       // them), the seed's text anchors the query, optionally refined.
-      const corpus = allElements(scene).map((element) => ({
-        id: fathomRecordId(args.space_id, element.id),
-        title: element.title,
-        content: elementText(element),
-      }));
+      // The corpus materialization follows the SAME typed fail() discipline
+      // as the index tool's loop prelude (R3-index-scene-loop-prelude-
+      // uncaught, applied consistently): a malformed scene answers a typed
+      // `code: message`, never a raw exception.
+      let corpus: Array<{ id: string; title: string; content: string }>;
+      try {
+        corpus = allElements(scene).map((element) => ({
+          id: fathomRecordId(args.space_id, element.id),
+          title: element.title,
+          content: elementText(element),
+        }));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return typedFailure(typedErrorCode(error), message);
+      }
       const seedText = elementText(seed);
       const relatedTarget: MemoryRelatedTarget = {
         content:
@@ -795,52 +898,61 @@ export async function createDiscoveryMcpServer(
         state: string;
       }> = [];
       if (candidates.length > 0) {
-        await updateScene(scenesDir, args.space_id, (current) => {
-          let working = current;
-          for (const candidate of candidates) {
-            if (hasTypedRelationBetween(working, seed.id, candidate.elementId)) {
-              skipped.push({ element_id: candidate.elementId, reason: "already_related" });
-              continue;
-            }
-            if (hasPendingRelateProposalBetween(working, seed.id, candidate.elementId)) {
-              skipped.push({ element_id: candidate.elementId, reason: "pending_proposal" });
-              continue;
-            }
-            const before = new Set(
-              working.semantic_layer.agent_actions.map((action) => action.proposal_id),
-            );
-            const next = proposeAction(working, {
-              change_kind: "relate",
-              target: seed.key ?? seed.id,
-              preview: `Suggested relation ${relType}: "${seed.title}" -> "${candidate.title}" (memory-provider suggestion; a human decides via _proposal_decide)`,
-              origin: SUGGEST_RELATIONS_ORIGIN,
-              payload: { rel_type: relType, source: seed.id, target: candidate.elementId },
-            });
-            // Invariant (the _scene_propose discipline): proposeAction appends
-            // exactly one NEW pending agent_action and never touches existing
-            // elements.
-            const added = next.semantic_layer.agent_actions.filter(
-              (action) => !before.has(action.proposal_id),
-            );
-            if (added.length !== 1 || added[0].state !== "pending") {
-              throw new FathomProposalError(
-                `expected exactly one new pending proposal after suggest, found ${added.length}`,
-                "internal",
+        try {
+          await updateScene(scenesDir, args.space_id, (current) => {
+            let working = current;
+            for (const candidate of candidates) {
+              if (hasTypedRelationBetween(working, seed.id, candidate.elementId)) {
+                skipped.push({ element_id: candidate.elementId, reason: "already_related" });
+                continue;
+              }
+              if (hasPendingRelateProposalBetween(working, seed.id, candidate.elementId)) {
+                skipped.push({ element_id: candidate.elementId, reason: "pending_proposal" });
+                continue;
+              }
+              const before = new Set(
+                working.semantic_layer.agent_actions.map((action) => action.proposal_id),
               );
+              const next = proposeAction(working, {
+                change_kind: "relate",
+                target: seed.key ?? seed.id,
+                preview: `Suggested relation ${relType}: "${seed.title}" -> "${candidate.title}" (memory-provider suggestion; a human decides via _proposal_decide)`,
+                origin: SUGGEST_RELATIONS_ORIGIN,
+                payload: { rel_type: relType, source: seed.id, target: candidate.elementId },
+              });
+              // Invariant (the _scene_propose discipline): proposeAction appends
+              // exactly one NEW pending agent_action and never touches existing
+              // elements.
+              const added = next.semantic_layer.agent_actions.filter(
+                (action) => !before.has(action.proposal_id),
+              );
+              if (added.length !== 1 || added[0].state !== "pending") {
+                throw new FathomProposalError(
+                  `expected exactly one new pending proposal after suggest, found ${added.length}`,
+                  "internal",
+                );
+              }
+              working = next;
+              created.push({
+                proposal_id: added[0].proposal_id,
+                source: seed.id,
+                target: candidate.elementId,
+                source_title: seed.title,
+                target_title: candidate.title,
+                rel_type: relType,
+                state: "pending",
+              });
             }
-            working = next;
-            created.push({
-              proposal_id: added[0].proposal_id,
-              source: seed.id,
-              target: candidate.elementId,
-              source_title: seed.title,
-              target_title: candidate.title,
-              rel_type: relType,
-              state: "pending",
-            });
-          }
-          return working;
-        });
+            return working;
+          });
+        } catch (error) {
+          // R3-001: the write path follows the typed fail() discipline — a
+          // lease conflict, a validation rejection or an IO failure answers a
+          // typed `code: message` isError, never a raw exception. The stored
+          // scene is unchanged (updateScene writes only after validation).
+          const message = error instanceof Error ? error.message : String(error);
+          return typedFailure(typedErrorCode(error), message);
+        }
       }
       return {
         content: [

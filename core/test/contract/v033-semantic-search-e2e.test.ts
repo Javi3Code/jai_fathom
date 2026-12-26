@@ -30,7 +30,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -253,7 +253,7 @@ describe.skipIf(!HAS_RHIZ)("v033 e2e — the enabled-and-indexable configuration
 });
 
 describe("provider close/ownership rule (the env-resolution seam)", () => {
-  it("an env-resolved provider is closed with the server", async () => {
+  it("the env-resolution seam closes the provider the resolver returned with the server (resolver stubbed — the unmocked env seam is proven below)", async () => {
     // The env seam builds the provider internally, so the ownership proof
     // stubs the resolver: the server must close the provider it resolved.
     vi.resetModules();
@@ -295,6 +295,62 @@ describe("provider close/ownership rule (the env-resolution seam)", () => {
       expect(closeCalls, "an injected provider is NOT closed with the server").toEqual([]);
     } finally {
       rmSync(scenesDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("env-resolution seam (unmocked — the FATHOM_RHIZOMA_* family for real)", () => {
+  it("resolves the provider from FATHOM_RHIZOMA_* env against a fake rhiz binary (no mocks; runs even without Rhizoma installed)", async () => {
+    // R2-e2e-env-seam-unproven: the ownership tests above stub the resolver,
+    // and the gated e2e above is the only test that sets the env family for
+    // real — but it needs the real `rhiz`. This test closes the gap WITHOUT
+    // mocks and WITHOUT Rhizoma: a fake executable `rhiz` binary (the CLI
+    // output contract is one JSON document on stdout, exit code 0) makes the
+    // env seam resolve a REAL provider (the CLI adapter), and the search call
+    // succeeds instead of answering the typed integration_unavailable.
+    const scratch = mkdtempSync(join(tmpdir(), "fathom-v033-envseam-"));
+    try {
+      const fakeRhiz = join(scratch, "fake-rhiz");
+      writeFileSync(fakeRhiz, '#!/bin/sh\nprintf \'{"results":[]}\'\n');
+      chmodSync(fakeRhiz, 0o755);
+      const scenesDir = join(scratch, "scenes");
+      mkdirSync(scenesDir);
+      await withRhizomaEnv(
+        {
+          FATHOM_RHIZOMA_ENABLED: "true",
+          FATHOM_RHIZOMA_PROVIDER: "cli",
+          FATHOM_RHIZOMA_CLI_BIN: fakeRhiz,
+          FATHOM_RHIZOMA_STORE: join(scratch, "store.sqlite3"),
+        },
+        async () => {
+          // NO memoryProvider option: the server resolves the provider from
+          // the env family — the seam, unmocked.
+          const handle = await createDiscoveryMcpServer({ scenesDir });
+          const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+          const client = new Client({ name: "fathom-v033-envseam-test", version: "0.0.0" });
+          await Promise.all([
+            client.connect(clientTransport),
+            handle.server.connect(serverTransport),
+          ]);
+          try {
+            const result = (await client.callTool({
+              name: "fathom_semantic_search",
+              arguments: { query: "anything" },
+            })) as CallToolResult;
+            // The env seam resolved a real provider (the CLI adapter over the
+            // fake binary): the call succeeds with the fake's empty result
+            // list instead of answering the typed integration_unavailable.
+            expect(result.isError, textOf(result)).toBeFalsy();
+            const body = jsonOf<{ results: unknown[] }>(result);
+            expect(body.results).toEqual([]);
+          } finally {
+            await client.close();
+            await handle.close();
+          }
+        },
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
     }
   });
 });
