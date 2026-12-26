@@ -94,6 +94,25 @@ tests and design records can cite the iteration that introduced a change.
   passes, with per-document locking isolating the crash. Documented in the new
   «Residual TOCTOU windows in userspace locking» subsection of `core/README.md`.
 
+### Fixed
+
+- **Rhizoma memory adapter advisory-review hardening (increment 5)**
+  (`core/mcp/discovery-server.ts`, `core/src/integrations/`,
+  `core/test/contract/v035-hardening.test.ts`): the advisory-review hardening pass
+  over the three memory discovery tools and the Rhizoma adapters — the discovery
+  tools gain a typed write path with the scene-materialization prelude wrapped, a
+  bounded `top_k` (1..100, typed `invalid_input` before any provider call), a
+  space-id grammar gate before any store/provider access, the env-resolution
+  `reason` surfaced in `integration_unavailable`, and `openWorldHint: true` on all
+  three; the dual error shape, the external write boundary and the whole-store
+  search default are documented in the tool descriptions; the `FakeProvider` is
+  aligned to the real adapters' provenance; the CLI adapter bounds child output
+  (10 MiB cap) with a narrowed child environment, uses a single-source binary
+  default, plumbs the resolved binary path, and switches to type-only imports;
+  record retention is documented (the adapter never prunes); and a new v035
+  hardening suite plus batch/dedup/forwarding/error-mapping pins prove the
+  discipline through the MCP protocol surface.
+
 ---
 
 ## [0.1.2] — 2026-12-25
