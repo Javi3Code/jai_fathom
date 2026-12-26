@@ -17,7 +17,8 @@ Three pillars:
 - **`core/`** — the semantic core, [`@fathom/core`](core/README.md): a two-layer scene
   JSON contract (visual "how it looks" + semantic "what it means"), stable element keys,
   agent proposals with human approval, an atomic scene store, version restore (Time
-  Travel), and a frozen **41-tool MCP surface** plus a 4-tool discovery surface. Scene
+  Travel), and a frozen **41-tool MCP surface** plus a 7-tool discovery surface
+  (including the optional Rhizoma memory tools). Scene
   contract **0.6.0**, board contract **0.3.0**. Publishable as a library — the
   `fathom-mcp` and `fathom-mcp-discovery` bins, Agent Card at `core/agent-card.json`.
 - **`workspace/`** — a read-only live viewer over real core scenes: a dependency-free
@@ -38,7 +39,8 @@ Three pillars:
 - **`core/bench/`** — a repeatable large-scene scale benchmark (a measurement tool, not a
   test; [`core/bench/README.md`](core/bench/README.md)).
 - **Process** — [`INTEGRATIONS.md`](INTEGRATIONS.md) (external developer guide: MCP
-  deployment, library integration, the agent-creation tutorial, contract migrations),
+  deployment, the optional Rhizoma memory provider, library integration, the
+  agent-creation tutorial, contract migrations),
   [`WORKFLOWS.md`](WORKFLOWS.md) (task-oriented workflow walkthroughs over the frozen
   41-tool MCP surface, plus the end-to-end idea → diagram walkthrough),
   [`RELEASING.md`](RELEASING.md) (the `@fathom/core` release procedure), and
@@ -68,8 +70,10 @@ FATHOM_SCENES_DIR=./scenes node dist/mcp/server.js   # or: fathom-mcp (bin)
 ```
 
 For context-budget-constrained agents, the **discovery surface** is a second stdio server
-exposing 4 tools (`fathom_discover`, `fathom_tools`, `fathom_invoke`, `fathom_element`)
-over the frozen 41-tool surface — mount it and load schemas on demand:
+exposing 7 tools (`fathom_discover`, `fathom_tools`, `fathom_invoke`, `fathom_element`, plus
+the three optional memory tools `fathom_index_scene`, `fathom_semantic_search`,
+`fathom_suggest_relations`) over the frozen 41-tool surface — mount it and load schemas on
+demand:
 
 ```sh
 FATHOM_SCENES_DIR=./scenes node dist/mcp/discovery-server.js   # or: fathom-mcp-discovery
@@ -77,7 +81,8 @@ FATHOM_SCENES_DIR=./scenes node dist/mcp/discovery-server.js   # or: fathom-mcp-
 
 No MCP tool creates the board — initialize `board.json` once through the library
 (`createBoard()` + `saveBoard(scenesDir, board)`). Full deployment examples, the library
-API and the agent-creation tutorial: [`INTEGRATIONS.md`](INTEGRATIONS.md).
+API, the agent-creation tutorial and the optional Rhizoma memory provider (env preset +
+typed degradation): [`INTEGRATIONS.md`](INTEGRATIONS.md).
 
 ### (b) The read-only workspace viewer
 
