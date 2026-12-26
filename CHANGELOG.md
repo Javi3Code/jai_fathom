@@ -43,6 +43,16 @@ tests and design records can cite the iteration that introduced a change.
   clause (Section 10) — a named-entity exclusion with enumerated excluded uses —
   not a general non-commercial clause, and that the license is not standard
   Apache 2.0. No operative term changed; the license is not renamed.
+- **Process-crash recovery contract suite**
+  (`core/test/contract/v031-process-crash-recovery.test.ts`): a REAL crash — a child
+  process SIGKILLed mid-write while holding the scene lock inside a long mutate (no
+  finally, no cleanup, no heartbeat) — and the store recovers from the remnants
+  userspace locking cannot prevent: the live scene is always the last committed valid
+  version (atomic temp+rename, never partial), typed reads keep working (a write
+  against the dead holder's live lease fails with typed `lock_timeout`, never a
+  crash), and the lock remnant is reclaimable once the dead holder's lease window
+  passes, with per-document locking isolating the crash. Documented in the new
+  «Residual TOCTOU windows in userspace locking» subsection of `core/README.md`.
 
 ---
 
