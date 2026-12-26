@@ -4,7 +4,7 @@
  * 41-tool surface (odd/tasks/fathom-discovery-surface.md, S1 + S2).
  *
  * Instead of mounting all 41 fathom tools in the agent context, mount this
- * tiny discovery surface — at most 6 tools:
+ * tiny discovery surface — at most 7 tools:
  *
  * - `fathom_discover` { query? } — matching tools (name, title, description,
  *   inputSchema); an absent or empty query lists all;
@@ -31,11 +31,19 @@
  *   (space_id, element_id — the coordinates the shipped adapters synthesize
  *   from the deterministic record id, S6) so a hit traces back to its
  *   element.
+ * - `fathom_suggest_relations` { space_id, element_id, query?, rel_type?,
+ *   top_k? } — on-demand relation suggestions (odd/tasks/fathom-rhizoma-
+ *   adapter.md, increment 3 — T9/S9, «Tool bajo demanda → propuesta»): the
+ *   provider's related surface (Rhizoma `find_related`) over the scene's
+ *   living elements, and for each related element not already related and not
+ *   already carrying a pending proposal, a PENDING `relate` proposal through
+ *   the library proposal flow — ADR 0005: nothing is applied, a human decides
+ *   via `_proposal_decide`.
  *
  * The memory tools are DENY-BY-DEFAULT (S1): with no provider configured
  * (`memoryProvider` option absent and no `FATHOM_RHIZOMA_*` environment),
- * both answer the typed `integration_unavailable` and everything else works
- * unchanged. The frozen 41-tool surface is untouched by all of it.
+ * all three answer the typed `integration_unavailable` and everything else
+ * works unchanged. The frozen 41-tool surface is untouched by all of it.
  *
  * PARITY IS STRUCTURAL (S2, non-negotiable): this server hosts the real fathom
  * MCP server internally — created with `createFathomMcpServer` and connected
@@ -57,10 +65,11 @@ import { pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
-import { allElements, getElementContent } from "../src/elements.js";
-import { FathomError } from "../src/errors.js";
-import { getScene } from "../src/store.js";
-import type { Scene } from "../src/types.js";
+import { allElements, findElement, getElementContent } from "../src/elements.js";
+import { FathomError, FathomProposalError } from "../src/errors.js";
+import { proposeAction } from "../src/proposals.js";
+import { getScene, updateScene } from "../src/store.js";
+import { RELATION_TYPE_PATTERN, type Scene } from "../src/types.js";
 import {
   MemoryProviderError,
   elementText,
@@ -69,6 +78,8 @@ import {
   parseFathomRecordId,
   resolveRhizomaProviderFromEnv,
   type MemoryProvider,
+  type MemoryRelatedTarget,
+  type MemorySearchHit,
 } from "../src/integrations/index.js";
 import { createFathomMcpServer, type CreateFathomMcpServerOptions } from "./server.js";
 
@@ -97,9 +108,11 @@ const MUTATING_ANNOTATIONS = {
   openWorldHint: false,
 } as const;
 /**
- * The memory-index write: an idempotent upsert into the external memory
- * provider (the deterministic record id makes re-indexing update the same
- * record, never duplicate) — mutating, but not destructive.
+ * The memory-provider writes: `fathom_index_scene` is an idempotent upsert
+ * into the external memory provider (the deterministic record id makes
+ * re-indexing update the same record, never duplicate); `fathom_suggest_relations`
+ * appends PENDING proposals to the scene (ADR 0005: nothing is applied — a
+ * human decides). Both are mutating, but not destructive.
  */
 const MEMORY_WRITE_ANNOTATIONS = {
   readOnlyHint: false,
@@ -212,6 +225,75 @@ function typedErrorCode(error: unknown): string {
     return error.code;
   }
   return "internal";
+}
+
+/** The typed fail() discipline as a value: isError content `code: message`. */
+function typedFailure(code: string, message: string): CallToolResult {
+  return {
+    isError: true as const,
+    content: [{ type: "text" as const, text: `${code}: ${message}` }],
+  };
+}
+
+/**
+ * The default suggested relation type (the domain grammar `rel:<slug>` —
+ * RELATION_TYPE_PATTERN, the single source shared with the relate payload
+ * validation in core/src/proposals.ts).
+ */
+const DEFAULT_REL_TYPE = "rel:suggested";
+
+/** The proposal origin every relation suggestion carries (provenance label). */
+const SUGGEST_RELATIONS_ORIGIN = "agent:fathom-suggest-relations";
+
+/**
+ * True when the scene already carries a typed relation between the two
+ * elements. A relation PAIR is unordered for dedup: suggesting the reverse
+ * of an existing relation adds nothing a human would decide differently.
+ */
+function hasTypedRelationBetween(scene: Scene, first: string, second: string): boolean {
+  return (scene.semantic_layer.relations ?? []).some(
+    (relation) =>
+      (relation.source === first && relation.target === second) ||
+      (relation.source === second && relation.target === first),
+  );
+}
+
+/**
+ * True when the scene already carries a PENDING `relate` proposal between the
+ * two elements (either direction): the suggestion would duplicate a proposal
+ * still waiting for the human decision (ADR 0005).
+ */
+function hasPendingRelateProposalBetween(scene: Scene, first: string, second: string): boolean {
+  return scene.semantic_layer.agent_actions.some((action) => {
+    if (action.state !== "pending" || action.change_kind !== "relate") {
+      return false;
+    }
+    const payload = action.payload;
+    // The `rel_type` key narrows the payload union to ProposalPayloadRelate
+    // (the only member carrying it).
+    if (payload === undefined || !("rel_type" in payload)) {
+      return false;
+    }
+    return (
+      (payload.source === first && payload.target === second) ||
+      (payload.source === second && payload.target === first)
+    );
+  });
+}
+
+/**
+ * The FATHOM coordinates of a related hit: the provenance metadata when the
+ * provider carries it back, otherwise the deterministic record id (the same
+ * fallback the fathom_semantic_search space filter uses). `null` for foreign
+ * records that carry neither.
+ */
+function hitCoordinates(hit: MemorySearchHit): { spaceId: string; elementId: string } | null {
+  const provenanceSpace = hit.provenance?.["space_id"];
+  const provenanceElement = hit.provenance?.["element_id"];
+  if (typeof provenanceSpace === "string" && typeof provenanceElement === "string") {
+    return { spaceId: provenanceSpace, elementId: provenanceElement };
+  }
+  return parseFathomRecordId(hit.id);
 }
 
 /**
@@ -545,6 +627,239 @@ export async function createDiscoveryMcpServer(
           content: [{ type: "text" as const, text: `${typedErrorCode(error)}: ${message}` }],
         };
       }
+    },
+  );
+
+  // Tool: fathom_suggest_relations — on-demand relation suggestions (T9 — S9,
+  // «Tool bajo demanda → propuesta»): the provider's related surface (Rhizoma
+  // `find_related`) over the scene's living elements, and for each related
+  // element not already related and not already carrying a pending proposal,
+  // a PENDING `relate` proposal — ADR 0005: nothing is applied, a human
+  // decides via `_proposal_decide`. The library proposal flow is the SAME one
+  // `_scene_propose` uses internally: proposeAction (core/src/proposals.ts)
+  // appended through updateScene (core/src/store.ts, lease + validate +
+  // atomic write) — never a hand-rolled scene write.
+  server.registerTool(
+    "fathom_suggest_relations",
+    {
+      title: "Suggest relations as pending proposals",
+      description:
+        "Suggest typed relations for ONE seed element from the OPTIONAL memory provider (the Rhizoma memory integration): queries the provider's related surface (Rhizoma find_related) over the scene's living elements and creates a PENDING relate proposal for each related element that is not already related and does not already carry a pending proposal — nothing is applied; a human decides via _proposal_decide (ADR 0005). element_id is REQUIRED (the suggestion anchors on one seed element; a free-text query alone cannot name the proposal's source endpoint): the related surface is queried over the scene's living elements with the seed's text, optionally refined by query. rel_type defaults to " +
+        DEFAULT_REL_TYPE +
+        " (the domain grammar " +
+        RELATION_TYPE_PATTERN.source +
+        " is validated at propose time). Providers that cannot answer related (e.g. the CLI adapter) answer the typed provider_unsupported; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Appends pending proposals only — the frozen 41-tool surface is untouched.",
+      inputSchema: {
+        space_id: z
+          .string()
+          .describe("The space id whose scene carries the seed element (e.g. page:<slug>)."),
+        element_id: z
+          .string()
+          .optional()
+          .describe(
+            "REQUIRED seed element id (el:<uuid> or el:<slug>): every suggestion is a relate proposal FROM this element to a related living element of the scene. Optional at the schema boundary so a missing seed answers the typed invalid_input (the fail() discipline), not the SDK validation envelope.",
+          ),
+        query: z
+          .string()
+          .optional()
+          .describe(
+            "Optional free-text refinement appended to the seed element's text when querying the related surface.",
+          ),
+        rel_type: z
+          .string()
+          .optional()
+          .describe(
+            `Typed relation type for the suggestions (grammar ${RELATION_TYPE_PATTERN.source}); defaults to ${DEFAULT_REL_TYPE}.`,
+          ),
+        top_k: z
+          .number()
+          .int()
+          .optional()
+          .describe("Maximum number of related hits (provider default when omitted)."),
+      },
+      annotations: MEMORY_WRITE_ANNOTATIONS,
+    },
+    async (args) => {
+      // Deny-by-default (S1): no provider -> the typed integration_unavailable.
+      if (memoryProvider === null) {
+        return integrationUnavailable("fathom_suggest_relations");
+      }
+      // The suggestion anchors on one seed element: element_id is required —
+      // an ADR 0005 relate proposal carries concrete living endpoints, and a
+      // free-text query alone cannot name the source endpoint.
+      if (args.element_id === undefined || args.element_id.trim() === "") {
+        return typedFailure(
+          "invalid_input",
+          "element_id is required: fathom_suggest_relations anchors the suggestion on one seed element (el:<uuid> or el:<slug>) of the scene",
+        );
+      }
+      // The rel_type grammar is the domain's (RELATION_TYPE_PATTERN — the
+      // single source shared with the relate payload validation), checked
+      // BEFORE the provider call: an invalid grammar fails fast, nothing written.
+      const relType = args.rel_type ?? DEFAULT_REL_TYPE;
+      if (!RELATION_TYPE_PATTERN.test(relType)) {
+        return typedFailure(
+          "invalid_relation_type",
+          `invalid rel_type '${relType}' (expected the relation type grammar ${RELATION_TYPE_PATTERN.source})`,
+        );
+      }
+      let scene: Scene;
+      try {
+        scene = getScene(scenesDir, args.space_id);
+      } catch (error) {
+        // Pre-flight failure (e.g. scene_not_found): nothing was written, so
+        // the typed fail() discipline — a bare `code: message`.
+        const message = error instanceof Error ? error.message : String(error);
+        return typedFailure(typedErrorCode(error), message);
+      }
+      const seed = findElement(scene, args.element_id);
+      if (!seed) {
+        return typedFailure("unknown_element", `unknown element '${args.element_id}'`);
+      }
+
+      // Query the provider's related surface over the scene's living elements:
+      // the corpus IS the scene's elements (the neighbourhood ranks within
+      // them), the seed's text anchors the query, optionally refined.
+      const corpus = allElements(scene).map((element) => ({
+        id: fathomRecordId(args.space_id, element.id),
+        title: element.title,
+        content: elementText(element),
+      }));
+      const seedText = elementText(seed);
+      const relatedTarget: MemoryRelatedTarget = {
+        content:
+          args.query !== undefined && args.query.trim() !== ""
+            ? `${seedText} ${args.query}`
+            : seedText,
+        corpus,
+      };
+      let hits: MemorySearchHit[];
+      try {
+        hits = await memoryProvider.related(
+          relatedTarget,
+          args.top_k !== undefined ? { topK: args.top_k } : undefined,
+        );
+      } catch (error) {
+        // The typed provider vocabulary (provider_unsupported for the CLI
+        // adapter, provider_error, ...): the fail() discipline.
+        const message = error instanceof Error ? error.message : String(error);
+        return typedFailure(typedErrorCode(error), message);
+      }
+
+      // Map the hits back to FATHOM elements via the provenance (space_id +
+      // element_id, the deterministic record id as fallback) and keep only
+      // the LIVING elements of the target scene that are not the seed; skip
+      // pairs that already have a typed relation or a pending relate proposal.
+      const skipped: Array<{ element_id: string; reason: string }> = [];
+      const candidates: Array<{ elementId: string; title: string }> = [];
+      for (const hit of hits) {
+        const coordinates = hitCoordinates(hit);
+        if (coordinates === null || coordinates.spaceId !== args.space_id) {
+          // Foreign record (other space or no FATHOM coordinates at all).
+          skipped.push({ element_id: coordinates?.elementId ?? hit.id, reason: "not_in_scene" });
+          continue;
+        }
+        if (coordinates.elementId === seed.id) {
+          skipped.push({ element_id: seed.id, reason: "seed" });
+          continue;
+        }
+        const element = findElement(scene, coordinates.elementId);
+        if (!element) {
+          // Dead (tombstoned) or unknown provenance: never suggested.
+          skipped.push({ element_id: coordinates.elementId, reason: "not_in_scene" });
+          continue;
+        }
+        if (hasTypedRelationBetween(scene, seed.id, element.id)) {
+          skipped.push({ element_id: element.id, reason: "already_related" });
+          continue;
+        }
+        if (hasPendingRelateProposalBetween(scene, seed.id, element.id)) {
+          skipped.push({ element_id: element.id, reason: "pending_proposal" });
+          continue;
+        }
+        candidates.push({ elementId: element.id, title: element.title });
+      }
+
+      // Create the PENDING proposals through the library proposal flow —
+      // proposeAction appended via updateScene (the same flow `_scene_propose`
+      // uses: lease + validate + atomic write). ONE updateScene: the batch is
+      // atomic, and the dedup is re-checked against the CURRENT scene inside
+      // the mutate (the pre-filter above is only a report pre-pass).
+      const created: Array<{
+        proposal_id: string;
+        source: string;
+        target: string;
+        source_title: string;
+        target_title: string;
+        rel_type: string;
+        state: string;
+      }> = [];
+      if (candidates.length > 0) {
+        await updateScene(scenesDir, args.space_id, (current) => {
+          let working = current;
+          for (const candidate of candidates) {
+            if (hasTypedRelationBetween(working, seed.id, candidate.elementId)) {
+              skipped.push({ element_id: candidate.elementId, reason: "already_related" });
+              continue;
+            }
+            if (hasPendingRelateProposalBetween(working, seed.id, candidate.elementId)) {
+              skipped.push({ element_id: candidate.elementId, reason: "pending_proposal" });
+              continue;
+            }
+            const before = new Set(
+              working.semantic_layer.agent_actions.map((action) => action.proposal_id),
+            );
+            const next = proposeAction(working, {
+              change_kind: "relate",
+              target: seed.key ?? seed.id,
+              preview: `Suggested relation ${relType}: "${seed.title}" -> "${candidate.title}" (memory-provider suggestion; a human decides via _proposal_decide)`,
+              origin: SUGGEST_RELATIONS_ORIGIN,
+              payload: { rel_type: relType, source: seed.id, target: candidate.elementId },
+            });
+            // Invariant (the _scene_propose discipline): proposeAction appends
+            // exactly one NEW pending agent_action and never touches existing
+            // elements.
+            const added = next.semantic_layer.agent_actions.filter(
+              (action) => !before.has(action.proposal_id),
+            );
+            if (added.length !== 1 || added[0].state !== "pending") {
+              throw new FathomProposalError(
+                `expected exactly one new pending proposal after suggest, found ${added.length}`,
+                "internal",
+              );
+            }
+            working = next;
+            created.push({
+              proposal_id: added[0].proposal_id,
+              source: seed.id,
+              target: candidate.elementId,
+              source_title: seed.title,
+              target_title: candidate.title,
+              rel_type: relType,
+              state: "pending",
+            });
+          }
+          return working;
+        });
+      }
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify(
+              {
+                space_id: args.space_id,
+                seed: { element_id: seed.id, title: seed.title },
+                rel_type: relType,
+                created,
+                skipped,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
     },
   );
 
