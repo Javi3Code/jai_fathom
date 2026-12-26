@@ -64,10 +64,11 @@ import {
   saveScene,
   type Scene,
 } from "../src/index.js";
-import type {
-  MemoryProvider,
-  MemoryRecordInput,
-  MemorySearchHit,
+import {
+  MemoryProviderError,
+  type MemoryProvider,
+  type MemoryRecordInput,
+  type MemorySearchHit,
 } from "../src/integrations/index.js";
 
 const HUMAN = { kind: "human", origin: "operator" } as const;
@@ -649,6 +650,145 @@ describe("memory provider discovery tools (fathom-rhizoma-adapter T2 — S1 + S4
       const body = jsonOf<{ results: MemorySearchHit[] }>(result);
       expect(body.results).toHaveLength(1);
       expect(body.results[0].provenance).toMatchObject({ space_id: DISCOVERY_SPACE });
+    } finally {
+      await close();
+    }
+  });
+
+  /**
+   * A provider that commits the FIRST record and refuses the second: the
+   * partial-write observability proof (S7 — elements 1..N-1 are already
+   * committed to the external provider when element N fails).
+   */
+  class PartialFailProvider implements MemoryProvider {
+    readonly name = "partial-fail-memory";
+    readonly records = new Map<string, MemoryRecordInput>();
+
+    async index(record: MemoryRecordInput): Promise<{ id: string; created: boolean }> {
+      if (this.records.size >= 1) {
+        throw new MemoryProviderError("store exploded mid-write", "provider_error");
+      }
+      const id = record.id ?? `pf-${this.records.size + 1}`;
+      this.records.set(id, record);
+      return { id, created: true };
+    }
+
+    async search(): Promise<MemorySearchHit[]> {
+      return [];
+    }
+
+    async related(): Promise<MemorySearchHit[]> {
+      return [];
+    }
+  }
+
+  it("fathom_index_scene reports the indexed count and the failing element when a partial write occurs (S7)", async () => {
+    // A scene with TWO living elements: the provider commits the first and
+    // refuses the second — the partial state must be observable (indexed
+    // count + per-element failure info), not a bare `code: message`.
+    const scenesDir = mkdtempSync(join(tmpdir(), "fathom-mcp-partial-"));
+    try {
+      let scene = createScene(DISCOVERY_SPACE);
+      scene = addElement(scene, "nodes", {
+        semantic_type: "concept",
+        title: "First element",
+        provenance: HUMAN,
+        key: "A1",
+      });
+      scene = addElement(scene, "nodes", {
+        semantic_type: "task",
+        title: "Second element",
+        provenance: HUMAN,
+        key: "A2",
+      });
+      const firstId = scene.semantic_layer.nodes[0].id;
+      const secondId = scene.semantic_layer.nodes[1].id;
+      saveScene(scenesDir, scene);
+
+      const provider = new PartialFailProvider();
+      const discovery = await createDiscoveryMcpServer({ scenesDir, memoryProvider: provider });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "fathom-mcp-partial-test", version: "0.0.0" });
+      await Promise.all([
+        client.connect(clientTransport),
+        discovery.server.connect(serverTransport),
+      ]);
+      try {
+        const result = (await client.callTool({
+          name: "fathom_index_scene",
+          arguments: { space_id: DISCOVERY_SPACE },
+        })) as CallToolResult;
+        expect(result.isError).toBe(true);
+        const body = jsonOf<{
+          space_id: string;
+          indexed: number;
+          records: Array<{ element_id: string }>;
+          failure: { element_id: string; code: string; message: string };
+        }>(result);
+        expect(body.space_id).toBe(DISCOVERY_SPACE);
+        // What succeeded is reported: one element committed before the failure.
+        expect(body.indexed).toBe(1);
+        expect(body.records).toHaveLength(1);
+        expect(body.records[0].element_id).toBe(firstId);
+        // What failed is reported: the failing element, the typed code and
+        // the provider message.
+        expect(body.failure.element_id).toBe(secondId);
+        expect(body.failure.code).toBe("provider_error");
+        expect(body.failure.message).toContain("store exploded");
+        // The partial state is real: the first record reached the provider.
+        expect(provider.records.size).toBe(1);
+      } finally {
+        await client.close();
+        await discovery.close();
+      }
+    } finally {
+      rmSync(scenesDir, { recursive: true, force: true });
+    }
+  });
+
+  it("the fathom_semantic_search description advertises exactly the provenance the adapters emit (S6)", async () => {
+    const { tools } = await globalPair.discoveryClient.listTools();
+    const description =
+      tools.find((t) => t.name === "fathom_semantic_search")?.description ?? "";
+    expect(description.length, "the tool declares a description").toBeGreaterThan(0);
+    // The REAL provenance: space_id + element_id only — both shipped adapters
+    // synthesize it from the deterministic record id.
+    expect(description).toContain("space_id, element_id");
+    // No overclaim: the description must not advertise key/title/semantic_type
+    // as provenance the results carry (S6 — the description is the only
+    // contract a host reads).
+    expect(description).not.toContain("semantic_type");
+    expect(description).not.toContain("title");
+    expect(description).not.toContain("key");
+  });
+
+  it("the integration_unavailable guidance names the provider kind: indexing requires FATHOM_RHIZOMA_PROVIDER=cli (S8)", async () => {
+    const { client, close } = await createTestDiscovery(null);
+    try {
+      const indexResult = (await client.callTool({
+        name: "fathom_index_scene",
+        arguments: { space_id: DISCOVERY_SPACE },
+      })) as CallToolResult;
+      expect(indexResult.isError).toBe(true);
+      const indexText = textOf(indexResult);
+      expect(indexText).toContain("integration_unavailable");
+      // S8: the misconfiguration is discoverable from the tool's own message —
+      // indexing requires the CLI provider kind (Rhizoma MCP has no write tool).
+      expect(indexText).toContain("FATHOM_RHIZOMA_PROVIDER=cli");
+      expect(indexText).toContain("no write tool");
+
+      const searchResult = (await client.callTool({
+        name: "fathom_semantic_search",
+        arguments: { query: "anything" },
+      })) as CallToolResult;
+      expect(searchResult.isError).toBe(true);
+      const searchText = textOf(searchResult);
+      expect(searchText).toContain("integration_unavailable");
+      // The search guidance names both provider kinds (mcp for search/related,
+      // cli for indexing).
+      expect(searchText).toContain("FATHOM_RHIZOMA_PROVIDER");
+      expect(searchText).toContain("mcp");
+      expect(searchText).toContain("cli");
     } finally {
       await close();
     }

@@ -36,6 +36,17 @@ tests and design records can cite the iteration that introduced a change.
   untouched); per-element provenance on indexed memories, `FATHOM_RHIZOMA_*` env
   configuration, and deny-by-default degradation through a typed
   `integration_unavailable` error.
+- **Rhizoma memory-provider adapter (increment 2)**
+  (`core/test/contract/v033-semantic-search-e2e.test.ts`,
+  `core/mcp/discovery-server.ts`): an end-to-end semantic-search contract suite
+  proving the enabled-and-indexable configuration against the real rhiz —
+  env-resolved provider, index→search→resolve-to-living-element, and the provider
+  close/ownership rule pinned both ways; `fathom_index_scene` reports an observable
+  `indexed` count and per-element failure info on partial writes (additive; the
+  success payload is unchanged); the `fathom_semantic_search` description matches
+  the real provenance (`space_id`, `element_id` — no key/title/semantic_type
+  overclaim); and `integration_unavailable` guidance names the provider kind
+  (indexing requires `FATHOM_RHIZOMA_PROVIDER=cli`; the MCP kind cannot index).
 - **Task-oriented workflow documentation** (`WORKFLOWS.md`): six workflow
   walkthroughs over the frozen 41-tool MCP surface — start a thinking session on
   a new idea, explore an idea in an xspace, decide a batch of proposals, roll a

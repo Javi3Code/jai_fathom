@@ -24,9 +24,13 @@
  *   S1 + S4): one provider record per element with the deterministic
  *   provenance carrier `fathom:<space_id>:<element_id>` and the full
  *   provenance { space_id, element_id, key, title, semantic_type, text }.
+ *   A partial write is observable (S7): the error payload reports the
+ *   indexed count, the records committed so far and the failing element.
  * - `fathom_semantic_search` { query, top_k?, space_id? } — delegate to the
- *   configured provider's search; results carry the FATHOM provenance so a
- *   hit traces back to its element.
+ *   configured provider's search; results carry the FATHOM provenance
+ *   (space_id, element_id — the coordinates the shipped adapters synthesize
+ *   from the deterministic record id, S6) so a hit traces back to its
+ *   element.
  *
  * The memory tools are DENY-BY-DEFAULT (S1): with no provider configured
  * (`memoryProvider` option absent and no `FATHOM_RHIZOMA_*` environment),
@@ -56,6 +60,7 @@ import { z } from "zod";
 import { allElements, getElementContent } from "../src/elements.js";
 import { FathomError } from "../src/errors.js";
 import { getScene } from "../src/store.js";
+import type { Scene } from "../src/types.js";
 import {
   MemoryProviderError,
   elementText,
@@ -167,9 +172,20 @@ export interface DiscoveryMcpServerOptions extends CreateFathomMcpServerOptions 
  * The typed deny-by-default answer of the memory tools when no provider is
  * configured (S1): isError content carrying the `integration_unavailable`
  * code — the same fail() discipline as the typed domain errors, and nothing
- * else changes.
+ * else changes. The guidance names the provider kind (S8): indexing requires
+ * the CLI provider (Rhizoma MCP exposes no write tool), so the
+ * misconfiguration is discoverable from the tool's own error message.
  */
 function integrationUnavailable(tool: string): CallToolResult {
+  const guidance =
+    tool === "fathom_index_scene"
+      ? "indexing requires the CLI provider kind: set FATHOM_RHIZOMA_ENABLED to a truthy " +
+        "value, FATHOM_RHIZOMA_PROVIDER=cli and FATHOM_RHIZOMA_CLI_BIN to the rhiz binary — " +
+        "the MCP provider kind cannot index because Rhizoma MCP exposes no write tool"
+      : "set FATHOM_RHIZOMA_ENABLED to a truthy value and FATHOM_RHIZOMA_PROVIDER to the " +
+        "provider kind (mcp for search/related — the product-facing path; cli for indexing, " +
+        "since Rhizoma MCP exposes no write tool), with FATHOM_RHIZOMA_MCP_BIN / " +
+        "FATHOM_RHIZOMA_CLI_BIN";
   return {
     isError: true as const,
     content: [
@@ -177,8 +193,7 @@ function integrationUnavailable(tool: string): CallToolResult {
         type: "text" as const,
         text:
           `integration_unavailable: no memory provider is configured — ${tool} requires the ` +
-          "optional memory integration (set FATHOM_RHIZOMA_ENABLED to a truthy value and " +
-          "configure FATHOM_RHIZOMA_PROVIDER / FATHOM_RHIZOMA_MCP_BIN / FATHOM_RHIZOMA_CLI_BIN)",
+          `optional memory integration (${guidance})`,
       },
     ],
   };
@@ -380,7 +395,7 @@ export async function createDiscoveryMcpServer(
     {
       title: "Index a scene into the memory provider",
       description:
-        "Index every living element of a scene into the OPTIONAL memory provider (the Rhizoma memory integration) — one provider record per element with the deterministic id fathom:<space_id>:<element_id> and the full FATHOM provenance (space_id, element_id, key, title, semantic_type, text). Re-indexing is idempotent: the same element updates the same record, never duplicates. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read of the scene, write to the provider; the frozen 41-tool surface is untouched.",
+        "Index every living element of a scene into the OPTIONAL memory provider (the Rhizoma memory integration) — one provider record per element with the deterministic id fathom:<space_id>:<element_id> and the full FATHOM provenance (space_id, element_id, key, title, semantic_type, text). Re-indexing is idempotent: the same element updates the same record, never duplicates. If a write fails partway, the error payload reports the indexed count, the records committed so far and the failing element, so a partial write is observable (a retry re-indexes idempotently). Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read of the scene, write to the provider; the frozen 41-tool surface is untouched.",
       inputSchema: {
         space_id: z
           .string()
@@ -392,17 +407,28 @@ export async function createDiscoveryMcpServer(
       if (memoryProvider === null) {
         return integrationUnavailable("fathom_index_scene");
       }
+      let scene: Scene;
       try {
-        const scene = getScene(scenesDir, args.space_id);
-        const records: Array<{
-          element_id: string;
-          key?: string;
-          title: string;
-          semantic_type: string;
-          record_id: string;
-          created: boolean;
-        }> = [];
-        for (const element of allElements(scene)) {
+        scene = getScene(scenesDir, args.space_id);
+      } catch (error) {
+        // Pre-index failure (e.g. scene_not_found): nothing was written, so
+        // the typed fail() discipline — a bare `code: message`.
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          isError: true as const,
+          content: [{ type: "text" as const, text: `${typedErrorCode(error)}: ${message}` }],
+        };
+      }
+      const records: Array<{
+        element_id: string;
+        key?: string;
+        title: string;
+        semantic_type: string;
+        record_id: string;
+        created: boolean;
+      }> = [];
+      for (const element of allElements(scene)) {
+        try {
           const result = await memoryProvider.index({
             id: fathomRecordId(args.space_id, element.id),
             content: elementText(element),
@@ -418,28 +444,48 @@ export async function createDiscoveryMcpServer(
             record_id: result.id,
             created: result.created,
           });
+        } catch (error) {
+          // Partial write (S7): the elements before this one are ALREADY
+          // committed to the external provider. Report what succeeded and
+          // why the write stopped — an observable partial state instead of
+          // a bare error (re-indexing is idempotent, so a retry is safe).
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            isError: true as const,
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify(
+                  {
+                    space_id: args.space_id,
+                    indexed: records.length,
+                    records,
+                    failure: {
+                      element_id: element.id,
+                      code: typedErrorCode(error),
+                      message,
+                    },
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
+          };
         }
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify(
-                { space_id: args.space_id, indexed: records.length, records },
-                null,
-                2,
-              ),
-            },
-          ],
-        };
-      } catch (error) {
-        // The real server's fail() discipline: isError content carrying the
-        // typed code (FathomError code, MemoryProviderError code) and message.
-        const message = error instanceof Error ? error.message : String(error);
-        return {
-          isError: true as const,
-          content: [{ type: "text" as const, text: `${typedErrorCode(error)}: ${message}` }],
-        };
       }
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify(
+              { space_id: args.space_id, indexed: records.length, records },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
     },
   );
 
@@ -452,7 +498,7 @@ export async function createDiscoveryMcpServer(
     {
       title: "Semantic search over indexed FATHOM elements",
       description:
-        "Search the OPTIONAL memory provider (the Rhizoma memory integration) over the elements indexed by fathom_index_scene — results carry the FATHOM provenance (space_id, element_id, key, title, semantic_type) so every hit traces back to its scene element. Optionally filter by space_id. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read-only; the frozen 41-tool surface is untouched.",
+        "Search the OPTIONAL memory provider (the Rhizoma memory integration) over the elements indexed by fathom_index_scene — each hit carries the FATHOM provenance (space_id, element_id), the coordinates the shipped adapters synthesize from the deterministic record id, so every hit traces back to its scene element. Optionally filter by space_id. Requires the memory integration; with no provider configured the tool answers the typed integration_unavailable and nothing else changes. Read-only; the frozen 41-tool surface is untouched.",
       inputSchema: {
         query: z.string().describe("The semantic query to search for."),
         top_k: z
