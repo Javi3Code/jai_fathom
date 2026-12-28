@@ -13,11 +13,14 @@ hierarchical exploration spaces, branches, batch-anchored versions, harness adap
 typed command log, the typed relation layer (scene contract 0.4.0), the agent org chart and
 the tiered event channel —, the v0.9 additions — the per-element **provenance record**,
 the **navigable version chain** on the command-log spine, **crystallization with evidence**
-(scene contract **0.6.0**), the **routine ledger** (recurring proposal patterns become
+(scene contract 0.6.0), the **routine ledger** (recurring proposal patterns become
 draft routines promoted after two successes) and **REM compaction** (anchor-preserving
-bounded retention of the command log) —, and an
+bounded retention of the command log) —, the ADR 0016 UI skeleton addition (scene
+contract **0.7.0**: the governed `semantic_layer.ui_surfaces[]` collection and the
+optional opaque `visual_layer.ui_boxes` style map), and an
 **MCP surface** — currently a **frozen 41-tool surface** (the v0.10 40-tool
-surface plus the backlog-sweep T1 `_version_restore`) — so other
+surface plus the backlog-sweep T1 `_version_restore`; only the `change_kind`
+enum widens in 0.7.0) — so other
 agents and tools can embed the board.
 
 > **Tool-count note (surface evolution).** Every tool count in the version
@@ -45,6 +48,74 @@ signal.
 **External developer guide.** Integration examples (MCP deployment, library usage),
 the agent-creation tutorial, the extension guide, contract migrations and the
 compatibility guarantees live in [`INTEGRATIONS.md`](../INTEGRATIONS.md).
+
+## What's new in 0.7 (ADR 0016 — UI skeleton contract)
+
+ADR 0016 (`odd/tasks/fathom-ui-skeleton.md` S5 / T3) adds the UI skeleton model to
+the scene contract and bumps it **0.6.0 → 0.7.0** with upgrade on read. The skeleton
+is **the boxes and their hierarchy**, target-agnostic — **no breakpoints**; the style
+is optional, renderer-owned and lives in the visual layer (INV-14 intact).
+
+- **Governed collection `semantic_layer.ui_surfaces[]`** (required on 0.7.0;
+  `additionalProperties: false`): each `ui_surface` is
+  `{ surface_id, title, boxes, provenance, provenance_trace?, created_at, updated_at? }`.
+  `surface_id` follows `UI_SURFACE_ID_PATTERN` (`^uis:[a-z0-9][a-z0-9_-]*$`) and is
+  unique in the scene. It is a **scene-level record beside `keys` and `relations`**,
+  NOT an eighth semantic category and NOT an element: boxes have no `el:` id, no
+  `semantic_type`, no short key (ADR 0010), and never enter `SEMANTIC_CATEGORIES`,
+  `visual_layer.elements` or `_scene_search` (INV-20).
+- **Boxes = hierarchy + role only**: a `ui_box` is
+  `{ box_id, parent, role, label? }` with `box_id` following
+  `UI_BOX_ID_PATTERN` (`^uib:[a-z0-9][a-z0-9_-]*$`) unique within its surface;
+  `role` is a non-empty free string (open vocabulary, like `semantic_type`);
+  `label` is an optional non-empty human label. **No breakpoint fields** (no
+  `desktop`/`mobile`, `visible`, `order` or `span`), **no geometry**.
+- **Strict single-root parent** (enforced in code by `assertSceneIntegrity` /
+  `assertUiSurfaceTree`): every surface has **exactly one root** (`parent: null`,
+  else `ui_root_violation`); every other box's `parent` resolves to a `box_id` of the
+  **same** surface (else `ui_unknown_parent`, including a box of another surface); the
+  parent chain is acyclic and never self-parenting (else `ui_parent_cycle`); box ids
+  are unique per surface and surface ids unique per scene (else `duplicate_id`).
+- **Optional style `visual_layer.ui_boxes`** (additive optional property, no extra
+  bump): map `ui_box_id → object` where every value is a **bare opaque object** —
+  the core transports it literally and never interprets its shape (same rule as
+  `visual_element.style`, invariant v0.13; `VisualLayer.ui_boxes` is
+  `Record<string, Record<string, unknown>>`). **Absent or empty = skeleton-only;
+  present = styled**; the canonical write omits the field when there are no entries.
+  Keys are governed: every key must correspond to an existing box of some surface
+  (else `dangling_reference`). Toggling skeleton-only ↔ styled is a renderer **view**;
+  it never changes the stored scene. `ui_style_set` with `style: {}` deletes the
+  style for real.
+- **Cascade prune**: replacing (`ui_surface_replace`) or discarding
+  (`ui_surface_discard`) a surface drops the `ui_boxes` entries whose boxes no longer
+  exist anywhere in the scene (same cascade as `removeElement` over
+  `visual_layer.elements`); surviving boxes keep their style; an empty map omits the
+  field.
+- **Four additive `CHANGE_KINDS`**: `ui_surface_add` (`{ surface }`),
+  `ui_surface_replace` (`{ surface_id, surface }`), `ui_surface_discard`
+  (`{ surface_id }`) and `ui_style_set` (`{ surface_id, style }`). All are
+  **scene-pure**: they reach the scene only through `_scene_propose` →
+  `_proposal_decide` (pending never mutates; accepted/modified applies and records
+  the decision; rejected leaves content untouched). `target` is the `surface_id`
+  (`uis:<slug>`), checked with `target_mismatch`. Applied surfaces get a
+  `provenance_trace` with `source_kind: "proposal"` and `source_id` = the `prp:`.
+  No new `cmd:` command kind is recorded (iteration 1).
+- **Typed error codes**: new `ui_root_violation`, `ui_unknown_parent`,
+  `ui_parent_cycle` (`FathomIntegrityError`); reused `invalid_scene`,
+  `duplicate_id`, `dangling_reference`, `invalid_payload`, `invalid_input`,
+  `unknown_target`, `target_mismatch`, `unsupported_schema_version`,
+  `invalid_change_kind`. Precedence: boundary zod input → payload shape per kind →
+  scene existence/target → tree integrity → write gate.
+- **Upgrade lift 0.6.0 → 0.7.0**: stored `0.1.0`–`0.6.0` scenes lift to `0.7.0`;
+  the lift adds `semantic_layer.ui_surfaces: []` and **leaves `visual_layer`
+  untouched** (never fabricates `ui_boxes`); older lifts keep adding
+  `relations: []` to pre-`0.4.0` scenes. Writes always store `0.7.0`.
+- **Frozen 41-tool surface unchanged**: no new tool, no new input property; only the
+  `change_kind` enum widens (the `_scene_propose` input property set and
+  `_scene_validate` shape are unchanged). The zod payload mirror lives in
+  `validatePayloadForKind` (`core/mcp/server.ts`); the domain
+  (`core/src/proposals.ts`) remains the authority for shape, grammar, existence and
+  tree rules. Invariants INV-18…INV-23 are documented below in «Scene contract v0.7».
 
 ## What's new in 0.9
 
@@ -123,7 +194,7 @@ the current frozen surface is **41 tools**) keep their exact shape
 - **Where proposals carry the class** (documented design): the board-side
   registry `board.proposal_priorities[]` — `{ proposal_id, priority, set_at }`
   entries, keyed by proposal id (re-setting replaces — latest wins). The
-  scene schema is frozen at `0.6.0` with `additionalProperties: false` and
+  scene schema is frozen at `0.7.0` with `additionalProperties: false` and
   the `_scene_propose` input shape is frozen (S3), so the proposal record
   itself cannot carry the class; the registry keeps the scene untouched and
   the class joinable at read time. The scheduler ignores registry entries
@@ -768,7 +839,7 @@ const history = aliasesFor(scene, "A1");    // append-only alias history
 
 All names below are exported from `core/src/index.ts`:
 
-**Schema validation** — `SCHEMA_VERSION` (`"0.6.0"`), `validateScene(scene)` →
+**Schema validation** — `SCHEMA_VERSION` (`"0.7.0"`), `validateScene(scene)` →
 `{ valid, errors: [{ path, message }] }`, `validateBoard(board)` (same error format),
 `formatValidationErrors(errors)`.
 
@@ -783,10 +854,28 @@ builder stamps a `manual` trace (the direct-write anchor).
 on the first violation (dangling edge/comment/contains/derives_from/visual references →
 `FathomIntegrityError` codes `dangling_reference`; `contains`/`derives_from` cycles →
 `contains_cycle`/`derives_from_cycle`; duplicate element ids → `duplicate_id`; shared
-living keys → `FathomKeyError` `duplicate_key`). Shared by the builders and the scene
-store; `derives_from` may point at a retired (tombstoned) element or at a **qualified
+living keys → `FathomKeyError` `duplicate_key`; 0.7.0 UI surfaces: duplicate
+`surface_id` / per-surface duplicate `box_id` → `duplicate_id`, single root →
+`ui_root_violation`, same-surface parent resolution → `ui_unknown_parent`, acyclic
+parent chain → `ui_parent_cycle`, `visual_layer.ui_boxes` keys resolving to an
+existing box → `dangling_reference`). Shared by the builders and the scene store;
+`derives_from` may point at a retired (tombstoned) element or at a **qualified
 cross-space reference** `<space_id>/<KEY>` (v0.2 consolidation lineage; form checked by
 `QUALIFIED_KEY_REF_PATTERN`, existence lives in the source scene).
+
+**UI skeleton (0.7.0, ADR 0016)** — the contract types and grammars
+`UiSurface`, `UiBox` (added to `SemanticLayer.ui_surfaces`), `VisualLayer.ui_boxes?`
+(`Record<string, Record<string, unknown>>`), `UI_SURFACE_ID_PATTERN`
+(`^uis:[a-z0-9][a-z0-9_-]*$`), `UI_BOX_ID_PATTERN`
+(`^uib:[a-z0-9][a-z0-9_-]*$`) and the proposal payload types
+`ProposalPayloadUiSurfaceAdd`, `ProposalPayloadUiSurfaceReplace`,
+`ProposalPayloadUiSurfaceDiscard`, `ProposalPayloadUiStyleSet`, plus
+`LegacySemanticLayerWithRelations` / `LegacyScene060` for the upgrade input union.
+UI edits reach scene content only through the proposal flow
+(`ui_surface_add` / `ui_surface_replace` / `ui_surface_discard` / `ui_style_set`);
+surface/box integrity is enforced by `assertSceneIntegrity` (one implementation shared
+with the proposal validation) and the cascade prune drops `ui_boxes` entries of boxes
+that no longer exist.
 
 **Stable keys (ADR 0010)** — `KEY_PATTERN`, `SEED_PREFIXES`, `normalizeKey(raw)`,
 `normalizeScopeKeys(rawKeys)` (shared scope-key normalization: trim + uppercase + dedupe,
@@ -1012,11 +1101,13 @@ compaction recorded only when it removed something). Routines are telemetry
 about the proposal→decision flow, never a bypass of it; compaction never
 destroys an anchor (S4: provenance/crystallization references stay resolvable).
 
-**Scene contract upgrade** — `upgradeScene(scene)`: `0.1.0`, `0.2.0`, `0.3.0`,
-`0.4.0` and `0.5.0` → `0.6.0` (validated, nothing lost; the pre-0.4.0 lifts add the
-`relations: []` collection, the 0.4.0 → 0.5.0 and 0.5.0 → 0.6.0 lifts are the version bump alone
-and do **not** backfill provenance traces or crystallization records — absence is the honest
-anchor / the uncrystallized draft state), `0.6.0` passes through, any other version throws
+**Scene contract upgrade** — `upgradeScene(scene)`: `0.1.0`–`0.6.0` →
+`0.7.0` (validated, nothing lost; the pre-0.4.0 lifts add the `relations: []`
+collection, every pre-0.7.0 lift adds `semantic_layer.ui_surfaces: []` and leaves
+`visual_layer` untouched — no `ui_boxes` fabricated; the 0.4.0 → 0.5.0, 0.5.0 → 0.6.0
+and 0.6.0 → 0.7.0 lifts do **not** backfill provenance traces, crystallization records
+or style — absence is the honest anchor / the uncrystallized draft state /
+skeleton-only), `0.7.0` passes through, any other version throws
 `unsupported_schema_version`.
 **Board contract upgrade** — `upgradeBoard(board)`: a stored `0.2.0` board → `0.3.0` (lifted in memory on read; the
 stored file is not rewritten), `0.3.0` passes through, any other version throws
@@ -1194,7 +1285,9 @@ invalid JSON, lock problems, write failure).
 **Constants** — `SEMANTIC_CATEGORIES` (the seven categories), `VISUAL_SHAPES`
 (`rectangle`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `image`, `group`),
 `CHANGE_KINDS` (`create`, `modify`, `connect`, `split`, `merge`, `integrate`, `discard`,
-`derive_space`, `discard_branch`), `BATCH_ID_PATTERN`
+`derive_space`, `discard_branch`, `relate`, `unrelate`, `ui_surface_add`,
+`ui_surface_replace`, `ui_surface_discard`, `ui_style_set`), `UI_SURFACE_ID_PATTERN`
+(`^uis:<slug>`, 0.7.0), `UI_BOX_ID_PATTERN` (`^uib:<slug>`, 0.7.0), `BATCH_ID_PATTERN`
 (`^btc:[a-z0-9][a-z0-9-]{0,63}$`), `COMMAND_KIND_PATTERN`
 (`^cmd:[a-z0-9][a-z0-9-]{0,63}$`, v0.8), `SPACE_KINDS` (`primary`, `exploration`),
 `SPACE_STATUSES` (`open`, `closed`, `discarded`, `incorporated`), `BRANCH_STATUSES`
@@ -1263,17 +1356,21 @@ v0.9 T1), `COMMAND_TRACE_SOURCE_PATTERN` (derived from `COMMAND_KIND_PATTERN`, v
 `Routine`, `RoutineState`, `ObserveRoutineSuccessInput`, `RoutineObservation`,
 `SetRoutineStateInput`, `ListRoutinesInput`.
 
-## Scene contract v0.6
+## Scene contract v0.7
 
 A scene is `{ scene_id, schema_version, space_id, visual_layer, semantic_layer }`:
 
 - **`space_id`** is `page:<slug>` (primary canvas) or `xspace:<slug>` (exploration
   space).
 - **Visual layer** (`visual_layer.elements`): a map `element_id → { shape, x, y, w, h,
-  style?, z? }` with shapes from `VISUAL_SHAPES`. The visual layer defines no meaning.
+  style?, z? }` with shapes from `VISUAL_SHAPES`, plus the **0.7.0 additive optional
+  `ui_boxes`** map `ui_box_id → object` (see «UI skeleton surfaces» below). The visual
+  layer defines no meaning.
 - **Semantic layer**: exactly the seven collections `nodes`, `edges`, `containers`,
-  `documents`, `media`, `agent_actions`, `comments` (arrays), the key registry and — since
-  **v0.8 T2** — the **`relations`** collection (arrays). Every semantic element carries
+  `documents`, `media`, `agent_actions`, `comments` (arrays), the key registry, — since
+  **v0.8 T2** — the **`relations`** collection (arrays) and — since **0.7.0** — the
+  **`ui_surfaces`** collection (arrays of surface records; NOT an eighth semantic
+  category). Every semantic element carries
   `id` (`el:<slug>`), `category`, `semantic_type`,
   `title`, `provenance` (`kind: human|agent` + origin), and a `key` (required on
   `nodes`, optional elsewhere). Category-specific fields derive from the ontology:
@@ -1285,33 +1382,106 @@ A scene is `{ scene_id, schema_version, space_id, visual_layer, semantic_layer }
   additive: every earlier scene stays valid after the upgrade lift. v0.9 T3 adds the
   additive optional `crystallization` record on relation records (see
   **Crystallization with evidence** above) — absence IS the uncrystallized draft
-  state; every earlier scene stays valid.
+  state; every earlier scene stays valid. 0.7.0 (ADR 0016) adds the governed
+  `ui_surfaces` collection (see **UI skeleton surfaces** below) and the opaque optional
+  `visual_layer.ui_boxes` style carrier; every earlier scene stays readable through the
+  upgrade lift.
 - Referential integrity (enforced by `assertSceneIntegrity`): every **visual_layer** element
   must reference an existing semantic element; edge `source`/`target` and comment `anchor`
   exist; relation `source`/`target` reference **living** elements (v0.8 T2 — a retired
   endpoint is `dangling_reference`); `contains` and `derives_from` are acyclic; element ids
   are unique; living keys are
   unique. `derives_from` may point at a retired (tombstoned) element or at a qualified
-  cross-space reference `<space_id>/<KEY>`.
+  cross-space reference `<space_id>/<KEY>`. **0.7.0**: UI surface integrity — unique
+  `surface_id` per scene (`duplicate_id`), unique `box_id` per surface
+  (`duplicate_id`), exactly one root per surface (`ui_root_violation`), every `parent`
+  resolving to a box of the SAME surface (`ui_unknown_parent`), an acyclic parent chain
+  (`ui_parent_cycle`, self-parent included), and every `visual_layer.ui_boxes` key
+  resolving to a box of some surface (`dangling_reference`).
 
 ### schema_version
 
-`SCHEMA_VERSION` is `"0.6.0"`. The schema enforces it as a constant: `validateScene`
+`SCHEMA_VERSION` is `"0.7.0"`. The schema enforces it as a constant: `validateScene`
 rejects any other or unknown version at `/schema_version`. **v0.8 T2 bumped the scene
 contract** (0.3.0 → 0.4.0: the additive `semantic_layer.relations` collection),
 **v0.9 T1 bumped it to 0.5.0** (the additive optional `provenance_trace` production
-anchor) and **v0.9 T3 bumps it to 0.6.0** (the additive optional `crystallization`
-record on typed relations); the board contract stays `0.3.0`.
+anchor), **v0.9 T3 bumped it to 0.6.0** (the additive optional `crystallization`
+record on typed relations) and **ADR 0016 / odd/tasks/fathom-ui-skeleton.md S5 bumps it
+to 0.7.0** (the governed `semantic_layer.ui_surfaces` collection and the additive
+optional opaque `visual_layer.ui_boxes` map); the board contract stays `0.3.0`.
 
-**Retro-compatible reading**: `upgradeScene(scene)` lifts a stored `0.1.0`, `0.2.0`,
-`0.3.0`, `0.4.0` or `0.5.0` scene to `0.6.0` (the pre-0.4.0 lifts add `relations: []`;
-the 0.4.0 → 0.5.0 and 0.5.0 → 0.6.0 lifts are the version bump alone and do **not**
-backfill provenance traces or crystallization records — absence is the honest anchor /
-the uncrystallized draft state), validated against the v0.6 schema, which keeps every
-earlier rule; a `0.6.0` scene passes through; anything else throws
-`unsupported_schema_version`. The store (`getScene`/`updateScene`) accepts and upgrades
-stored legacy scenes on read, and **writes always store 0.6.0**. A stored `0.1.0`,
-`0.2.0`, `0.3.0`, `0.4.0` or `0.5.0` scene remains readable forever.
+**Retro-compatible reading**: `upgradeScene(scene)` lifts a stored `0.1.0`–`0.6.0`
+scene to `0.7.0` (the pre-0.4.0 lifts add `relations: []`; every pre-0.7.0 lift adds
+`semantic_layer.ui_surfaces: []` and **never touches `visual_layer`** — no `ui_boxes`
+fabricated; the 0.4.0 → 0.5.0, 0.5.0 → 0.6.0 and 0.6.0 → 0.7.0 lifts do **not**
+backfill provenance traces, crystallization records or style — absence is the honest
+anchor / the uncrystallized draft state / skeleton-only), validated against the v0.7
+schema, which keeps every earlier rule; a `0.7.0` scene passes through; anything else
+throws `unsupported_schema_version`. The store (`getScene`/`updateScene`) accepts and
+upgrades stored legacy scenes on read, and **writes always store 0.7.0**. A stored
+`0.1.0`–`0.6.0` scene remains readable forever.
+
+### UI skeleton surfaces (0.7.0, ADR 0016)
+
+**Skeleton = boxes and hierarchy, target-agnostic, no breakpoints.** A `ui_surface`
+record is `{ surface_id, title, boxes, provenance, provenance_trace?, created_at,
+updated_at? }` (`additionalProperties: false`); `boxes` is a non-empty array of
+`{ box_id, parent, role, label? }` (`additionalProperties: false`). `surface_id` is
+`uis:<slug>` (unique in the scene), `box_id` is `uib:<slug>` (unique within its
+surface), `role` is a non-empty free string and `label` is an optional non-empty
+string. **The root is the single box with `parent: null`** — there is no `root` field;
+every other `parent` resolves to a box of the same surface, and the chain is acyclic.
+`box_id` and `parent` are immutable via patch: changing a parent means replacing the
+surface. There is no partial box patch and no per-box operation kind.
+
+**Style lives in the visual layer** (`visual_layer.ui_boxes`), orthogonal to the
+skeleton and governed by the same opacity rule as `visual_element.style` (INV-14): the
+schema declares a bare `{ "type": "object" }` per entry and the TypeScript mirror is
+`Record<string, Record<string, unknown>>`; the core transports the value literally and
+never interprets it. Keys are governed (`propertyNames: ^uib:...` in the schema,
+existence checked in code → `dangling_reference`). **Absent or `{}` = skeleton-only;
+present = styled.** The canonical write omits `ui_boxes` when there are no entries.
+Whether the renderer draws skeleton-only or styled is a **view mode** and is not stored
+data; switching views never alters the scene, while `ui_style_set` with `style: {}`
+actually deletes the style. Replacing or discarding a surface prunes the style entries
+of boxes that no longer exist anywhere in the scene (surviving boxes keep theirs).
+
+**Edit path (ADR 0005): proposals only.** The four additive `change_kind` values are
+scene-pure and apply on an accepted/modified `decideProposal` (pending never mutates
+content; rejected leaves content untouched and records the decision):
+`ui_surface_add` `{ surface }`; `ui_surface_replace` `{ surface_id, surface }`
+(revalidates the whole tree; prunes orphan style); `ui_surface_discard` `{ surface_id }`
+(removes the surface and its box styles); `ui_style_set` `{ surface_id, style }`
+(replaces the set of style entries for that surface's boxes; `{}` clears to
+skeleton-only; `ui_surface` records are never modified). The proposal `target` is the
+`surface_id`; payload `surface_id`/tree rules use `target_mismatch`,
+`duplicate_id`, `unknown_target`, `ui_root_violation`, `ui_unknown_parent`,
+`ui_parent_cycle`, `invalid_payload`, `invalid_input`. Applied surfaces receive
+`provenance_trace` `{ source_kind: "proposal", source_id: "prp:..." }`; no new
+`cmd:` command kind is recorded in iteration 1.
+
+**Invariants INV-18…INV-23**:
+
+- **INV-18** (two layers for the skeleton): `ui_surfaces` holds only meaning (boxes
+  and hierarchy: `box_id`, `parent`, `role`, `label`); style/geometry live in
+  `visual_layer.ui_boxes` (opaque) and never mix (extends INV-14).
+- **INV-19** (strict parent or nothing): every surface has exactly one root
+  (`parent: null`); every other box's `parent` resolves in the same surface; the
+  parent chain is acyclic; a broken tree is neither proposed nor written
+  (`ui_root_violation` / `ui_unknown_parent` / `ui_parent_cycle`).
+- **INV-20** (surfaces are not elements): a surface or box consumes no short key
+  (ADR 0010), is not in `SEMANTIC_CATEGORIES`, not in `visual_layer.elements` and not
+  in category search.
+- **INV-21** (proposal + human decision only): no surface or style write occurs outside
+  `_scene_propose` → `_proposal_decide` with outcome accepted/modified; a pending
+  proposal never mutates the scene (extends INV-07/INV-12, ADR 0005).
+- **INV-22** (style is orthogonal and opaque): the skeleton validates and is written
+  without any style; `visual_layer.ui_boxes` is literal transport (never interpreted)
+  and every entry points to an existing box (`dangling_reference`; cascade prune on
+  replace/discard); toggling skeleton ↔ styled leaves stored data untouched.
+- **INV-23** (elevate on read, write the current version): a 0.1.0–0.6.0 scene lifts
+  to 0.7.0 on read by adding `ui_surfaces: []` without inventing surfaces or styles;
+  every write stores 0.7.0; the lift loses nothing (extends the versioning convention).
 
 ### Stable keys (ADR 0010)
 
@@ -1346,8 +1516,10 @@ Agent actions are proposals, never silent writes:
    stay registered and leave the scene content unchanged; a decision that fails to apply
    leaves the proposal `pending` and the content byte-identical; re-deciding a terminal
    proposal throws `FathomProposalError`.
-3. **Scene-level kinds** `create`, `modify`, `connect`, `discard` are applied on
-   accepted/modified decisions.
+3. **Scene-level kinds** `create`, `modify`, `connect`, `discard`, `relate`,
+   `unrelate` and the 0.7.0 UI skeleton kinds `ui_surface_add`,
+   `ui_surface_replace`, `ui_surface_discard` and `ui_style_set` are applied
+   scene-pure on accepted/modified decisions.
 4. **Board-level kinds** (v0.2): `integrate`, `derive_space`, `discard_branch`. Their
    payloads are validated at propose time (`ProposalPayloadIntegrate`,
    `ProposalPayloadDeriveSpace`, `ProposalPayloadDiscardBranch`), but their application
@@ -1575,7 +1747,7 @@ are **additive optional** fields — v0.8 T3/T4, v0.9 T2 and v0.9 T4, S3: stored
 - **`proposal_priority_entry`** (**v0.9 T2 additive**, scheduler): `proposal_id`
   (`prp:<slug>`), `priority` (`realtime|soft|deferred`), `set_at` — the
   board-side scheduling class of a PENDING proposal. The scene schema is
-  frozen at 0.6.0 with `additionalProperties: false` and the `_scene_propose`
+  frozen at 0.7.0 with `additionalProperties: false` and the `_scene_propose`
   input shape is frozen (S3), so the proposal record itself cannot carry the
   class; the registry keeps the scene untouched and the class joinable at read
   time. Re-setting replaces the entry (latest wins, keyed by `proposal_id`);
@@ -1808,8 +1980,8 @@ or the `FATHOM_SCENES_DIR` environment variable for the MCP server):
   `validateBoard` + `assertBoardIntegrity` (`invalid_board`, board integrity codes).
   Behavior note: the store rejects non-integral scenes, and `updateScene` cannot repair a
   non-integral stored scene — `getScene` inside the lock throws before any mutate runs.
-- Reads upgrade: `getScene` lifts a stored `0.1.0`, `0.2.0`, `0.3.0`, `0.4.0` or `0.5.0`
-  scene to `0.6.0` on read; writes always store `0.6.0`.
+- Reads upgrade: `getScene` lifts a stored `0.1.0`–`0.6.0` scene to `0.7.0` on
+  read; writes always store `0.7.0`.
 
 ### Residual TOCTOU windows in userspace locking (documented residual risk)
 
@@ -1990,7 +2162,7 @@ precedence in its tool row (one-way `already_crystallized`, whole-log
 ### Resources
 
 - **`fathom://scene/{space_id}`** (`mimeType: application/json`) — reads the scene JSON
-  (a stored 0.1.0–0.5.0 scene is upgraded on read to 0.6.0). Resource read failures surface as MCP
+  (a stored 0.1.0–0.6.0 scene is upgraded on read to 0.7.0). Resource read failures surface as MCP
   `InvalidParams` errors carrying the FathomError code in `<code>: <message>` form.
 - **`fathom://board`** (`mimeType: application/json`) — the board document (`board.json`).
   Always listed (static resource). If `board.json` is missing, the read returns a
@@ -2007,8 +2179,8 @@ additive (S3: the frozen surface is untouched) and completes the current frozen
 | Tool | Input properties | Result |
 | --- | --- | --- |
 | `_scene_get` | `space_id` | The scene JSON (validated against the contract). |
-| `_scene_validate` | `scene` | `{ valid, errors: [{ path, message }] }`; invalid scenes never throw. |
-| `_scene_propose` | `space_id`, `change_kind`, `target`, `preview`, `origin`, `payload?`, `batch_id?`, `variants?`, `source_comment_id?` | `{ proposal_id, state: "pending", change_kind, target }`; never mutates scene content. `batch_id` groups proposals decided as one unit (ADR 0013); `variants` carries a candidate set of 2..5 `{ variant_id, label, payload }` (ADR 0014 — an accepted/modified decision must then carry `selected_variant`); `source_comment_id` records the comment the proposal originates from. |
+| `_scene_validate` | `scene` | `{ valid, errors: [{ path, message }] }`; invalid scenes never throw (validates against the frozen 0.7.0 schema, including `ui_surfaces` and `visual_layer.ui_boxes`). |
+| `_scene_propose` | `space_id`, `change_kind`, `target`, `preview`, `origin`, `payload?`, `batch_id?`, `variants?`, `source_comment_id?` | `{ proposal_id, state: "pending", change_kind, target }`; never mutates scene content. `batch_id` groups proposals decided as one unit (ADR 0013); `variants` carries a candidate set of 2..5 `{ variant_id, label, payload }` (ADR 0014 — an accepted/modified decision must then carry `selected_variant`); `source_comment_id` records the comment the proposal originates from. The 0.7.0 UI skeleton kinds `ui_surface_add`/`ui_surface_replace`/`ui_surface_discard`/`ui_style_set` are accepted with the same exact input properties (the `change_kind` enum widens only). |
 | `_proposal_decide` | `space_id`, `proposal_id`, `outcome` (`accepted` \| `modified` \| `rejected`), `actor`, `rationale?`, `patch?`, `selected_variant?` | `{ proposal_id, state, decision }` — the recorded decision record, plus `version_id?` when the decision closed a batch (see below) and `command_id?` when an accepted/modified `relate`/`unrelate` decision recorded a relation command (v0.8 T2). `selected_variant` is required on accepted/modified decisions carrying variants and ignored otherwise. **v0.9 T4**: an accepted/modified decision also observes the proposal's edit shape in the board-side routine ledger (best-effort board side effect — the output shape is unchanged; a promotion is recorded as `cmd:routine-promoted`; the routine state is read via `_routine_list`/`_board_get`). |
 | `_comment_propose` | `space_id`, `comment_id`, `change_kind`, `payload?` | `{ proposal_id, state: "pending", source_comment_id }` — a pending proposal from a scene comment (ADR 0014): the target derives from the comment anchor (its key, or its id when keyless); unknown comment → `unknown_comment`; the decision stays human. |
 | `_key_resolve` | `space_id`, `key` | `{ key, found, element_id?, retired?, reason?, aliases, element }` — resolution plus append-only alias history and the element. |
@@ -2019,7 +2191,7 @@ additive (S3: the frozen surface is untouched) and completes the current frozen
 | `_board_pulse` | `space_id?` | `{ spaces: [{ space_id, draft: { pending_proposals, active_sessions: [{ session_id, state, steer_queue_depth, open_question?, has_variant_request }], returned_results }, applied: { decided_proposals, terminal_sessions, decided_results } }], totals: { spaces, pending_proposals, open_questions, returned_results, pending_decisions, active_sessions, open_events }, org_chart: { members: [{ member_id, member_kind, active_sessions?, state?, delegation_links_in, delegation_links_out, pending_handoffs_in, pending_handoffs_out, decided_handoffs_in, decided_handoffs_out }], totals: { members, adapters, sessions, delegation_links, pending_handoffs, decided_handoffs } }, events: { open_high, batched_low, batched_medium, expired, actioned, total, batched_summaries } }` — the **v0.6 control surface**: the board's live state separating the **draft** (revisable: pending proposals, active sessions `requested`/`running`/`awaiting_input` with their steer depth / open question / variant-request presence, and `returned` results) from the **applied** effect (decided proposals, terminal sessions, decided results); every item classified into exactly one side, never ambiguous. Board totals' pending side aligns with the `_inbox_list` aggregation (composes on top of `listInbox`; **v0.8 T4 additive**: `open_events` — the open high-severity events — and `pending_decisions` includes them). **v0.8 T3**: the additive `org_chart` team-view dimension — one member per adapter and session (active-session counts / session states, delegation links in/out, handoff counts split pending = draft vs decided = applied); board-wide (the `space_id` filter does not narrow it); the spaces rows and totals keep their exact v0.6 shape. **Attribution (v0.10 T4, E6)**: links/handoffs count in the member rows AND the totals only when both endpoints are living members (the totals equal the sum of the rows); records with a removed endpoint stay as board history, excluded from the view. **v0.8 T4**: the additive `events` dimension (tiered event channel) — counts per state and severity (open_high interrupts the inbox; batched_low/batched_medium batch here; expired = the bounded lifetime elapsed; actioned = became a proposal) plus the bounded `batched_summaries` (the most recent 5 batched low/medium summaries, newest first); board-wide (the org_chart precedent); cheap telemetry, no model calls. **Known unreachable state (v0.10 T4, E7)**: a `batched` event with `high` severity is unreachable through any MCP path — high events are born `open`, no tool transitions an event to `batched` or changes a stored severity, and no MCP tool writes `board.events` directly (only a manual board.json edit could produce it); the batched counters and `batched_summaries` exclude it (a documented drop — the counters partition the reachable states; `total` counts every stored event). Do not add counter code for it: the reachable-state invariant is pinned in `core/test/contract/v010-telemetry.test.ts`. **v0.9 T2**: the additive `scheduling` dimension (the scheduler with priority classes) — counts per class (`realtime`/`soft`/`deferred`: `pending_handoffs`, `open_events`, `pending_proposals`), overdue/aging items per class (`overdue_handoffs`/`overdue_events`/`overdue_proposals` — the age-based budget `PRIORITY_DUE_MS`: an item is overdue when its deadline has passed; `oldest_age_ms`) and the next-due hint (`next_due_at` — the earliest deadline among the live non-overdue items); board-wide (the `org_chart`/`events` precedent — handoffs and events carry no space, and the proposal side uses an unfiltered inbox snapshot even under a space filter); the spaces rows, totals, `org_chart` and `events` dimensions keep their exact shape. `space_id?` narrows rows and totals. Read-only; never mutates. |
 | `_command_log` | `kind?`, `space_id?`, `limit?` | `{ entries: [{ command_id, kind, space_id?, actor, payload, recorded_at }], total, truncated? }` — the **v0.8 command log**, read-only replay-as-read over the append-only typed command log (`<scenesDir>/command-log.json`, a separate document from `board.json`): **renders** the command sequence oldest-first, never re-applies it (no destructive re-execution). `kind` an exact filter (grammar `cmd:<slug>`), `space_id` a space filter, `limit` integer **1..500** (default **100**, invalid → `invalid_input` before any read) truncates after filtering with `truncated: true` when entries were dropped; `total` counts the full filtered log. A missing log reads as an empty list, never an error (stored boards predate it). Never mutates. |
 | `_relation_crystallize` | `space_id`, `relation_id`, `evidence`, `actor` | `{ relation, command_id? }` — the **v0.9 T3 crystallization promotion** (the Nowledge-Mem progressive-disclosure pattern absorbed: Trace → Unit → Crystal): a human-actor operation (the `_delegation_add` convention, never the proposal flow — crystallization is audited metadata promotion, not scene content) stamping the additive optional `crystallization` record `{ crystallized_at, evidence, state: "crystal" }` on a draft typed relation. Validation precedence: blank `actor` → `invalid_input`; `space_id` grammar → `invalid_input`; missing scene → `scene_not_found`; unknown relation → `unknown_relation`; broken stored `rel_type` → `invalid_relation_type`; already promoted → `already_crystallized` (one-way — re-promotion would rewrite audited metadata); malformed evidence (empty list / bad entry) → `invalid_crystallization_evidence`; evidence command id not in the log → `unknown_command_id` (whole-log scope). The lifecycle is recorded in the command log (`cmd:relation-crystallized`, space-scoped, best-effort), reported as `command_id`. The relation's `provenance_trace` is untouched. Never a silent scene write (S4). |
-| `_relation_list` | `space_id`, `rel_type?`, `element_id?` | `{ relations: [{ relation_id, rel_type, source, target, provenance, created_at, updated_at?, label?, crystallization? }] }` — the **v0.8 T2 typed relation layer**, read-only directed read over the scene's `semantic_layer.relations` collection (schema 0.6.0). **v0.9 T3 (additive output)**: a promoted relation carries its stored `crystallization` record as-is (`{ crystallized_at, evidence: [{ command_id, observed_at? }], state }`; the evidence count is `evidence.length`); an uncrystallized draft simply lacks the field (absence IS the draft state). `rel_type` an exact filter (grammar `rel:<slug>`; invalid → `invalid_relation_type` — the domain validates the grammar **before any filtering**, but **after** the scene read: `getScene` runs first, the documented v0.8 ordering), `element_id` a filter for relations touching that element on either endpoint (an unknown element matches nothing, never an error). Relation edits reach scene content only through `_scene_propose` (`relate`/`unrelate`) + `_proposal_decide`, which records each accepted/modified mutation in the command log (`cmd:relation-added` / `cmd:relation-removed`); promotion to crystal is the `_relation_crystallize` human-actor operation (`cmd:relation-crystallized`). Never mutates. |
+| `_relation_list` | `space_id`, `rel_type?`, `element_id?` | `{ relations: [{ relation_id, rel_type, source, target, provenance, created_at, updated_at?, label?, crystallization? }] }` — the **v0.8 T2 typed relation layer**, read-only directed read over the scene's `semantic_layer.relations` collection (schema 0.7.0). **v0.9 T3 (additive output)**: a promoted relation carries its stored `crystallization` record as-is (`{ crystallized_at, evidence: [{ command_id, observed_at? }], state }`; the evidence count is `evidence.length`); an uncrystallized draft simply lacks the field (absence IS the draft state). `rel_type` an exact filter (grammar `rel:<slug>`; invalid → `invalid_relation_type` — the domain validates the grammar **before any filtering**, but **after** the scene read: `getScene` runs first, the documented v0.8 ordering), `element_id` a filter for relations touching that element on either endpoint (an unknown element matches nothing, never an error). Relation edits reach scene content only through `_scene_propose` (`relate`/`unrelate`) + `_proposal_decide`, which records each accepted/modified mutation in the command log (`cmd:relation-added` / `cmd:relation-removed`); promotion to crystal is the `_relation_crystallize` human-actor operation (`cmd:relation-crystallized`). Never mutates. |
 | `_scene_history` | `space_id`, `element_id?`, `limit?` | `{ space_id, entries: [{ record_id, category, key?, title?, rel_type?, created_at, updated_at?, provenance_trace, commands }], total, truncated? }` — the **v0.9 T1 navigable version chain**, read-only: every semantic element and every typed relation (category `relation`) of the scene, oldest-first by `created_at`, each entry carrying its additive optional `provenance_trace` (`null` when the record predates the provenance era — the 0.4.0 → 0.5.0 lift does not backfill) and linked to its command-log entries where one exists (the command log is the spine: payload reference to the record, exact `clog:<slug>` id or `cmd:<slug>` kind a command-sourced trace references; links are link-only `{ command_id, kind, recorded_at }`). `element_id` narrows to one element (unknown → empty, the `_relation_list` convention); `limit` integer **1..500** (default **100**) truncates after ordering with `truncated: true`; `total` counts the full record set. The command-log spine window is the space's commands, bounded by the frozen `COMMAND_LOG_LIMIT_MAX` read; invalid input errors `invalid_input` **before** any read; a missing scene errors `scene_not_found`. Never mutates. |
 | `_space_create` | `space_id`, `title` | The board space entry `{ space_id, kind: "primary", title, status: "open" }` plus its empty scene file (v0.4): the scene file is created **exclusively** (an existing file errors `scene_exists`, never overwritten), then the board gains the primary space. An `xspace:<slug>` id is rejected with `invalid_space_id` pointing at `_space_derive`; a duplicate id errors `duplicate_space`; a failing board write best-effort removes only the file this call created. |
 | `_space_derive` | `from_space_id`, `space_id`, `title`, `element_keys`, `label` | `{ space, derivation_link }`; the parent keys must resolve to living elements of the parent scene; the derived scene file is created **exclusively** (O_EXCL — an existing file errors `scene_exists`, never overwritten); the **scene file is written before the board** and a failing board write best-effort removes only the file this call created (if that removal also fails: `board_write_failed`). |
@@ -2042,7 +2214,7 @@ additive (S3: the frozen surface is untouched) and completes the current frozen
 | `_handoff_decide` | `handoff_id`, `outcome`, `actor`, `rationale?` | `{ handoff, command_id? }` — human decision on a pending handoff: `accepted` \| `rejected` (binary; `invalid_outcome` otherwise — the domain owns the enum, validated before the lookup, `decideResult` precedence; `invalid_actor` on a blank actor; `unknown_handoff` / `already_decided` on the record). The decision is recorded on the handoff (INV-07) and the lifecycle in the command log (`cmd:handoff-accepted` / `cmd:handoff-rejected`). |
 | `_event_publish` | `adapter_id`, `severity`, `kind`, `summary`, `space_id?` | `{ event, command_id? }` — publishes an event on the tiered event channel (**v0.8 T4**): a harness adapter (`adp:<slug>`, must exist — `unknown_adapter`) publishes `{ severity: low\|medium\|high, kind: evk:<slug>, summary, space_id? }` into the additive `events[]` board field. The tiered routing is decided at **birth by severity**: `high` → `open` (interrupts the `_inbox_list` queue, never auto-expires); `low`/`medium` → `batched` (batches into the `_board_pulse` events dimension, expires after the bounded 24 h lifetime — the lazy sweep inside every event mutation records `cmd:event-expired`). Validation (`invalid_input`, board untouched): adapter grammar, severity enum (domain-owned), kind grammar, summary bounds (non-empty after trim, ≤500 code points, stored trimmed), space_id grammar. Publishing never writes scene content; an event that requires a change becomes a proposal via `_event_action`. Recorded as `cmd:event-published` (actor = the publishing adapter). |
 | `_event_action` | `event_id`, `space_id`, `change_kind`, `target`, `preview`, `payload?` | `{ event, proposal_id, command_id? }` — turns an event that requires a change into a proposal through the existing `_scene_propose` discipline (**v0.8 T4**: action becomes proposal — never a silent write): the pending proposal commits **first** (the `_scene_propose` validation; origin = the event's adapter), then the event records `actioned` with the `proposal_id` reference; the human decision stays the gate (`_proposal_decide`, ADR 0005). Any severity may be actioned; only `open`/`batched` events — `already_actioned` / `invalid_event_state` (expiry wins: the sweep inside the action expires a batched event past its lifetime first) on the rest; `unknown_event` is pre-checked **before** the scene write (a proposal never dangles without its event reference). Recorded as `cmd:event-actioned` (actor = the event's adapter). |
-| `_priority_set` | `entity_id`, `priority`, `actor` | `{ entity_id, priority, command_id? }` — assigns or replaces the priority class of a live work item (**v0.9 T2 scheduler**: the declared speed class `realtime` \| `soft` \| `deferred`, the domain owns the enum — `invalid_input` otherwise; the default when a record carries no class is `soft`, `PRIORITY_DEFAULT`). Dispatched by id prefix: a **pending handoff** (`hnd:<slug>` — the record's additive `priority` field; `unknown_handoff` / `already_decided` on the rest — a decided handoff is a historical record), an **awaiting-action event** (`evt:<slug>` — `open`/`batched` events carry the class; `unknown_event` / `invalid_event_state` on the terminal states; the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched), or a **pending proposal** (`prp:<slug>` — the board-side registry `proposal_priorities[]` upserts one `{ proposal_id, priority, set_at }` entry, latest wins; the scene schema is frozen at 0.6.0, so the proposal record itself cannot carry the class; `unknown_proposal` / `already_decided`; the MCP layer pre-checks existence and pending state by a scene scan — the `_event_action` precedent — and a malformed `prp:` id errors `invalid_input` before the scan). The lifecycle is recorded in the command log (`cmd:priority-set`, actor = the actor). Never writes scene content; the class is scheduling metadata, never a gate (S4). |
+| `_priority_set` | `entity_id`, `priority`, `actor` | `{ entity_id, priority, command_id? }` — assigns or replaces the priority class of a live work item (**v0.9 T2 scheduler**: the declared speed class `realtime` \| `soft` \| `deferred`, the domain owns the enum — `invalid_input` otherwise; the default when a record carries no class is `soft`, `PRIORITY_DEFAULT`). Dispatched by id prefix: a **pending handoff** (`hnd:<slug>` — the record's additive `priority` field; `unknown_handoff` / `already_decided` on the rest — a decided handoff is a historical record), an **awaiting-action event** (`evt:<slug>` — `open`/`batched` events carry the class; `unknown_event` / `invalid_event_state` on the terminal states; the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched), or a **pending proposal** (`prp:<slug>` — the board-side registry `proposal_priorities[]` upserts one `{ proposal_id, priority, set_at }` entry, latest wins; the scene schema is frozen at 0.7.0, so the proposal record itself cannot carry the class; `unknown_proposal` / `already_decided`; the MCP layer pre-checks existence and pending state by a scene scan — the `_event_action` precedent — and a malformed `prp:` id errors `invalid_input` before the scan). The lifecycle is recorded in the command log (`cmd:priority-set`, actor = the actor). Never writes scene content; the class is scheduling metadata, never a gate (S4). |
 | `_routine_list` | `state?` | `{ routines: [{ routine_id, pattern_key, state, success_count, created_at, promoted_at?, last_success_at? }], total }` — the **v0.9 T4 routine ledger** (the MAGMA pattern absorbed: recurring proposal patterns become draft routines promoted after two successful applications), read-only view of the additive optional board field `routines[]` (S3: a board without the field reads as empty). A routine is born `draft` on the first observed success of a pattern and promotes to `active` at the two-success threshold (`ROUTINE_PROMOTION_THRESHOLD`); the observation path is the existing proposal flow (an accepted/modified `_proposal_decide` decision observes the proposal's edit shape — `pat:relate:<rel_type body>` / `pat:create:<category>` / `pat:unrelate:any` / `pat:<change_kind>:any`). Optional `state` filter (`draft` \| `active` — the domain owns the enum, `invalid_input` otherwise). The lifecycle is recorded in the command log (`cmd:routine-promoted` / `cmd:routine-demoted`); manual promote/demote is `_routine_set`. Never mutates. |
 | `_routine_set` | `routine_id`, `state`, `actor` | `{ routine, command_id? }` — the **v0.9 T4 human-actor routine override** (the `_delegation_add` convention, never the proposal flow — the routine ledger is board state, not scene content): manually promote (`active` — stamps `promoted_at`, the `success_count` kept) or demote (`draft` — clears `promoted_at`, KEEPS the `success_count`, honest telemetry; the demotion sticks — the automatic crossing rule never re-promotes a routine above the threshold, re-activation is a fresh human decision). Validation precedence: blank `actor` → `invalid_input`; `routine_id` grammar → `invalid_input`; `state` enum → `invalid_input`; `unknown_routine`; `already_active` / `already_draft`. The lifecycle is recorded in the command log (`cmd:routine-promoted` / `cmd:routine-demoted`, actor = the actor, board-level — no `space_id`), reported as `command_id` (best-effort, the T2/T3 relation-command discipline). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Never writes scene content; routines are telemetry about the proposal→decision flow, never a bypass of it (S4). |
 | `_command_log_compact` | `keep?`, `actor` | `{ keep, removed, preserved_anchors, total_before, total_after, command_id? }` — the **v0.9 T4 REM compaction** (the bounded retention the append-only command log lacked since v0.8 T1): keep the last `keep` entries (integer **1..500**, default **100**) **PLUS every provenance anchor** — entries referenced by a crystallization `evidence[].command_id` or by a command-sourced `provenance_trace.source_id` (a `clog:<slug>` entry id keeps the exact entry; a `cmd:<slug>` kind keeps EVERY entry of that kind) — survive regardless of age/position. **Anchor-preserving retention, never blind truncation** (S4): compaction never destroys an anchor (provenance/crystallization references stay resolvable). An **explicit** operation (never an automatic sweep on write — a sweep would make the log non-deterministic); recorded as `cmd:log-compacted` (best-effort) **only when it removed something** — a no-op never appends to the log it compacts (the stored file stays byte-identical). A scene file that fails to read or validate **aborts** the compaction with its typed error (never proceed while an anchor source is unreadable). Validation: blank `actor` → `invalid_input`; `keep` bounds → `invalid_input`. `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). Destructive: the removed non-anchor entries are gone irreversibly (the anchor preservation is the S4 guarantee, the removal is still irreversible). |
@@ -2072,8 +2244,12 @@ time: `create`/`modify`/`connect`/`discard` are applied on acceptance; `relate`/
 (v0.8 T2) carry typed relation edits — `relate` takes `{ rel_type, source, target, label? }`
 (grammar `rel:<slug>`, living endpoints, else `invalid_relation_type`/`unknown_target`),
 `unrelate` takes `{ relation_id }` (a known relation, else `unknown_relation`) — applied
-scene-pure on acceptance and recorded in the command log; `integrate`/
-`derive_space`/`discard_branch` are board-level — `_proposal_decide` with
+scene-pure on acceptance and recorded in the command log; the 0.7.0 UI skeleton kinds
+`ui_surface_add` (`{ surface }`), `ui_surface_replace` (`{ surface_id, surface }`),
+`ui_surface_discard` (`{ surface_id }`) and `ui_style_set` (`{ surface_id, style }`) are
+validated by the zod mirror in `validatePayloadForKind` plus the domain tree/existence
+rules, applied scene-pure on acceptance and record **no** new command-log kind;
+`integrate`/`derive_space`/`discard_branch` are board-level — `_proposal_decide` with
 `accepted`/`modified` returns `board_level_apply_required` (apply through
 `consolidate()`/`deriveSpace`/`setBranchVerdict`); `split`/`merge` are recorded but
 unsupported — deciding them `accepted` or `modified` returns `unsupported_change_kind`.
@@ -2153,8 +2329,9 @@ Three error shapes, by origin:
    `invalid_provenance_trace`, `unknown_command_id`,
    `invalid_crystallization_evidence`, `already_crystallized`, `unknown_routine`,
    `already_active`, `already_draft`, the backlog-sweep T1 codes
-   `unknown_version`, `version_snapshot_unavailable`, `invalid_version_snapshot` and
-   `internal` (unexpected failures).
+   `unknown_version`, `version_snapshot_unavailable`, `invalid_version_snapshot`, the
+   0.7.0 UI skeleton codes `ui_root_violation`, `ui_unknown_parent`,
+   `ui_parent_cycle`, `invalid_change_kind` and `internal` (unexpected failures).
 2. **Enum/protocol violations** (a tool argument outside its frozen zod schema — e.g. a
    non-numeric `limit`, an argument outside a frozen enum — or a malformed protocol call)
    are rejected by the SDK input-validation layer as JSON-RPC `InvalidParams` (-32602)
