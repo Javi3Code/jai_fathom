@@ -93,6 +93,34 @@ tests and design records can cite the iteration that introduced a change.
   crash), and the lock remnant is reclaimable once the dead holder's lease window
   passes, with per-document locking isolating the crash. Documented in the new
   «Residual TOCTOU windows in userspace locking» subsection of `core/README.md`.
+- **Crash-recovery extension + command-log append concurrency contract**
+  (`core/test/contract/v031-process-crash-recovery.test.ts`,
+  `core/test/contract/v036-log-concurrency.test.ts`): the SIGKILL mid-write
+  coverage extends from the scene store to `board.json`, `command-log.json` and
+  `version-snapshots.json` — after the crash each on-disk document is either the
+  previous or the next valid state, never truncated/partial/unparseable, with the
+  dead holder's lock remnant reclaimable; plus a two-writer concurrent
+  command-log append contract (explicit and generated command ids) pinning that
+  both writers either both succeed with no lost or duplicated entry, or fail with
+  a typed error deterministically — never a corrupt log.
+- **Benchmark cases for inbox, board pulse and command-log append**
+  (`core/bench/bench.mjs`, `core/bench/README.md`, `core/README.md`): the
+  large-scene bench now measures `listInbox`, `boardPulse` and the
+  `recordCommand` append on the 600-entry log, with a recorded expanded run; the
+  documented command-log growth bound is **O(n) per append** (each append reads,
+  validates and rewrites the whole log) and **O(n²) over n appends**, with
+  `_command_log_compact` as the documented remedy.
+
+### Changed
+
+- **Single-scan board pulse** (`core/src/pulse.ts`, `core/src/inbox.ts`):
+  `_board_pulse` derives the decided-proposal counts and the scheduling snapshot
+  from the same scene scan `listInbox` performs — each scene file is read and
+  validated at most once per space per call, with output shape and values
+  byte-identical to before. Filtered `listInbox` keeps baseline parity: it skips
+  non-matching spaces before `getScene` (unrelated corrupt scenes are ignored,
+  O(1) reads on a space filter), while `boardPulse` still runs one unfiltered
+  scan.
 
 ### Fixed
 
@@ -112,6 +140,19 @@ tests and design records can cite the iteration that introduced a change.
   record retention is documented (the adapter never prunes); and a new v035
   hardening suite plus batch/dedup/forwarding/error-mapping pins prove the
   discipline through the MCP protocol surface.
+- **Transient Windows retry in atomic document writes** (`core/src/store.ts`):
+  `writeAtomic` routes its `rename` through a bounded transient-error retry
+  (EPERM/EBUSY/EACCES, 3 retries with 25 ms backoff) mirroring the lock layer's
+  policy — a transient error that clears within the bound succeeds, a persistent
+  one still surfaces the typed `write_error` with the temp file cleaned and the
+  target intact, and POSIX first-attempt behavior is unchanged (no extra delay).
+- **`_priority_set` scans scenes outside the board lock** (`core/mcp/server.ts`,
+  `core/test/contract/v036-priority-lock.test.ts`): the `prp:` scene-scan
+  pre-check runs before `updateBoard` acquires the board lock (the documented
+  TOCTOU window is accepted, same class as `batchVersionPreconditions`); error
+  precedence is unchanged — blank `actor` → `invalid_input` first, then the
+  entity grammar (`invalid_input`), `board_not_found`, `unknown_proposal` /
+  `already_decided` — and the surgical inverse on command-log failure stays.
 
 ---
 
