@@ -314,6 +314,14 @@
            placeholder="Filter — key / title / type" autocomplete="off" disabled>
     <button id="btn-semantic" type="button" aria-pressed="true"
             aria-label="Toggle the semantic layer (relations and edges)" disabled>Semantic layer</button>
+    <!-- T2 (fathom-ui-skeleton-view): the UI skeleton view-mode toggle — a
+         view-only control for scenes with semantic_layer.ui_surfaces.
+         Esqueleto (default: wireframe, ignores visual_layer.ui_boxes) <->
+         Estilo (uses the stored ui_boxes styles). Toggling only re-renders:
+         the scene is never written (stored styles survive a round trip).
+         Disabled for element scenes (no surfaces -> element canvas as before). -->
+    <button id="btn-ui-mode" type="button" aria-pressed="false"
+            aria-label="Alternar la vista del esqueleto UI (Esqueleto sin estilos / Estilo con ui_boxes)" disabled>Vista UI: Esqueleto</button>
     <button id="btn-zoom-out" type="button" aria-label="Zoom out" disabled>−</button>
     <button id="btn-zoom-in" type="button" aria-label="Zoom in" disabled>+</button>
     <button id="btn-fit" type="button" aria-label="Fit the whole scene in view" disabled>Fit</button>
@@ -416,6 +424,7 @@
        human-decision discipline (ADR 0005) through the bridge write endpoints. -->
   <script src="../renderer/render.js"></script>
   <script src="../renderer/interact.js"></script>
+  <script src="./ui-view.mjs"></script>
   <script src="/ui/components.js"></script>
   <script src="./app.js"></script>
 </body>

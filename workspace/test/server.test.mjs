@@ -266,7 +266,7 @@ test("GET /api/scenes/:id returns the validated scene JSON", async () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.space_id, "page:alpha");
-    assert.equal(body.schema_version, "0.6.0");
+    assert.equal(body.schema_version, "0.7.0");
     assert.equal(body.semantic_layer.nodes.length, 1);
     assert.equal(body.semantic_layer.nodes[0].title, "first node");
   } finally {
@@ -1885,6 +1885,7 @@ test("the bridge serves the static viewer files and the renderer scripts", async
       ["/", "text/html"],
       ["/index.html", "text/html"],
       ["/app.js", "javascript"],
+      ["/ui-view.mjs", "javascript"],
       ["/renderer/render.js", "javascript"],
       ["/renderer/interact.js", "javascript"],
     ];

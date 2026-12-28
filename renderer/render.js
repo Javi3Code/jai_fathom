@@ -602,10 +602,382 @@ function modelToSvg(model, options) {
 }
 
 /* ------------------------------------------------------------------------ */
+/* UI skeleton layout + SVG (0.7.0 semantic_layer.ui_surfaces) — pure        */
+/* ------------------------------------------------------------------------ */
+
+/** Wireframe visual defaults (skeleton mode, and fallback in styled mode). */
+const UI_DEFAULTS = {
+  fill: PALETTE.surface,
+  stroke: PALETTE.cyan,
+  textColor: PALETTE.ink,
+};
+
+const UI_SURFACE_MARGIN = 16;
+const UI_SURFACE_GAP = 16;
+const UI_BOX_PADDING = 12;
+const UI_BOX_GAP = 6;
+
+function compareStrings(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isFiniteNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isStyleObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPositiveNumber(value) {
+  return isFiniteNumber(value) && value > 0;
+}
+
+function isUsableColor(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 64;
+}
+
+/** Deterministic grid split of a rect into `count` cells (deterministic order). */
+function splitRect(rect, count, gap) {
+  if (count <= 0) return [];
+  const cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  const safeW = Math.max(0, rect.w);
+  const safeH = Math.max(0, rect.h);
+  const gx = Math.min(gap, cols > 1 ? safeW / (cols * 4) : 0);
+  const gy = Math.min(gap, rows > 1 ? safeH / (rows * 4) : 0);
+  const cellW = Math.max(0, (safeW - (cols - 1) * gx) / cols);
+  const cellH = Math.max(0, (safeH - (rows - 1) * gy) / rows);
+  const cells = [];
+  for (let i = 0; i < count; i += 1) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    cells.push({
+      x: rect.x + col * (cellW + gx),
+      y: rect.y + row * (cellH + gy),
+      w: cellW,
+      h: cellH,
+    });
+  }
+  return cells;
+}
+
+/** Deterministic surface slots inside the model space. */
+function layoutSurfaceSlots(count) {
+  if (count <= 0) return [];
+  const cols = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / cols);
+  const availW = MODEL_WIDTH - 2 * UI_SURFACE_MARGIN - (cols - 1) * UI_SURFACE_GAP;
+  const availH = MODEL_HEIGHT - 2 * UI_SURFACE_MARGIN - (rows - 1) * UI_SURFACE_GAP;
+  const cellW = Math.max(0, availW / cols);
+  const cellH = Math.max(0, availH / rows);
+  const slots = [];
+  for (let i = 0; i < count; i += 1) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    slots.push({
+      x: UI_SURFACE_MARGIN + col * (cellW + UI_SURFACE_GAP),
+      y: UI_SURFACE_MARGIN + row * (cellH + UI_SURFACE_GAP),
+      w: cellW,
+      h: cellH,
+    });
+  }
+  return slots;
+}
+
+/** Apply validated styled geometry overrides on top of the skeleton rect. */
+function resolveBoxGeometry(base, style) {
+  return {
+    x: style && isFiniteNumber(style.x) ? style.x : base.x,
+    y: style && isFiniteNumber(style.y) ? style.y : base.y,
+    w: style && isPositiveNumber(style.w) ? style.w : base.w,
+    h: style && isPositiveNumber(style.h) ? style.h : base.h,
+  };
+}
+
+/** Apply validated styled visual props on top of the wireframe defaults. */
+function resolveBoxVisuals(style) {
+  return {
+    fill: style && isUsableColor(style.fill) ? style.fill.trim() : UI_DEFAULTS.fill,
+    stroke: style && isUsableColor(style.stroke) ? style.stroke.trim() : UI_DEFAULTS.stroke,
+    textColor: style && isUsableColor(style.textColor) ? style.textColor.trim() : UI_DEFAULTS.textColor,
+  };
+}
+
+/** All box ids reachable from the given roots (DFS over the sorted child map). */
+function collectReachable(rootIds, childrenByParent) {
+  const seen = new Set();
+  const stack = [...rootIds].reverse();
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const kids = childrenByParent.get(id) || [];
+    for (let i = kids.length - 1; i >= 0; i -= 1) stack.push(kids[i]);
+  }
+  return seen;
+}
+
+/**
+ * layoutUiSkeleton — PURE: turns a 0.7.0 scene's `semantic_layer.ui_surfaces`
+ * into a deterministic render model of UI boxes. No DOM, no Math.random, no
+ * scene mutation (the stored `visual_layer.ui_boxes` style map stays
+ * untouched whichever mode is requested).
+ *
+ * Modes:
+ *   - "skeleton" (default, unknown values fall back to it): ignores
+ *     `visual_layer.ui_boxes` completely — wireframe geometry and defaults;
+ *     every box carries `styled: false`.
+ *   - "styled": reads the renderer-owned opaque `ui_boxes[box_id]` object —
+ *     optional finite numeric `x,y,w,h` overrides (w,h must be > 0) and
+ *     visual props (`fill`, `stroke`, `textColor`); missing or non-conforming
+ *     values fall back to the skeleton geometry/defaults, never throw.
+ *
+ * Deterministic tree layout: surfaces are sorted by id/title, each surface's
+ * root box spans the surface slot, and children are laid out as sorted
+ * (`box_id`) grids inside their parent recursively; boxes are emitted in DFS
+ * pre-order. Malformed trees (multiple roots, unknown parents, cycles, junk
+ * box entries) are handled defensively and stay deterministic.
+ *
+ * @param {import("../core/src/types.js").Scene} scene
+ * @param {"skeleton"|"styled"} [mode]
+ * @returns {{sceneId: string, mode: string, width: number, height: number,
+ *   surfaces: Array<{surface_id: string, title: string, x: number, y: number, w: number, h: number}>,
+ *   boxes: Array<{box_id: string, surface_id: string, parent: string|null, role: string, label?: string,
+ *     x: number, y: number, w: number, h: number, styled: boolean, fill: string, stroke: string,
+ *     textColor: string, depth: number}>}}
+ */
+function layoutUiSkeleton(scene, mode) {
+  if (!scene || typeof scene !== "object" || !scene.semantic_layer) {
+    throw new TypeError("layoutUiSkeleton expects a scene JSON with a semantic_layer");
+  }
+  const styled = mode === "styled";
+  const styleMap =
+    styled && scene.visual_layer && isStyleObject(scene.visual_layer.ui_boxes)
+      ? scene.visual_layer.ui_boxes
+      : null;
+
+  const rawSurfaces = Array.isArray(scene.semantic_layer.ui_surfaces)
+    ? scene.semantic_layer.ui_surfaces
+    : [];
+
+  // Normalise + sort surfaces so the model is independent of input array order.
+  const descriptors = [];
+  for (const raw of rawSurfaces) {
+    if (!isStyleObject(raw)) continue;
+    const surfaceId = typeof raw.surface_id === "string" ? raw.surface_id : "";
+    const title = typeof raw.title === "string" ? raw.title : "";
+    const rawBoxes = Array.isArray(raw.boxes) ? raw.boxes : [];
+    const boxes = [];
+    const seen = new Set();
+    for (const rawBox of rawBoxes) {
+      if (!isStyleObject(rawBox)) continue;
+      const boxId = typeof rawBox.box_id === "string" && rawBox.box_id.length > 0 ? rawBox.box_id : null;
+      if (!boxId || seen.has(boxId)) continue;
+      seen.add(boxId);
+      boxes.push({
+        box_id: boxId,
+        parent: typeof rawBox.parent === "string" && rawBox.parent.length > 0 ? rawBox.parent : null,
+        role: typeof rawBox.role === "string" ? rawBox.role : "",
+        label: typeof rawBox.label === "string" ? rawBox.label : undefined,
+      });
+    }
+    descriptors.push({
+      surfaceId,
+      title,
+      boxes,
+      orderKey: `${surfaceId}\u0000${title}\u0000${boxes.map((b) => b.box_id).sort().join(",")}`,
+    });
+  }
+  descriptors.sort((a, b) => compareStrings(a.orderKey, b.orderKey));
+
+  const slots = layoutSurfaceSlots(descriptors.length);
+  const surfaces = [];
+  const boxes = [];
+  const globallySeen = new Set();
+
+  descriptors.forEach((descriptor, surfaceIndex) => {
+    const slot = slots[surfaceIndex];
+    surfaces.push({
+      surface_id: descriptor.surfaceId,
+      title: descriptor.title,
+      x: slot.x,
+      y: slot.y,
+      w: slot.w,
+      h: slot.h,
+    });
+
+    const available = descriptor.boxes.filter((box) => {
+      if (globallySeen.has(box.box_id)) return false;
+      globallySeen.add(box.box_id);
+      return true;
+    });
+    const byId = new Map(available.map((box) => [box.box_id, box]));
+    const childrenByParent = new Map();
+    const roots = [];
+    for (const box of available) {
+      const parent = box.parent;
+      if (parent !== null && parent !== box.box_id && byId.has(parent)) {
+        if (!childrenByParent.has(parent)) childrenByParent.set(parent, []);
+        childrenByParent.get(parent).push(box.box_id);
+      } else {
+        roots.push(box.box_id);
+      }
+    }
+    for (const list of childrenByParent.values()) list.sort(compareStrings);
+    roots.sort(compareStrings);
+
+    // Malformed cycles/disconnected boxes become deterministic extra roots.
+    const reachable = collectReachable(roots, childrenByParent);
+    const cycles = available
+      .map((box) => box.box_id)
+      .filter((id) => !reachable.has(id))
+      .sort(compareStrings);
+    const topLevel = roots.concat(cycles);
+    const topCells = topLevel.length === 1 ? [slot] : splitRect(slot, topLevel.length, UI_BOX_GAP);
+
+    const visited = new Set();
+    const emit = (boxId, baseRect, depth) => {
+      if (visited.has(boxId)) return;
+      visited.add(boxId);
+      const box = byId.get(boxId);
+      const style =
+        styleMap && Object.prototype.hasOwnProperty.call(styleMap, boxId) && isStyleObject(styleMap[boxId])
+          ? styleMap[boxId]
+          : null;
+      const geometry = resolveBoxGeometry(baseRect, style);
+      const visuals = resolveBoxVisuals(style);
+      const out = {
+        box_id: box.box_id,
+        surface_id: descriptor.surfaceId,
+        parent: box.parent,
+        role: box.role,
+        ...(box.label !== undefined ? { label: box.label } : {}),
+        x: geometry.x,
+        y: geometry.y,
+        w: geometry.w,
+        h: geometry.h,
+        styled: style !== null,
+        fill: visuals.fill,
+        stroke: visuals.stroke,
+        textColor: visuals.textColor,
+        depth,
+      };
+      boxes.push(out);
+
+      const kids = (childrenByParent.get(boxId) || []).filter((id) => !visited.has(id));
+      if (kids.length > 0) {
+        const pad = Math.min(UI_BOX_PADDING, out.w / 8, out.h / 8);
+        const inner = {
+          x: out.x + pad,
+          y: out.y + pad,
+          w: Math.max(0, out.w - 2 * pad),
+          h: Math.max(0, out.h - 2 * pad),
+        };
+        const cells = splitRect(inner, kids.length, UI_BOX_GAP);
+        kids.forEach((kid, index) => emit(kid, cells[index], depth + 1));
+      }
+    };
+    topLevel.forEach((id, index) => emit(id, topCells[index], 0));
+  });
+
+  return {
+    sceneId: scene.scene_id || "",
+    mode: styled ? "styled" : "skeleton",
+    width: MODEL_WIDTH,
+    height: MODEL_HEIGHT,
+    surfaces,
+    boxes,
+  };
+}
+
+/**
+ * uiSkeletonToSvg — serialise a UI skeleton model (from layoutUiSkeleton, in
+ * either mode) to a standalone, deterministic SVG document string. Pure and
+ * DOM-free: surfaces are emitted as `<g class="ui-surface">` groups in the
+ * model's deterministic order, boxes carry role/parent/styled data
+ * attributes, and every text/attribute value is XML-escaped.
+ *
+ * @param {ReturnType<typeof layoutUiSkeleton>} model
+ * @returns {string} SVG document
+ */
+function uiSkeletonToSvg(model) {
+  if (
+    !model ||
+    typeof model !== "object" ||
+    !Array.isArray(model.boxes) ||
+    !Array.isArray(model.surfaces)
+  ) {
+    throw new TypeError("uiSkeletonToSvg expects a UI skeleton model");
+  }
+  const width = isFiniteNumber(model.width) ? model.width : MODEL_WIDTH;
+  const height = isFiniteNumber(model.height) ? model.height : MODEL_HEIGHT;
+  const L = [];
+  L.push('<?xml version="1.0" encoding="UTF-8"?>');
+  L.push(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`,
+  );
+  L.push(`<rect x="0" y="0" width="${width}" height="${height}" fill="${PALETTE.base}"/>`);
+
+  for (const surface of model.surfaces) {
+    if (!isStyleObject(surface)) continue;
+    const surfaceId = typeof surface.surface_id === "string" ? surface.surface_id : "";
+    const sx = isFiniteNumber(surface.x) ? surface.x : 0;
+    const sy = isFiniteNumber(surface.y) ? surface.y : 0;
+    const title = typeof surface.title === "string" ? surface.title : "";
+    L.push(`<g class="ui-surface" data-surface-id="${escapeXml(surfaceId)}">`);
+    L.push(
+      `<text x="${sx + 8}" y="${sy + 18}" font-family="ui-monospace, monospace" font-size="11" font-weight="600" fill="${PALETTE.cyan}">${escapeXml(title)}</text>`,
+    );
+    for (const box of model.boxes) {
+      if (!isStyleObject(box) || box.surface_id !== surfaceId) continue;
+      const boxId = typeof box.box_id === "string" ? box.box_id : "";
+      const parent = box.parent === null || box.parent === undefined ? "" : String(box.parent);
+      const role = typeof box.role === "string" ? box.role : "";
+      const roleSlug = role.replace(/[^A-Za-z0-9_-]+/g, "-");
+      const cls = roleSlug ? `ui-box ui-role-${roleSlug}` : "ui-box";
+      const x = isFiniteNumber(box.x) ? box.x : 0;
+      const y = isFiniteNumber(box.y) ? box.y : 0;
+      const w = isFiniteNumber(box.w) ? Math.max(0, box.w) : 0;
+      const h = isFiniteNumber(box.h) ? Math.max(0, box.h) : 0;
+      const fill = isUsableColor(box.fill) ? box.fill.trim() : UI_DEFAULTS.fill;
+      const stroke = isUsableColor(box.stroke) ? box.stroke.trim() : UI_DEFAULTS.stroke;
+      const textColor = isUsableColor(box.textColor) ? box.textColor.trim() : UI_DEFAULTS.textColor;
+      L.push(
+        `<g class="${cls}" data-box-id="${escapeXml(boxId)}" data-surface-id="${escapeXml(surfaceId)}" data-parent="${escapeXml(parent)}" data-role="${escapeXml(role)}" data-styled="${box.styled === true ? "true" : "false"}">`,
+      );
+      L.push(
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.5"/>`,
+      );
+      if (typeof box.label === "string") {
+        L.push(
+          `<text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12" fill="${escapeXml(textColor)}">${escapeXml(box.label)}</text>`,
+        );
+      }
+      L.push("</g>");
+    }
+    L.push("</g>");
+  }
+  L.push("</svg>");
+  return L.join("\n");
+}
+
+/* ------------------------------------------------------------------------ */
 /* Dual export: browser global (classic script) + Node (require)             */
 /* ------------------------------------------------------------------------ */
 
-const api = { layoutScene, drawScene, modelToSvg, PALETTE, MODEL_WIDTH, MODEL_HEIGHT };
+const api = {
+  layoutScene,
+  drawScene,
+  modelToSvg,
+  layoutUiSkeleton,
+  uiSkeletonToSvg,
+  PALETTE,
+  MODEL_WIDTH,
+  MODEL_HEIGHT,
+};
 
 if (typeof module !== "undefined" && typeof module.exports !== "undefined") {
   module.exports = api;

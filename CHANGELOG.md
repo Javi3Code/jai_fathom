@@ -135,6 +135,27 @@ tests and design records can cite the iteration that introduced a change.
   INV-18…INV-23), root `README.md` and the `core/agent-card.json` descriptions.
   Contract tests in `core/test/contract/v037-ui-skeleton.test.ts` and the
   round-trip UI surface case in `core/test/contract/roundtrip.test.ts`.
+- **UI skeleton view iteration — renderer + workspace visualization**
+  (S4 / T3 of `odd/tasks/fathom-ui-skeleton-view.md`; `renderer/render.js`,
+  `renderer/test/render.test.mjs`, `workspace/ui-view.mjs`, `workspace/app.js`,
+  `workspace/index.html`, `workspace/server.mjs`,
+  `workspace/test/ui-view.test.mjs`, `workspace/test/server.test.mjs`): the first
+  rendering iteration of the UI skeleton line (no core contract change). Renderer
+  (pure, DOM-free, additive alongside `layoutScene`/`drawScene`/`modelToSvg`):
+  `layoutUiSkeleton(scene, mode)` turns a 0.7.0 scene's `semantic_layer.ui_surfaces`
+  into a deterministic tree layout of boxes in two modes — `skeleton` ignores
+  `visual_layer.ui_boxes` entirely (wireframe defaults) and `styled` interprets the
+  opaque per-box style with validated overrides and fallback — plus
+  `uiSkeletonToSvg(model)` for pure SVG serialisation; the existing element pipeline
+  for element scenes is untouched. **7 new node tests** in
+  `renderer/test/render.test.mjs` (suite 28 pass). Workspace viewer: renders the UI
+  skeleton for scenes with non-empty `ui_surfaces` through the renderer's pure model
+  via the pure view helper `workspace/ui-view.mjs` (dual-load, no DOM), with a
+  toolbar view-only toggle `#btn-ui-mode` **Esqueleto ↔ Estilo** (default
+  skeleton-only; never mutates the scene, stored styles preserved); the bridge
+  whitelists `/ui-view.mjs` in its static surface; scenes without surfaces keep the
+  element canvas untouched. **6 new tests** (`workspace/test/ui-view.test.mjs`) plus a
+  stale `workspace` schema_version pin updated to `0.7.0` (suite 66/66 pass).
 
 ### Changed
 

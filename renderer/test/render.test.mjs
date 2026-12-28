@@ -118,6 +118,335 @@ test("layout geometry is finite and inside the model space", () => {
 });
 
 /* ------------------------------------------------------------------------ */
+/* UI skeleton layout + SVG (renderer/render.js — pure, DOM-free)            */
+/* ------------------------------------------------------------------------ */
+
+// Lazy load: a missing function fails each UI test individually while the
+// element-scene boundary tests above stay green.
+function loadUi() {
+  const api = require(join(rendererDir, "render.js"));
+  return {
+    layoutUiSkeleton: api.layoutUiSkeleton,
+    uiSkeletonToSvg: api.uiSkeletonToSvg,
+    api,
+  };
+}
+
+function uiSceneFixture() {
+  return {
+    scene_id: "scn:ui-fixture",
+    schema_version: "0.7.0",
+    space_id: "page:fathom",
+    visual_layer: {
+      elements: {},
+      ui_boxes: {
+        "uib:root": { fill: "#112233", stroke: "#445566", textColor: "#FEDCBA" },
+        "uib:header": { x: 40, y: 30, w: 300, h: 80, fill: "#ABCDEF", stroke: "#123456", textColor: "#FFFFFF" },
+        "uib:body": { x: "bad", y: null, w: -10, h: 0, fill: 42, stroke: "  ", textColor: {} },
+      },
+    },
+    semantic_layer: {
+      nodes: [],
+      edges: [],
+      containers: [],
+      documents: [],
+      media: [],
+      agent_actions: [],
+      comments: [],
+      keys: { counters: {}, tombstones: {}, aliases: [] },
+      relations: [],
+      ui_surfaces: [
+        {
+          surface_id: "uis:home",
+          title: "Home & <dashboard>",
+          boxes: [
+            { box_id: "uib:root", parent: null, role: "page", label: "Page" },
+            { box_id: "uib:header", parent: "uib:root", role: "header", label: "Top <nav>" },
+            { box_id: "uib:body", parent: "uib:root", role: "content", label: "Body" },
+            { box_id: "uib:card", parent: "uib:body", role: "card" },
+          ],
+          provenance: { kind: "human", origin: "test" },
+          created_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          surface_id: "uis:settings",
+          title: "Settings",
+          boxes: [
+            { box_id: "uib:settings-root", parent: null, role: "page" },
+            { box_id: "uib:settings-form", parent: "uib:settings-root", role: "form", label: "Form" },
+          ],
+          provenance: { kind: "human", origin: "test" },
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    },
+  };
+}
+
+function stylelessTwin() {
+  const twin = uiSceneFixture();
+  delete twin.visual_layer.ui_boxes;
+  return twin;
+}
+
+test("UI skeleton layout is deterministic and pure: same scene -> equal model, scene never mutated", () => {
+  const { layoutUiSkeleton } = loadUi();
+  const fixture = uiSceneFixture();
+  const before = JSON.stringify(fixture);
+  const frozen = deepFreeze(structuredClone(fixture));
+
+  for (const mode of ["skeleton", "styled"]) {
+    const a = layoutUiSkeleton(fixture, mode);
+    const b = layoutUiSkeleton(frozen, mode);
+    assert.equal(JSON.stringify(a), JSON.stringify(b));
+    assert.equal(a.mode, mode);
+    assert.equal(a.sceneId, "scn:ui-fixture");
+  }
+  assert.equal(JSON.stringify(fixture), before); // stored style untouched by either mode
+  assert.ok(Array.isArray(layoutUiSkeleton(fixture).boxes));
+});
+
+test("skeleton mode ignores visual_layer.ui_boxes completely: styled scene == its style-less twin", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+  const styled = layoutUiSkeleton(uiSceneFixture(), "skeleton");
+  const plain = layoutUiSkeleton(stylelessTwin(), "skeleton");
+  assert.equal(JSON.stringify(styled), JSON.stringify(plain));
+  assert.equal(uiSkeletonToSvg(styled), uiSkeletonToSvg(plain));
+  assert.ok(styled.boxes.length > 0);
+  for (const box of styled.boxes) assert.equal(box.styled, false);
+  assert.equal(layoutUiSkeleton(uiSceneFixture()).mode, "skeleton");
+  // unknown mode is defensive: falls back to skeleton-only
+  assert.equal(
+    JSON.stringify(layoutUiSkeleton(uiSceneFixture(), "bogus")),
+    JSON.stringify(styled),
+  );
+});
+
+test("styled mode applies numeric geometry overrides and visual props, with styled flags", () => {
+  const { layoutUiSkeleton } = loadUi();
+  const fixture = uiSceneFixture();
+  const skeleton = layoutUiSkeleton(fixture, "skeleton");
+  const styled = layoutUiSkeleton(fixture, "styled");
+
+  const style = fixture.visual_layer.ui_boxes;
+  const header = styled.boxes.find((b) => b.box_id === "uib:header");
+  assert.ok(header);
+  assert.deepEqual(
+    { x: header.x, y: header.y, w: header.w, h: header.h },
+    { x: style["uib:header"].x, y: style["uib:header"].y, w: style["uib:header"].w, h: style["uib:header"].h },
+  );
+  assert.equal(header.fill, "#ABCDEF");
+  assert.equal(header.stroke, "#123456");
+  assert.equal(header.textColor, "#FFFFFF");
+  assert.equal(header.styled, true);
+  assert.equal(header.label, "Top <nav>");
+  assert.equal(header.parent, "uib:root");
+  assert.equal(header.role, "header");
+  assert.equal(header.surface_id, "uis:home");
+
+  const root = styled.boxes.find((b) => b.box_id === "uib:root");
+  assert.equal(root.fill, "#112233");
+  assert.equal(root.stroke, "#445566");
+  assert.equal(root.textColor, "#FEDCBA");
+  assert.equal(root.styled, true);
+  // geometry of the styled header really differs from skeleton geometry
+  const skHeader = skeleton.boxes.find((b) => b.box_id === "uib:header");
+  assert.notEqual(JSON.stringify([skHeader.x, skHeader.y, skHeader.w, skHeader.h]), JSON.stringify([header.x, header.y, header.w, header.h]));
+  // skeleton geometry and wireframe visuals are untouched by style overrides
+  assert.deepEqual([skHeader.fill, skHeader.stroke, skHeader.textColor], ["#0D1B2E", "#22D3EE", "#E8F1F8"]);
+  // a box with no ui_boxes entry stays unstyled with default visuals
+  const card = styled.boxes.find((b) => b.box_id === "uib:card");
+  assert.equal(card.styled, false);
+  assert.deepEqual([card.fill, card.stroke, card.textColor], [skeleton.boxes.find((b) => b.box_id === "uib:card").fill, skeleton.boxes.find((b) => b.box_id === "uib:card").stroke, skeleton.boxes.find((b) => b.box_id === "uib:card").textColor]);
+  // label is omitted when the box has none
+  assert.ok(!("label" in card));
+});
+
+test("styled mode falls back to skeleton geometry and defaults for missing or invalid style values", () => {
+  const { layoutUiSkeleton } = loadUi();
+  const fixture = uiSceneFixture();
+  const skeleton = layoutUiSkeleton(fixture, "skeleton");
+  const styled = layoutUiSkeleton(fixture, "styled");
+  const skBody = skeleton.boxes.find((b) => b.box_id === "uib:body");
+  const stBody = styled.boxes.find((b) => b.box_id === "uib:body");
+  // x:"bad", y:null, w:-10, h:0 -> every field falls back to skeleton geometry
+  assert.deepEqual(
+    [stBody.x, stBody.y, stBody.w, stBody.h],
+    [skBody.x, skBody.y, skBody.w, skBody.h],
+  );
+  // fill:42, stroke:"  ", textColor:{} -> default visuals
+  assert.deepEqual(
+    [stBody.fill, stBody.stroke, stBody.textColor],
+    [skBody.fill, skBody.stroke, skBody.textColor],
+  );
+  assert.equal(stBody.styled, true); // entry object present, fields fell back
+
+  // non-object / array ui_boxes entries never throw and stay unstyled defaults
+  for (const bad of ["oops", 42, null, [1, 2]]) {
+    const mutated = uiSceneFixture();
+    mutated.visual_layer.ui_boxes["uib:card"] = bad;
+    const model = layoutUiSkeleton(mutated, "styled");
+    const card = model.boxes.find((b) => b.box_id === "uib:card");
+    const skCard = skeleton.boxes.find((b) => b.box_id === "uib:card");
+    assert.deepEqual([card.x, card.y, card.w, card.h], [skCard.x, skCard.y, skCard.w, skCard.h]);
+    assert.deepEqual([card.fill, card.stroke, card.textColor], [skCard.fill, skCard.stroke, skCard.textColor]);
+    assert.equal(card.styled, false);
+  }
+  // numeric non-finite/string/bool fields on an object entry also fall back
+  for (const bad of [{ x: NaN, y: Infinity, w: "10", h: true }, {}]) {
+    const mutated = uiSceneFixture();
+    mutated.visual_layer.ui_boxes["uib:card"] = bad;
+    const model = layoutUiSkeleton(mutated, "styled");
+    const card = model.boxes.find((b) => b.box_id === "uib:card");
+    const skCard = skeleton.boxes.find((b) => b.box_id === "uib:card");
+    assert.deepEqual([card.x, card.y, card.w, card.h], [skCard.x, skCard.y, skCard.w, skCard.h]);
+    assert.deepEqual([card.fill, card.stroke, card.textColor], [skCard.fill, skCard.stroke, skCard.textColor]);
+    assert.equal(card.styled, true);
+  }
+});
+
+test("UI skeleton boxes: root spans surface, children nest inside parents, order is deterministic", () => {
+  const { layoutUiSkeleton } = loadUi();
+  const model = layoutUiSkeleton(uiSceneFixture(), "skeleton");
+  assert.equal(model.surfaces.length, 2);
+  assert.deepEqual(model.surfaces.map((s) => s.surface_id), ["uis:home", "uis:settings"]);
+  assert.equal(model.surfaces[0].title, "Home & <dashboard>");
+  assert.equal(model.boxes.length, 6);
+
+  const byId = new Map(model.boxes.map((b) => [b.box_id, b]));
+  for (const surface of model.surfaces) {
+    const own = model.boxes.filter((b) => b.surface_id === surface.surface_id);
+    assert.ok(own.length > 0);
+    const roots = own.filter((b) => b.parent === null);
+    assert.equal(roots.length, 1);
+    assert.deepEqual(
+      [roots[0].x, roots[0].y, roots[0].w, roots[0].h],
+      [surface.x, surface.y, surface.w, surface.h],
+    );
+  }
+  for (const box of model.boxes) {
+    for (const v of [box.x, box.y, box.w, box.h]) assert.ok(Number.isFinite(v));
+    if (box.parent !== null) {
+      const parent = byId.get(box.parent);
+      assert.ok(parent, `missing parent ${box.parent}`);
+      assert.ok(box.x >= parent.x - 1e-9 && box.y >= parent.y - 1e-9);
+      assert.ok(box.x + box.w <= parent.x + parent.w + 1e-9);
+      assert.ok(box.y + box.h <= parent.y + parent.h + 1e-9);
+    }
+  }
+  // DFS pre-order: root before children, children sorted by box_id
+  assert.deepEqual(model.boxes.filter((b) => b.surface_id === "uis:home").map((b) => b.box_id), [
+    "uib:root",
+    "uib:body",
+    "uib:card",
+    "uib:header",
+  ]);
+
+  // independent of input array order: reversed surfaces and boxes -> identical model
+  const shuffled = uiSceneFixture();
+  shuffled.semantic_layer.ui_surfaces.reverse();
+  for (const s of shuffled.semantic_layer.ui_surfaces) s.boxes.reverse();
+  assert.equal(JSON.stringify(layoutUiSkeleton(shuffled, "skeleton")), JSON.stringify(model));
+});
+
+test("UI skeleton layout is defensive for malformed trees and scenes without surfaces", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+
+  // scene with no ui_surfaces (or a malformed collection) behaves as before: empty model
+  const bare = structuredClone(scene);
+  const empty = layoutUiSkeleton(bare, "skeleton");
+  assert.deepEqual(empty.boxes, []);
+  assert.deepEqual(empty.surfaces, []);
+  assert.equal(uiSkeletonToSvg(empty), uiSkeletonToSvg(structuredClone(empty)));
+  const noField = structuredClone(bare);
+  delete noField.semantic_layer.ui_surfaces;
+  assert.deepEqual(layoutUiSkeleton(noField, "styled").boxes, []);
+  const badField = structuredClone(bare);
+  badField.semantic_layer.ui_surfaces = "nope";
+  assert.deepEqual(layoutUiSkeleton(badField, "skeleton").boxes, []);
+
+  // element scenes still lay out and serialise exactly as before (surfaces ignored there)
+  const withEmptySurfaces = structuredClone(scene);
+  withEmptySurfaces.semantic_layer.ui_surfaces = [];
+  assert.equal(JSON.stringify(layoutScene(scene)), JSON.stringify(layoutScene(withEmptySurfaces)));
+  assert.equal(modelToSvg(layoutScene(scene)), modelToSvg(layoutScene(withEmptySurfaces)));
+
+  // malformed surface: multiple roots, unknown parent, cycle, junk box entries
+  const malformed = structuredClone(uiSceneFixture());
+  malformed.semantic_layer.ui_surfaces = [
+    {
+      surface_id: "uis:broken",
+      title: "Broken",
+      boxes: [
+        { box_id: "uib:a", parent: null, role: "page" },
+        { box_id: "uib:b", parent: null, role: "panel", label: "Second root" },
+        { box_id: "uib:c", parent: "uib:missing", role: "orphan", label: "Orphan" },
+        { box_id: "uib:d", parent: "uib:e", role: "cycle" },
+        { box_id: "uib:e", parent: "uib:d", role: "cycle" },
+        { box_id: "", parent: null, role: "junk" },
+        null,
+        42,
+      ],
+    },
+  ];
+  const broken = layoutUiSkeleton(malformed, "styled");
+  assert.equal(broken.boxes.length, 5);
+  for (const box of broken.boxes) {
+    for (const v of [box.x, box.y, box.w, box.h]) assert.ok(Number.isFinite(v));
+    assert.ok(box.x >= 0 && box.y >= 0);
+    assert.ok(box.x + box.w <= broken.width + 1e-6);
+    assert.ok(box.y + box.h <= broken.height + 1e-6);
+  }
+  assert.equal(JSON.stringify(layoutUiSkeleton(malformed, "styled")), JSON.stringify(broken));
+  assert.ok(uiSkeletonToSvg(broken).endsWith("</svg>"));
+});
+
+test("uiSkeletonToSvg serialises both modes deterministically with roles, groups and escaped text", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+  assert.equal(typeof loadUi().api.layoutUiSkeleton, "function");
+  assert.equal(typeof loadUi().api.uiSkeletonToSvg, "function");
+  assert.equal(typeof loadUi().api.layoutScene, "function");
+  assert.equal(typeof loadUi().api.drawScene, "function");
+  assert.equal(typeof loadUi().api.modelToSvg, "function");
+
+  const fixture = uiSceneFixture();
+  const skModel = layoutUiSkeleton(fixture, "skeleton");
+  const stModel = layoutUiSkeleton(fixture, "styled");
+  const skSvg = uiSkeletonToSvg(skModel);
+  const stSvg = uiSkeletonToSvg(stModel);
+  assert.equal(skSvg, uiSkeletonToSvg(layoutUiSkeleton(fixture, "skeleton")));
+  assert.equal(stSvg, uiSkeletonToSvg(layoutUiSkeleton(structuredClone(fixture), "styled")));
+  assert.notEqual(skSvg, stSvg);
+
+  for (const svg of [skSvg, stSvg]) {
+    assert.ok(svg.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+    assert.ok(svg.includes('xmlns="http://www.w3.org/2000/svg"'));
+    assert.ok(svg.includes(`viewBox="0 0 ${skModel.width} ${skModel.height}"`));
+    // surfaces grouped with id/title, boxes carry role/parent attributes
+    assert.ok(svg.includes('class="ui-surface" data-surface-id="uis:home"'));
+    assert.ok(svg.includes('class="ui-surface" data-surface-id="uis:settings"'));
+    assert.ok(svg.includes("Home &amp; &lt;dashboard&gt;"));
+    assert.ok(!svg.includes("<dashboard>"));
+    assert.ok(svg.includes('data-role="header"'));
+    assert.ok(svg.includes('data-box-id="uib:header"'));
+    assert.ok(svg.includes('data-parent="uib:root"'));
+    assert.ok(svg.includes("Top &lt;nav&gt;"));
+    assert.ok(svg.includes('data-styled="false"'));
+  }
+  // styled SVG carries the style overrides; skeleton SVG carries defaults only
+  assert.ok(stSvg.includes('data-styled="true"'));
+  assert.ok(stSvg.includes('fill="#ABCDEF"'));
+  assert.ok(stSvg.includes('stroke="#123456"'));
+  assert.ok(stSvg.includes('fill="#FFFFFF"'));
+  assert.ok(!skSvg.includes("#ABCDEF"));
+  assert.ok(!skSvg.includes("#123456"));
+
+  // invalid model is a typed error, not a crash
+  assert.throws(() => uiSkeletonToSvg(null), TypeError);
+  assert.throws(() => uiSkeletonToSvg({}), TypeError);
+});
+
+/* ------------------------------------------------------------------------ */
 /* Interaction model (renderer/interact.js) — pure, DOM-free                 */
 /* ------------------------------------------------------------------------ */
 

@@ -24,6 +24,24 @@ there).
     (and options) always produces byte-identical bytes; mirrors `drawScene`
     (grid, tones, dashed drafts, pending-gate dash, mono key chips) and
     XML-escapes hostile titles.
+  - `layoutUiSkeleton(scene, mode) -> UiSkeletonModel` (0.7.0 UI skeleton) —
+    PURE, deterministic layout of `semantic_layer.ui_surfaces` boxes: each box
+    carries `box_id`, `surface_id`, `parent`, `role`, optional `label`,
+    geometry `x/y/w/h`, `styled` flag and resolved `fill`/`stroke`/`textColor`;
+    surfaces sorted by id/title, one root spanning its surface slot, children
+    nested recursively in sorted (`box_id`) grids (DFS pre-order boxes).
+    Modes: `"skeleton"` (default; ignores `visual_layer.ui_boxes` completely,
+    wireframe defaults, every box `styled: false`) and `"styled"` (reads the
+    renderer-owned opaque `ui_boxes[box_id]`: optional finite numeric `x,y,w,h`
+    overrides with `w,h > 0` plus `fill`/`stroke`/`textColor`; missing or
+    non-conforming values fall back to skeleton geometry/defaults without
+    throwing). The scene and its stored style map are never mutated by either
+    mode; unknown modes fall back to skeleton-only.
+  - `uiSkeletonToSvg(model) -> string` — PURE serialisation of a UI skeleton
+    model (both modes) to a deterministic standalone SVG: surfaces emitted as
+    `<g class="ui-surface">` groups with their box `<g class="ui-box">`
+    children (role/parent/styled data attributes), rect + label text, XML-
+    escaped titles/labels/attributes, no DOM.
 - `interact.js` — the PURE interaction model (browser global
   `FathomInteract` + Node `require`, dual-loadable like `render.js`). No DOM,
   no events, no timers — every function is pure and immutable, so canvas
@@ -52,8 +70,10 @@ there).
     keeps the history free of empty entries.
 - `test/render.test.mjs` — boundary contract + interaction model tests
   (node:test, DOM-free): determinism/purity of `layoutScene`, RenderModel
-  renderer-agnosticism, tone mapping, geometry sanity, plus pins for the
-  interaction model — pan/zoom math and clamping, the zoom-to-cursor
+  renderer-agnosticism, tone mapping, geometry sanity, UI skeleton layout/SVG
+  (determinism/purity, skeleton vs styled modes, style overrides and fallback,
+  tree nesting/order, malformed-tree defensiveness, escaping), plus pins for
+  the interaction model — pan/zoom math and clamping, the zoom-to-cursor
   invariant, hit-testing topmost/containers, selection add/remove/clear,
   filter, layer toggle, history undo/redo (including gesture commits and the
   cap), purity under frozen inputs, and SVG export determinism.
@@ -131,6 +151,37 @@ anchor whenever the clamp does not bind.
 Any renderer consumes a RenderModel; two renderers over the same model see
 the same node/edge sets (pinned by the test suite). The scene JSON stays the
 only core↔renderer coupling point (v0.13 invariant).
+
+## UI skeleton render model (0.7.0 UI surfaces)
+
+The additive UI-skeleton pipeline sits beside the element pipeline and never
+alters `layoutScene`/`drawScene`/`modelToSvg` for element scenes:
+
+```js
+// layoutUiSkeleton(scene, "skeleton" | "styled")
+{
+  sceneId, mode: "skeleton" | "styled",
+  width: 1200, height: 800,
+  surfaces: [{ surface_id, title, x, y, w, h }],     // sorted by id/title
+  boxes: [{                                        // DFS pre-order per surface
+    box_id, surface_id, parent, role, label?,      // label omitted when absent
+    x, y, w, h,
+    styled,                                        // true only in styled mode with a ui_boxes object entry
+    fill, stroke, textColor, depth                 // resolved visuals (wireframe defaults + valid overrides)
+  }]
+}
+```
+
+- `skeleton` mode ignores `visual_layer.ui_boxes` entirely; a styled scene
+  yields the exact same skeleton model/SVG as its style-less twin.
+- `styled` mode interprets only the renderer-owned opaque `ui_boxes[box_id]`
+  fields it knows (`x`, `y`, `w`, `h` finite numeric; `w`/`h` > 0; `fill`,
+  `stroke`, `textColor` non-empty strings ≤ 64 chars). Missing or invalid
+  values fall back to skeleton geometry/defaults and never throw; the stored
+  style map is never modified (toggling view mode never writes the scene).
+- Malformed inputs (non-array `ui_surfaces`, junk box entries, multiple roots,
+  unknown parents, cycles) are handled defensively and deterministically; a
+  scene without surfaces produces an empty model (`boxes: []`, `surfaces: []`).
 
 ## Commands (from the repo root)
 
