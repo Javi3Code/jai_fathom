@@ -114,8 +114,8 @@ tests and design records can cite the iteration that introduced a change.
   `odd/tasks/fathom-ui-skeleton.md` S5 / T3;
   `core/schema/scene.schema.json`, `core/src/types.ts`, `core/src/schema.ts`,
   `core/src/upgrade.ts`, `core/src/scene.ts`, `core/src/proposals.ts`,
-  `core/src/index.ts`, `core/mcp/server.ts`, `core/agent-card.json`,
-  `core/README.md`, `README.md`, `.agents/skills/fathom-core/SKILL.md`): adds the
+  `core/src/index.ts`, `core/mcp/server.ts`, `core/mcp/server.test.ts`,
+  `core/agent-card.json`, `core/README.md`, `README.md`): adds the
   governed `semantic_layer.ui_surfaces[]` collection (surfaces of strictly
   parented, acyclic boxes: `box_id`/`parent`/`role`/`label` — target-agnostic,
   **no breakpoints**, no geometry) and the additive optional opaque
@@ -128,10 +128,13 @@ tests and design records can cite the iteration that introduced a change.
   surfaces stamp a proposal `provenance_trace`; no new `cmd:` kind). Typed
   errors `ui_root_violation`, `ui_unknown_parent`, `ui_parent_cycle` plus the
   reused `duplicate_id`/`dangling_reference`/`invalid_payload`/`invalid_input`/
-  `unknown_target`/`target_mismatch`. Zod payload mirror in
-  `validatePayloadForKind`; contract tests in
-  `core/test/contract/v037-ui-skeleton.test.ts` and the round-trip UI surface
-  case; docs record invariants INV-18…INV-23.
+  `unknown_target`/`target_mismatch`. MCP mirrors: strict zod payload schemas in
+  `validatePayloadForKind` (payload, surface, box and nested `provenance` are
+  strict) and the unchanged frozen 41-tool surface (`change_kind` enum widens
+  only). Docs: `core/README.md` (Scene contract v0.7 and invariants
+  INV-18…INV-23), root `README.md` and the `core/agent-card.json` descriptions.
+  Contract tests in `core/test/contract/v037-ui-skeleton.test.ts` and the
+  round-trip UI surface case in `core/test/contract/roundtrip.test.ts`.
 
 ### Changed
 

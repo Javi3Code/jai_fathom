@@ -78,6 +78,11 @@ is optional, renderer-owned and lives in the visual layer (INV-14 intact).
   parent chain is acyclic and never self-parenting (else `ui_parent_cycle`); box ids
   are unique across the scene (two surfaces sharing a `box_id` is `duplicate_id`,
   checked before the tree rules) and surface ids unique per scene (else `duplicate_id`).
+  At propose time the same scene-wide box ownership is enforced after the tree
+  checks (`ui_surface_add` / `ui_surface_replace` reject a payload `box_id` owned
+  by a DIFFERENT surface with `duplicate_id`, leaving scene and proposals
+  unchanged; replacing a surface may reuse its own box ids); the write gate /
+  decision-time `assertSceneIntegrity` stays the backstop.
 - **Optional style `visual_layer.ui_boxes`** (additive optional property, no extra
   bump): map `ui_box_id → object` where every value is a **bare opaque object** —
   the core transports it literally and never interprets its shape (same rule as
@@ -117,9 +122,13 @@ is optional, renderer-owned and lives in the visual layer (INV-14 intact).
   `_scene_validate` shape are unchanged). The zod payload mirror lives in
   `validatePayloadForKind` (`core/mcp/server.ts`); the domain
   (`core/src/proposals.ts`) remains the authority for shape, grammar, existence and
-  tree rules. The zod mirror is **strict**: an extra unknown field inside a payload —
-  including inside the nested `ui_surface.provenance` object — is `invalid_payload` at
-  the boundary (never silently stripped, never `-32602`). Invariants INV-18…INV-23 are
+  tree rules. The zod payload mirrors are **strict at every level** — the payload
+  envelope (`ui_surface_add` / `ui_surface_replace` / `ui_surface_discard` /
+  `ui_style_set`), the `ui_surface` object, each `ui_box` object and the nested
+  `ui_surface.provenance` object: an extra unknown field at any of those levels is
+  `invalid_payload` at the boundary (never silently stripped, never `-32602`),
+  while `provenance_trace` and the `style` entry values stay opaque
+  (`z.unknown()`) for the domain/schema to own. Invariants INV-18…INV-23 are
   documented below in «Scene contract v0.7».
 
 ## What's new in 0.9
@@ -1463,7 +1472,10 @@ content; rejected leaves content untouched and records the decision):
 skeleton-only; `ui_surface` records are never modified). The proposal `target` is the
 `surface_id`; payload `surface_id`/tree rules use `target_mismatch`,
 `duplicate_id`, `unknown_target`, `ui_root_violation`, `ui_unknown_parent`,
-`ui_parent_cycle`, `invalid_payload`, `invalid_input`. Applied surfaces receive
+`ui_parent_cycle`, `invalid_payload`, `invalid_input`. Propose-time precedence:
+payload shape → existence/target → tree checks → scene-wide `box_id` ownership
+(`duplicate_id` when a payload box id is owned by another surface; replacing a
+surface may reuse its own box ids). Applied surfaces receive
 `provenance_trace` `{ source_kind: "proposal", source_id: "prp:..." }`; no new
 `cmd:` command kind is recorded in iteration 1.
 
@@ -2254,9 +2266,10 @@ time: `create`/`modify`/`connect`/`discard` are applied on acceptance; `relate`/
 scene-pure on acceptance and recorded in the command log; the 0.7.0 UI skeleton kinds
 `ui_surface_add` (`{ surface }`), `ui_surface_replace` (`{ surface_id, surface }`),
 `ui_surface_discard` (`{ surface_id }`) and `ui_style_set` (`{ surface_id, style }`) are
-validated by the zod mirror in `validatePayloadForKind` (strict — an extra field in the
-payload, including inside `ui_surface.provenance`, is `invalid_payload`) plus the domain
-tree/existence rules, applied scene-pure on acceptance and record **no** new command-log
+validated by the zod mirror in `validatePayloadForKind` (strict at the payload,
+`ui_surface`, box and nested `ui_surface.provenance` levels — an unknown field at
+any of them is `invalid_payload`) plus the domain
+tree/existence/scene-wide-box-ownership rules, applied scene-pure on acceptance and record **no** new command-log
 kind;
 `integrate`/`derive_space`/`discard_branch` are board-level — `_proposal_decide` with
 `accepted`/`modified` returns `board_level_apply_required` (apply through
