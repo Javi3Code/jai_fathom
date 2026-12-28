@@ -143,7 +143,7 @@
     filterInput.disabled = !enabled;
     btnSemantic.disabled = !enabled;
     // The UI view toggle only applies to scenes with ui_surfaces.
-    btnUiMode.disabled = !enabled || !UI.hasUiSurfaces(uiScene);
+    btnUiMode.disabled = !enabled || !UI.uiViewControls(uiScene, uiViewMode).enabled;
     btnZoomIn.disabled = !enabled;
     btnZoomOut.disabled = !enabled;
     btnFit.disabled = !enabled;
@@ -814,11 +814,13 @@
 
   function renderButtons() {
     btnSemantic.setAttribute("aria-pressed", state().showSemantic ? "true" : "false");
-    // The UI skeleton view toggle: only for scenes with surfaces; text and
-    // aria-pressed reflect the view mode only (never scene state).
-    btnUiMode.disabled = !model || !uiSkeletonActive();
-    btnUiMode.setAttribute("aria-pressed", uiViewMode === UI.MODE_STYLED ? "true" : "false");
-    btnUiMode.textContent = "Vista UI: " + UI.uiViewModeLabel(uiViewMode);
+    // The UI skeleton view toggle: only for scenes with surfaces; disabled,
+    // aria-pressed and label come from the pure view-controls helper (view
+    // mode only, never scene state).
+    var viewControls = UI.uiViewControls(uiScene, uiViewMode);
+    btnUiMode.disabled = !model || !viewControls.enabled;
+    btnUiMode.setAttribute("aria-pressed", viewControls.pressed);
+    btnUiMode.textContent = viewControls.label;
     var enabled = !!model;
     btnUndo.disabled = !enabled || !I.canUndo(history);
     btnRedo.disabled = !enabled || !I.canRedo(history);
@@ -1006,13 +1008,10 @@
   // visual_layer.ui_boxes styles are never written, so toggling back restores
   // the exact styled render.
   btnUiMode.addEventListener("click", function () {
-    if (!model || !uiSkeletonActive()) return;
+    if (!model || !UI.uiViewControls(uiScene, uiViewMode).enabled) return;
     uiViewMode = UI.toggleUiViewMode(uiViewMode);
     sync();
-    setStatus("Vista UI: " + UI.uiViewModeLabel(uiViewMode) +
-      (uiViewMode === UI.MODE_STYLED
-        ? " — usa visual_layer.ui_boxes (solo lectura; los estilos guardados no se tocan)."
-        : " — esqueleto sin estilos (ignora visual_layer.ui_boxes)."));
+    setStatus(UI.uiViewControls(uiScene, uiViewMode).status);
   });
 
   btnZoomIn.addEventListener("click", function () {

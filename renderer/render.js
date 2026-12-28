@@ -633,10 +633,124 @@ function isPositiveNumber(value) {
   return isFiniteNumber(value) && value > 0;
 }
 
+/** CSS Color 4 named colors + `transparent` (lowercase), accepted as paint tokens. */
+const CSS_NAMED_COLORS = new Set([
+  "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige",
+  "bisque", "black", "blanchedalmond", "blue", "blueviolet", "brown",
+  "burlywood", "cadetblue", "chartreuse", "chocolate", "coral",
+  "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue", "darkcyan",
+  "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki",
+  "darkmagenta", "darkolivegreen", "darkorange", "darkorchid", "darkred",
+  "darksalmon", "darkseagreen", "darkslateblue", "darkslategray",
+  "darkslategrey", "darkturquoise", "darkviolet", "deeppink", "deepskyblue",
+  "dimgray", "dimgrey", "dodgerblue", "firebrick", "floralwhite",
+  "forestgreen", "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod",
+  "gray", "green", "greenyellow", "grey", "honeydew", "hotpink",
+  "indianred", "indigo", "ivory", "khaki", "lavender", "lavenderblush",
+  "lawngreen", "lemonchiffon", "lightblue", "lightcoral", "lightcyan",
+  "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey",
+  "lightpink", "lightsalmon", "lightseagreen", "lightskyblue",
+  "lightslategray", "lightslategrey", "lightsteelblue", "lightyellow", "lime",
+  "limegreen", "linen", "magenta", "maroon", "mediumaquamarine",
+  "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen",
+  "mediumslateblue", "mediumspringgreen", "mediumturquoise",
+  "mediumvioletred", "midnightblue", "mintcream", "mistyrose", "moccasin",
+  "navajowhite", "navy", "oldlace", "olive", "olivedrab", "orange",
+  "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise",
+  "palevioletred", "papayawhip", "peachpuff", "peru", "pink", "plum",
+  "powderblue", "purple", "rebeccapurple", "red", "rosybrown", "royalblue",
+  "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell", "sienna",
+  "silver", "skyblue", "slateblue", "slategray", "slategrey", "snow",
+  "springgreen", "steelblue", "tan", "teal", "thistle", "tomato",
+  "transparent", "turquoise", "violet", "wheat", "white", "whitesmoke",
+  "yellow", "yellowgreen",
+]);
+
+const CSS_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function parseCssNumber(token) {
+  if (!CSS_NUMBER_RE.test(token)) return null;
+  const number = Number(token);
+  return Number.isFinite(number) ? number : null;
+}
+
+function isRgbComponent(token) {
+  if (token.endsWith("%")) {
+    const number = parseCssNumber(token.slice(0, -1));
+    return number !== null && number >= 0 && number <= 100;
+  }
+  const number = parseCssNumber(token);
+  return number !== null && number >= 0 && number <= 255;
+}
+
+function isAlphaComponent(token) {
+  if (token.endsWith("%")) {
+    const number = parseCssNumber(token.slice(0, -1));
+    return number !== null && number >= 0 && number <= 100;
+  }
+  const number = parseCssNumber(token);
+  return number !== null && number >= 0 && number <= 1;
+}
+
+function isHueComponent(token) {
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:deg|rad|grad|turn)?$/i.exec(token);
+  return match !== null && Number.isFinite(Number(match[1]));
+}
+
+function isPercentComponent(token) {
+  if (!token.endsWith("%")) return false;
+  const number = parseCssNumber(token.slice(0, -1));
+  return number !== null && number >= 0 && number <= 100;
+}
+
+/** Split CSS function arguments into 3 color components + optional alpha. */
+function splitColorArgs(args) {
+  const text = args.trim();
+  if (text.length === 0) return null;
+  if (text.includes(",")) {
+    if (text.includes("/")) return null;
+    const parts = text.split(",").map((part) => part.trim());
+    if (parts.some((part) => part.length === 0 || /\s/.test(part))) return null;
+    if (parts.length !== 3 && parts.length !== 4) return null;
+    return { components: parts.slice(0, 3), alpha: parts.length === 4 ? parts[3] : null };
+  }
+  const slashParts = text.split("/");
+  if (slashParts.length > 2) return null;
+  const components = slashParts[0].trim().split(/\s+/).filter(Boolean);
+  if (components.length !== 3) return null;
+  if (slashParts.length === 1) return { components, alpha: null };
+  const alpha = slashParts[1].trim();
+  if (alpha.length === 0 || /\s/.test(alpha)) return null;
+  return { components, alpha };
+}
+
+function isValidRgbArgs(args) {
+  const parsed = splitColorArgs(args);
+  if (!parsed || !parsed.components.every(isRgbComponent)) return false;
+  return parsed.alpha === null || isAlphaComponent(parsed.alpha);
+}
+
+function isValidHslArgs(args) {
+  const parsed = splitColorArgs(args);
+  if (!parsed) return false;
+  if (!isHueComponent(parsed.components[0])) return false;
+  if (!isPercentComponent(parsed.components[1]) || !isPercentComponent(parsed.components[2])) return false;
+  return parsed.alpha === null || isAlphaComponent(parsed.alpha);
+}
+
+/** Real CSS color grammar accepted as renderer paint values (≤ 64 chars). */
 function isUsableColor(value) {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
-  return trimmed.length > 0 && trimmed.length <= 64;
+  if (trimmed.length === 0 || trimmed.length > 64) return false;
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return true;
+  if (CSS_NAMED_COLORS.has(trimmed.toLowerCase())) return true;
+  const fn = /^(rgb|rgba|hsl|hsla)\(([^()]*)\)$/i.exec(trimmed);
+  if (!fn) return false;
+  const name = fn[1].toLowerCase();
+  return name === "rgb" || name === "rgba"
+    ? isValidRgbArgs(fn[2])
+    : isValidHslArgs(fn[2]);
 }
 
 /** Deterministic grid split of a rect into `count` cells (deterministic order). */
@@ -732,8 +846,11 @@ function collectReachable(rootIds, childrenByParent) {
  *     every box carries `styled: false`.
  *   - "styled": reads the renderer-owned opaque `ui_boxes[box_id]` object —
  *     optional finite numeric `x,y,w,h` overrides (w,h must be > 0) and
- *     visual props (`fill`, `stroke`, `textColor`); missing or non-conforming
- *     values fall back to the skeleton geometry/defaults, never throw.
+ *     visual props (`fill`, `stroke`, `textColor`) validated against real
+ *     CSS color grammar (hex `#rgb`/`#rrggbb`/`#rrggbbaa`, `rgb()`/`rgba()`,
+ *     `hsl()`/`hsla()`, standard CSS named colors); missing or non-conforming
+ *     values fall back to the skeleton geometry/defaults in both model and
+ *     SVG, never throw.
  *
  * Deterministic tree layout: surfaces are sorted by id/title, each surface's
  * root box spans the surface slot, and children are laid out as sorted

@@ -8,13 +8,14 @@
  * stored visual_layer.ui_boxes style map — toggling back and forth preserves
  * the stored styles, because the scene is only ever read.
  *
- * Dual-loadable classic script (the renderer/render.js pattern): no ES module
- * syntax, so index.html can load it with a plain <script> tag (the bridge
- * serves it read-only), and Node tests import it as a side-effect module and
- * read globalThis.FathomUiView. No DOM, no timers, no randomness.
+ * Classic browser script exposing the global `FathomUiView`: no CommonJS or
+ * ES module export syntax, so index.html can load it with a plain <script>
+ * tag (the bridge serves it read-only); Node tests execute the same classic
+ * script with a side-effect import and read globalThis.FathomUiView. No DOM,
+ * no timers, no randomness.
  *
- *   var UI = window.FathomUiView;                      // browser
- *   await import("./ui-view.mjs"); UI = globalThis.FathomUiView;  // Node
+ *   var UI = window.FathomUiView;                                  // browser
+ *   await import("./ui-view.mjs"); var UI = globalThis.FathomUiView; // Node
  */
 (function () {
   "use strict";
@@ -82,6 +83,29 @@
     return normalizeUiViewMode(mode) === MODE_STYLED ? "Estilo" : "Esqueleto";
   }
 
+  /**
+   * uiViewControls — PURE: the user-facing state of the toolbar view-mode
+   * control for a scene in a view mode. `enabled` is true only for scenes
+   * with ui_surfaces; `label` is the button text; `pressed` is the
+   * aria-pressed string; `status` is the toggle status line. The scene is
+   * only read — never mutated.
+   */
+  function uiViewControls(scene, mode) {
+    var resolved = normalizeUiViewMode(mode);
+    var name = uiViewModeLabel(resolved);
+    var styled = resolved === MODE_STYLED;
+    return {
+      enabled: hasUiSurfaces(scene),
+      mode: resolved,
+      label: "Vista UI: " + name,
+      pressed: styled ? "true" : "false",
+      status: "Vista UI: " + name +
+        (styled
+          ? " — usa visual_layer.ui_boxes (solo lectura; los estilos guardados no se tocan)."
+          : " — esqueleto sin estilos (ignora visual_layer.ui_boxes)."),
+    };
+  }
+
   var api = {
     MODE_SKELETON: MODE_SKELETON,
     MODE_STYLED: MODE_STYLED,
@@ -91,11 +115,8 @@
     toggleUiViewMode: toggleUiViewMode,
     uiSkeletonView: uiSkeletonView,
     uiViewModeLabel: uiViewModeLabel,
+    uiViewControls: uiViewControls,
   };
 
-  if (typeof module !== "undefined" && typeof module.exports !== "undefined") {
-    module.exports = api;
-  } else {
-    globalThis.FathomUiView = api;
-  }
+  globalThis.FathomUiView = api;
 })();

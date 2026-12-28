@@ -912,9 +912,9 @@ const STATIC_FILES = new Map([
   ["/index.html", { file: join(WORKSPACE_DIR, "index.html"), type: "text/html; charset=utf-8" }],
   ["/app.js", { file: join(WORKSPACE_DIR, "app.js"), type: "text/javascript; charset=utf-8" }],
   // The pure UI skeleton view-state helper (odd/tasks/fathom-ui-skeleton-view.md
-  // T2): a dual-loadable classic script, served read-only like the renderer
-  // scripts so the viewer's skeleton-only <-> styled toggle stays testable
-  // without a browser.
+  // T2): a classic browser script exposing globalThis.FathomUiView (no CommonJS
+  // or ES module export branch), served read-only like the renderer scripts so
+  // the viewer's skeleton-only <-> styled toggle stays testable without a browser.
   [
     "/ui-view.mjs",
     { file: join(WORKSPACE_DIR, "ui-view.mjs"), type: "text/javascript; charset=utf-8" },

@@ -305,6 +305,124 @@ test("styled mode falls back to skeleton geometry and defaults for missing or in
   }
 });
 
+test("styled mode accepts valid CSS color tokens in both model and SVG", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+  const validTokens = [
+    // hex variants
+    "#abc",
+    "#A1B2C3",
+    "#11223344",
+    // rgb / rgba
+    "rgb(10, 20, 30)",
+    "rgba(10, 20, 30, 0.5)",
+    "rgb(10 20 30 / 50%)",
+    "rgba(100%, 0%, 0%, 1)",
+    // hsl / hsla
+    "hsl(120, 100%, 50%)",
+    "hsla(120, 100%, 50%, 0.3)",
+    "hsl(120deg 100% 50% / 0.3)",
+    // standard CSS named colors (case-insensitive)
+    "red",
+    "rebeccapurple",
+    "CornflowerBlue",
+    "transparent",
+  ];
+  for (const token of validTokens) {
+    const fixture = uiSceneFixture();
+    fixture.visual_layer.ui_boxes["uib:header"] = {
+      fill: token,
+      stroke: token,
+      textColor: token,
+    };
+    const model = layoutUiSkeleton(fixture, "styled");
+    const header = model.boxes.find((b) => b.box_id === "uib:header");
+    assert.deepEqual(
+      [header.fill, header.stroke, header.textColor],
+      [token, token, token],
+      `valid token ${JSON.stringify(token)} should be accepted in the model`,
+    );
+    const svg = uiSkeletonToSvg(model);
+    assert.ok(
+      svg.includes(`fill="${token}"`),
+      `valid token ${JSON.stringify(token)} should reach the SVG fill`,
+    );
+    assert.ok(
+      svg.includes(`stroke="${token}"`),
+      `valid token ${JSON.stringify(token)} should reach the SVG stroke`,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${token}">Top &lt;nav&gt;`),
+      `valid token ${JSON.stringify(token)} should reach the SVG label text fill`,
+    );
+  }
+});
+
+test("styled mode rejects malformed paint tokens and falls back to skeleton defaults in model and SVG", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+  const skeleton = layoutUiSkeleton(uiSceneFixture(), "skeleton");
+  const skHeader = skeleton.boxes.find((b) => b.box_id === "uib:header");
+  const defaults = [skHeader.fill, skHeader.stroke, skHeader.textColor];
+  assert.deepEqual(defaults, ["#0D1B2E", "#22D3EE", "#E8F1F8"]);
+
+  const invalidTokens = [
+    "none",
+    "#zzz",
+    "#12",
+    "#12345",
+    "redd",
+    "rebbecapurple",
+    "",
+    "   ",
+    "#".repeat(65),
+    "rgb(foo, bar, baz)",
+    "rgb(10, 20)",
+    "rgb(999, 0, 0)",
+    "hsl(120, 50, 50%)",
+    "url(#x)",
+    "javascript:alert(1)",
+  ];
+  for (const token of invalidTokens) {
+    const fixture = uiSceneFixture();
+    fixture.visual_layer.ui_boxes["uib:header"] = {
+      fill: token,
+      stroke: token,
+      textColor: token,
+    };
+    const model = layoutUiSkeleton(fixture, "styled");
+    const header = model.boxes.find((b) => b.box_id === "uib:header");
+    assert.deepEqual(
+      [header.fill, header.stroke, header.textColor],
+      defaults,
+      `invalid token ${JSON.stringify(token)} must fall back to skeleton defaults`,
+    );
+    const svg = uiSkeletonToSvg(model);
+    assert.ok(
+      svg.includes(`fill="${defaults[0]}" stroke="${defaults[1]}"`),
+      `invalid token ${JSON.stringify(token)} must fall back in the SVG rect`,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${defaults[2]}">Top &lt;nav&gt;`),
+      `invalid token ${JSON.stringify(token)} must fall back for label text (never invisible)`,
+    );
+  }
+
+  // an explicit invalid textColor falls back to the same default used when textColor is absent
+  const withInvalidText = uiSceneFixture();
+  withInvalidText.visual_layer.ui_boxes["uib:header"] = {
+    fill: "#ABCDEF",
+    stroke: "#123456",
+    textColor: "notacolor",
+  };
+  const absentText = uiSceneFixture();
+  absentText.visual_layer.ui_boxes["uib:header"] = { fill: "#ABCDEF", stroke: "#123456" };
+  const invalidBox = layoutUiSkeleton(withInvalidText, "styled").boxes.find((b) => b.box_id === "uib:header");
+  const absentBox = layoutUiSkeleton(absentText, "styled").boxes.find((b) => b.box_id === "uib:header");
+  assert.equal(invalidBox.fill, "#ABCDEF");
+  assert.equal(invalidBox.stroke, "#123456");
+  assert.equal(invalidBox.textColor, defaults[2]);
+  assert.equal(invalidBox.textColor, absentBox.textColor);
+});
+
 test("UI skeleton boxes: root spans surface, children nest inside parents, order is deterministic", () => {
   const { layoutUiSkeleton } = loadUi();
   const model = layoutUiSkeleton(uiSceneFixture(), "skeleton");

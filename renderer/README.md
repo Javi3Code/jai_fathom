@@ -33,10 +33,14 @@ there).
     Modes: `"skeleton"` (default; ignores `visual_layer.ui_boxes` completely,
     wireframe defaults, every box `styled: false`) and `"styled"` (reads the
     renderer-owned opaque `ui_boxes[box_id]`: optional finite numeric `x,y,w,h`
-    overrides with `w,h > 0` plus `fill`/`stroke`/`textColor`; missing or
-    non-conforming values fall back to skeleton geometry/defaults without
-    throwing). The scene and its stored style map are never mutated by either
-    mode; unknown modes fall back to skeleton-only.
+    overrides with `w,h > 0` plus `fill`/`stroke`/`textColor` validated as
+    real CSS colors: hex `#rgb`/`#rrggbb`/`#rrggbbaa`, `rgb()`/`rgba()` and
+    `hsl()`/`hsla()` with syntactically valid numeric args, or a standard CSS
+    named color (case-insensitive, CSS Color 4 table + `transparent`); missing
+    or non-conforming values (`none`, misspelled hex/names, empty/overlong or
+    arbitrary strings) fall back to skeleton geometry/defaults in both the
+    model and the SVG without throwing). The scene and its stored style map
+    are never mutated by either mode; unknown modes fall back to skeleton-only.
   - `uiSkeletonToSvg(model) -> string` — PURE serialisation of a UI skeleton
     model (both modes) to a deterministic standalone SVG: surfaces emitted as
     `<g class="ui-surface">` groups with their box `<g class="ui-box">`
@@ -176,9 +180,14 @@ alters `layoutScene`/`drawScene`/`modelToSvg` for element scenes:
   yields the exact same skeleton model/SVG as its style-less twin.
 - `styled` mode interprets only the renderer-owned opaque `ui_boxes[box_id]`
   fields it knows (`x`, `y`, `w`, `h` finite numeric; `w`/`h` > 0; `fill`,
-  `stroke`, `textColor` non-empty strings ≤ 64 chars). Missing or invalid
-  values fall back to skeleton geometry/defaults and never throw; the stored
-  style map is never modified (toggling view mode never writes the scene).
+  `stroke`, `textColor` real CSS color tokens ≤ 64 chars — hex
+  `#rgb`/`#rrggbb`/`#rrggbbaa`, `rgb()`/`rgba()`, `hsl()`/`hsla()` with valid
+  numeric args, or a standard CSS named color). Missing or invalid values
+  (`none`, `#zzz`, misspelled names, empty/overlong, arbitrary strings) fall
+  back to skeleton geometry/defaults in the model and the SVG and never
+  throw; an invalid `textColor` falls back to the default text color, never
+  leaving text invisible. The stored style map is never modified (toggling
+  view mode never writes the scene).
 - Malformed inputs (non-array `ui_surfaces`, junk box entries, multiple roots,
   unknown parents, cycles) are handled defensively and deterministically; a
   scene without surfaces produces an empty model (`boxes: []`, `surfaces: []`).
