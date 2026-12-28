@@ -158,7 +158,7 @@ describe("consolidate: accepted human decision (INV-04/07/12)", () => {
     expect(consolidated.semantic_type).toBe("concept");
     expect(consolidated.derives_from).toEqual(["xspace:child/B1"]);
     expect(consolidated.provenance).toEqual({ kind: "agent", origin: "agent:harness" });
-    expect(parent.schema_version).toBe("0.6.0");
+    expect(parent.schema_version).toBe("0.7.0");
     expect(validateScene(parent).valid).toBe(true);
     // The returned parentScene equals the stored one.
     expect(result.parentScene).toEqual(parent);

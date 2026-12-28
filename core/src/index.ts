@@ -250,7 +250,7 @@ export {
 // Scene store (atomic + locked, INV-13; reads upgrade stored 0.1.0/0.2.0/0.3.0 scenes)
 export { sceneFilePath, saveScene, getScene, updateScene } from "./store.js";
 
-// Scene contract upgrade (0.1.0/0.2.0/0.3.0/0.4.0/0.5.0 -> 0.6.0) and board
+// Scene contract upgrade (0.1.0-0.6.0 -> 0.7.0) and board
 // contract upgrade (stored 0.2.0 boards -> 0.3.0)
 export { upgradeScene, upgradeBoard } from "./upgrade.js";
 
@@ -614,6 +614,8 @@ export {
   VERSION_ID_PATTERN,
   RELATION_TYPE_PATTERN,
   RELATION_ID_PATTERN,
+  UI_SURFACE_ID_PATTERN,
+  UI_BOX_ID_PATTERN,
   CRYSTALLIZATION_STATES,
   DELEGATION_LINK_ID_PATTERN,
   HANDOFF_ID_PATTERN,
@@ -645,6 +647,8 @@ export {
   type LegacyScene030,
   type LegacyScene040,
   type LegacyScene050,
+  type LegacyScene060,
+  type LegacySemanticLayerWithRelations,
   type LegacySemanticLayer,
   type Relation,
   type CrystallizationState,
@@ -689,6 +693,8 @@ export {
   type ContextComment,
   type HumanDecision,
   type SemanticLayer,
+  type UiSurface,
+  type UiBox,
   type SemanticElement,
   type SemanticCategory,
   type SemanticElementBase,
@@ -726,4 +732,8 @@ export {
   type ProposalPayloadDiscardBranch,
   type ProposalPayloadRelate,
   type ProposalPayloadUnrelate,
+  type ProposalPayloadUiSurfaceAdd,
+  type ProposalPayloadUiSurfaceReplace,
+  type ProposalPayloadUiSurfaceDiscard,
+  type ProposalPayloadUiStyleSet,
 } from "./types.js";

@@ -30,6 +30,7 @@ import type {
   SemanticCategory,
   SemanticElement,
   SemanticLayer,
+  UiSurface,
   VisualInput,
 } from "./types.js";
 import { SEMANTIC_CATEGORIES, SPACE_ID_PATTERN, VISUAL_SHAPES } from "./types.js";
@@ -212,6 +213,35 @@ export function assertSceneIntegrity(scene: Scene): void {
     }
   }
 
+  // 0.7.0 (ADR 0016 / spec §4.1): UI surface integrity — what JSON Schema
+  // cannot express: unique surface_id in the scene, unique box_id per
+  // surface, exactly one root, parent resolution inside the surface and
+  // acyclicity; plus every visual_layer.ui_boxes key resolving to an existing
+  // box of some surface.
+  const seenSurfaceIds = new Set<string>();
+  const allBoxIds = new Set<string>();
+  for (const surface of scene.semantic_layer.ui_surfaces ?? []) {
+    if (seenSurfaceIds.has(surface.surface_id)) {
+      throw new FathomIntegrityError(
+        `duplicate UI surface_id '${surface.surface_id}' in scene`,
+        "duplicate_id",
+      );
+    }
+    seenSurfaceIds.add(surface.surface_id);
+    assertUiSurfaceTree(surface);
+    for (const box of surface.boxes) allBoxIds.add(box.box_id);
+  }
+  if (scene.visual_layer.ui_boxes !== undefined) {
+    for (const boxId of Object.keys(scene.visual_layer.ui_boxes)) {
+      if (!allBoxIds.has(boxId)) {
+        throw new FathomIntegrityError(
+          `visual ui_box '${boxId}' does not correspond to an existing UI box in the scene`,
+          "dangling_reference",
+        );
+      }
+    }
+  }
+
   // v0.8 T2: typed relation endpoints must be LIVING elements of this scene
   // (the existing dangling-reference convention). Unlike derives_from, a
   // relation never points at a retired (tombstoned) element.
@@ -267,6 +297,81 @@ export function assertSceneIntegrity(scene: Scene): void {
   );
 }
 
+/**
+ * Integrity of ONE UI surface tree (0.7.0, spec §2.4 / §4.1): unique box ids
+ * within the surface (`duplicate_id`), exactly one root with parent: null
+ * (`ui_root_violation`), every non-null parent resolving to a box of the SAME
+ * surface (`ui_unknown_parent`), and an acyclic parent chain
+ * (`ui_parent_cycle`, including self-parent). Shared by the scene integrity
+ * check and by proposeAction's tree validation (one implementation).
+ */
+export function assertUiSurfaceTree(surface: UiSurface): void {
+  const boxById = new Map<string, import("./types.js").UiBox>();
+  for (const box of surface.boxes) {
+    if (boxById.has(box.box_id)) {
+      throw new FathomIntegrityError(
+        `duplicate box_id '${box.box_id}' in UI surface '${surface.surface_id}'`,
+        "duplicate_id",
+      );
+    }
+    boxById.set(box.box_id, box);
+  }
+  let roots = 0;
+  for (const box of surface.boxes) {
+    if (box.parent === null) roots += 1;
+  }
+  if (roots !== 1) {
+    throw new FathomIntegrityError(
+      `UI surface '${surface.surface_id}' must have exactly one root box (parent: null), found ${roots}`,
+      "ui_root_violation",
+    );
+  }
+  for (const box of surface.boxes) {
+    if (box.parent !== null && !boxById.has(box.parent)) {
+      throw new FathomIntegrityError(
+        `UI box '${box.box_id}' parent '${box.parent}' does not exist in surface '${surface.surface_id}'`,
+        "ui_unknown_parent",
+      );
+    }
+  }
+  for (const box of surface.boxes) {
+    const seen = new Set<string>();
+    let current: string | null = box.box_id;
+    while (current !== null) {
+      if (seen.has(current)) {
+        throw new FathomIntegrityError(
+          `parent cycle in UI surface '${surface.surface_id}' involving box '${current}'`,
+          "ui_parent_cycle",
+        );
+      }
+      seen.add(current);
+      current = boxById.get(current)?.parent ?? null;
+    }
+  }
+}
+
+/**
+ * Cascade prune of the optional visual_layer.ui_boxes map (0.7.0, spec §3 /
+ * §6.1): drop every entry whose key no longer corresponds to any box in any
+ * surface of the scene, and omit the field entirely when no entries remain
+ * (canonical skeleton-only form). Mutates the passed scene — callers pass a
+ * clone (proposals.ts applies it scene-pure on the working copy).
+ */
+export function pruneOrphanUiBoxes(scene: Scene): void {
+  const uiBoxes = scene.visual_layer.ui_boxes;
+  if (uiBoxes === undefined) return;
+  const alive = new Set<string>();
+  for (const surface of scene.semantic_layer.ui_surfaces ?? []) {
+    for (const box of surface.boxes) alive.add(box.box_id);
+  }
+  for (const key of Object.keys(uiBoxes)) {
+    if (!alive.has(key)) delete uiBoxes[key];
+  }
+  if (Object.keys(uiBoxes).length === 0) {
+    delete scene.visual_layer.ui_boxes;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Builders
 // ---------------------------------------------------------------------------
@@ -281,7 +386,7 @@ export function createScene(spaceId: string): Scene {
   }
   return {
     scene_id: `scn:${randomUUID()}`,
-    schema_version: "0.6.0",
+    schema_version: "0.7.0",
     space_id: spaceId,
     visual_layer: { elements: {} },
     semantic_layer: {
@@ -294,6 +399,7 @@ export function createScene(spaceId: string): Scene {
       comments: [],
       keys: { counters: {}, tombstones: {}, aliases: [] },
       relations: [],
+      ui_surfaces: [],
     },
   };
 }

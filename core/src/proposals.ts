@@ -34,9 +34,17 @@ import { randomUUID } from "node:crypto";
 
 import { FathomIntegrityError, FathomProposalError, FathomValidationError } from "./errors.js";
 import { allElements, findElement } from "./elements.js";
+import { proposalProvenanceTrace } from "./provenance.js";
 import { addRelation, removeRelation } from "./relations.js";
-import { addElement, removeElement, updateElement } from "./scene.js";
-import { formatValidationErrors, validateScene } from "./schema.js";
+import {
+  addElement,
+  assertUiSurfaceTree,
+  finalize,
+  pruneOrphanUiBoxes,
+  removeElement,
+  updateElement,
+} from "./scene.js";
+import { formatValidationErrors, isIsoDateTime, validateScene } from "./schema.js";
 import type {
   AgentActionElement,
   AgentActionVariant,
@@ -53,11 +61,24 @@ import type {
   ProposalPayloadIntegrate,
   ProposalPayloadModify,
   ProposalPayloadRelate,
+  ProposalPayloadUiStyleSet,
+  ProposalPayloadUiSurfaceAdd,
+  ProposalPayloadUiSurfaceDiscard,
+  ProposalPayloadUiSurfaceReplace,
   ProposalPayloadUnrelate,
   Scene,
   SemanticCategory,
+  UiBox,
+  UiSurface,
 } from "./types.js";
-import { BATCH_ID_PATTERN, CHANGE_KINDS, RELATION_TYPE_PATTERN, SEMANTIC_CATEGORIES } from "./types.js";
+import {
+  BATCH_ID_PATTERN,
+  CHANGE_KINDS,
+  RELATION_TYPE_PATTERN,
+  SEMANTIC_CATEGORIES,
+  UI_BOX_ID_PATTERN,
+  UI_SURFACE_ID_PATTERN,
+} from "./types.js";
 
 /** Comment element ids follow the scene element grammar (ADR 0014). */
 const ELEMENT_ID_PATTERN = /^el:[a-z0-9][a-z0-9_-]*$/;
@@ -205,6 +226,169 @@ function unrelatePayload(payload: ProposalPayload): ProposalPayloadUnrelate {
   return payload as ProposalPayloadUnrelate;
 }
 
+/**
+ * 0.7.0 (ADR 0016 / spec §6.1, §6.3): UI surface/box/style payload guards.
+ * The domain is the authority for shape, grammar, plain-object style values,
+ * scene existence and tree integrity; the zod mirror at the MCP boundary is
+ * never stricter than this code.
+ */
+const UI_SURFACE_FIELDS = new Set([
+  "surface_id",
+  "title",
+  "boxes",
+  "provenance",
+  "provenance_trace",
+  "created_at",
+  "updated_at",
+]);
+const UI_BOX_FIELDS = new Set(["box_id", "parent", "role", "label"]);
+const UI_PROVENANCE_FIELDS = new Set(["kind", "origin"]);
+
+function invalidUiPayload(message: string): FathomProposalError {
+  return new FathomProposalError(message, "invalid_payload");
+}
+
+function requirePlainObject(value: unknown, field: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw invalidUiPayload(`${field} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function rejectUnknownFields(record: Record<string, unknown>, allowed: Set<string>, field: string): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) {
+      throw invalidUiPayload(`${field} has unknown field '${key}'`);
+    }
+  }
+}
+
+function validateUiBoxPayload(value: unknown, field: string): UiBox {
+  const record = requirePlainObject(value, field);
+  rejectUnknownFields(record, UI_BOX_FIELDS, field);
+  const boxId = requireString(record.box_id, `${field}.box_id`);
+  if (!UI_BOX_ID_PATTERN.test(boxId)) {
+    throw invalidUiPayload(
+      `invalid ${field}.box_id '${boxId}' (expected the ui_box_id grammar ${UI_BOX_ID_PATTERN.source})`,
+    );
+  }
+  let parent: string | null = null;
+  if (record.parent !== null) {
+    if (typeof record.parent !== "string") {
+      throw invalidUiPayload(`${field}.parent must be a ui_box_id or null`);
+    }
+    if (!UI_BOX_ID_PATTERN.test(record.parent)) {
+      throw invalidUiPayload(
+        `invalid ${field}.parent '${record.parent}' (expected the ui_box_id grammar ${UI_BOX_ID_PATTERN.source})`,
+      );
+    }
+    parent = record.parent;
+  }
+  const role = requireString(record.role, `${field}.role`);
+  if (record.label !== undefined) {
+    requireString(record.label, `${field}.label`);
+  }
+  return {
+    box_id: boxId,
+    parent,
+    role,
+    ...(record.label !== undefined ? { label: record.label as string } : {}),
+  };
+}
+
+function validateUiSurfacePayload(value: unknown, field: string): UiSurface {
+  const record = requirePlainObject(value, field);
+  rejectUnknownFields(record, UI_SURFACE_FIELDS, field);
+  const surfaceId = requireString(record.surface_id, `${field}.surface_id`);
+  if (!UI_SURFACE_ID_PATTERN.test(surfaceId)) {
+    throw invalidUiPayload(
+      `invalid ${field}.surface_id '${surfaceId}' (expected the ui_surface_id grammar ${UI_SURFACE_ID_PATTERN.source})`,
+    );
+  }
+  const title = requireString(record.title, `${field}.title`);
+  if (!Array.isArray(record.boxes) || record.boxes.length === 0) {
+    throw invalidUiPayload(`${field}.boxes must be a non-empty array of ui_box records`);
+  }
+  const boxes = record.boxes.map((box, index) => validateUiBoxPayload(box, `${field}.boxes[${index}]`));
+  const provenanceRecord = requirePlainObject(record.provenance, `${field}.provenance`);
+  rejectUnknownFields(provenanceRecord, UI_PROVENANCE_FIELDS, `${field}.provenance`);
+  if (provenanceRecord.kind !== "human" && provenanceRecord.kind !== "agent") {
+    throw invalidUiPayload(`${field}.provenance.kind must be 'human' or 'agent'`);
+  }
+  const origin = requireString(provenanceRecord.origin, `${field}.provenance.origin`);
+  const createdAt = requireString(record.created_at, `${field}.created_at`);
+  if (!isIsoDateTime(createdAt)) {
+    throw invalidUiPayload(`${field}.created_at must be an ISO date-time`);
+  }
+  if (record.updated_at !== undefined) {
+    const updatedAt = requireString(record.updated_at, `${field}.updated_at`);
+    if (!isIsoDateTime(updatedAt)) {
+      throw invalidUiPayload(`${field}.updated_at must be an ISO date-time`);
+    }
+  }
+  return {
+    surface_id: surfaceId,
+    title,
+    boxes,
+    provenance: { kind: provenanceRecord.kind, origin },
+    ...(record.provenance_trace !== undefined
+      ? { provenance_trace: record.provenance_trace as UiSurface["provenance_trace"] }
+      : {}),
+    created_at: createdAt,
+    ...(record.updated_at !== undefined ? { updated_at: record.updated_at as string } : {}),
+  };
+}
+
+function uiSurfaceAddPayload(payload: ProposalPayload): ProposalPayloadUiSurfaceAdd {
+  const record = requireObject(payload, "payload");
+  rejectUnknownFields(record, new Set(["surface"]), "payload");
+  validateUiSurfacePayload(record.surface, "payload.surface");
+  return payload as ProposalPayloadUiSurfaceAdd;
+}
+
+function uiSurfaceReplacePayload(payload: ProposalPayload): ProposalPayloadUiSurfaceReplace {
+  const record = requireObject(payload, "payload");
+  rejectUnknownFields(record, new Set(["surface_id", "surface"]), "payload");
+  const surfaceId = requireString(record.surface_id, "payload.surface_id");
+  if (!UI_SURFACE_ID_PATTERN.test(surfaceId)) {
+    throw invalidUiPayload(
+      `invalid payload.surface_id '${surfaceId}' (expected the ui_surface_id grammar ${UI_SURFACE_ID_PATTERN.source})`,
+    );
+  }
+  validateUiSurfacePayload(record.surface, "payload.surface");
+  return payload as ProposalPayloadUiSurfaceReplace;
+}
+
+function uiSurfaceDiscardPayload(payload: ProposalPayload): ProposalPayloadUiSurfaceDiscard {
+  const record = requireObject(payload, "payload");
+  rejectUnknownFields(record, new Set(["surface_id"]), "payload");
+  const surfaceId = requireString(record.surface_id, "payload.surface_id");
+  if (!UI_SURFACE_ID_PATTERN.test(surfaceId)) {
+    throw invalidUiPayload(
+      `invalid payload.surface_id '${surfaceId}' (expected the ui_surface_id grammar ${UI_SURFACE_ID_PATTERN.source})`,
+    );
+  }
+  return payload as ProposalPayloadUiSurfaceDiscard;
+}
+
+function uiStyleSetPayload(payload: ProposalPayload): ProposalPayloadUiStyleSet {
+  const record = requireObject(payload, "payload");
+  rejectUnknownFields(record, new Set(["surface_id", "style"]), "payload");
+  const surfaceId = requireString(record.surface_id, "payload.surface_id");
+  if (!UI_SURFACE_ID_PATTERN.test(surfaceId)) {
+    throw invalidUiPayload(
+      `invalid payload.surface_id '${surfaceId}' (expected the ui_surface_id grammar ${UI_SURFACE_ID_PATTERN.source})`,
+    );
+  }
+  const style = requirePlainObject(record.style, "payload.style");
+  for (const [boxId, value] of Object.entries(style)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw invalidUiPayload(`payload.style['${boxId}'] must be a plain JSON object`);
+    }
+  }
+  return payload as ProposalPayloadUiStyleSet;
+}
+
 /** Validate the batch_id grammar (ADR 0013): `btc:<slug>`, frozen pattern. */
 function validateBatchId(batchId: unknown): string | undefined {
   if (batchId === undefined) return undefined;
@@ -267,7 +451,12 @@ function validateVariants(variants: unknown): AgentActionVariant[] {
  * change_kind. Shared by the top-level payload and every candidate payload of
  * a variant set (one implementation for all).
  */
-function validatePayloadForKind(clone: Scene, changeKind: ChangeKind, payload: ProposalPayload): void {
+function validatePayloadForKind(
+  clone: Scene,
+  changeKind: ChangeKind,
+  payload: ProposalPayload,
+  target: string,
+): void {
   switch (changeKind) {
     case "create":
       createPayload(payload);
@@ -331,6 +520,93 @@ function validatePayloadForKind(clone: Scene, changeKind: ChangeKind, payload: P
       }
       break;
     }
+    case "ui_surface_add": {
+      // 0.7.0 (ADR 0016 / spec §6.1): shape first, then target coherence,
+      // duplicate surface_id, and the full tree validation (one implementation
+      // shared with assertSceneIntegrity).
+      const add = uiSurfaceAddPayload(payload);
+      if (target !== add.surface.surface_id) {
+        throw new FathomProposalError(
+          `surface_id '${add.surface.surface_id}' does not match the proposal target '${target}'`,
+          "target_mismatch",
+        );
+      }
+      if (clone.semantic_layer.ui_surfaces.some((s) => s.surface_id === add.surface.surface_id)) {
+        throw new FathomIntegrityError(
+          `UI surface '${add.surface.surface_id}' already exists`,
+          "duplicate_id",
+        );
+      }
+      assertUiSurfaceTree(add.surface);
+      break;
+    }
+    case "ui_surface_replace": {
+      const replace = uiSurfaceReplacePayload(payload);
+      if (!clone.semantic_layer.ui_surfaces.some((s) => s.surface_id === replace.surface_id)) {
+        throw new FathomProposalError(
+          `unknown UI surface '${replace.surface_id}'`,
+          "unknown_target",
+        );
+      }
+      if (target !== replace.surface_id) {
+        throw new FathomProposalError(
+          `surface_id '${replace.surface_id}' does not match the proposal target '${target}'`,
+          "target_mismatch",
+        );
+      }
+      if (replace.surface.surface_id !== replace.surface_id) {
+        throw new FathomProposalError(
+          `payload.surface.surface_id '${replace.surface.surface_id}' does not match payload.surface_id '${replace.surface_id}'`,
+          "target_mismatch",
+        );
+      }
+      assertUiSurfaceTree(replace.surface);
+      break;
+    }
+    case "ui_surface_discard": {
+      const discard = uiSurfaceDiscardPayload(payload);
+      if (!clone.semantic_layer.ui_surfaces.some((s) => s.surface_id === discard.surface_id)) {
+        throw new FathomProposalError(
+          `unknown UI surface '${discard.surface_id}'`,
+          "unknown_target",
+        );
+      }
+      if (target !== discard.surface_id) {
+        throw new FathomProposalError(
+          `surface_id '${discard.surface_id}' does not match the proposal target '${target}'`,
+          "target_mismatch",
+        );
+      }
+      break;
+    }
+    case "ui_style_set": {
+      const styleSet = uiStyleSetPayload(payload);
+      const surface = clone.semantic_layer.ui_surfaces.find(
+        (s) => s.surface_id === styleSet.surface_id,
+      );
+      if (!surface) {
+        throw new FathomProposalError(
+          `unknown UI surface '${styleSet.surface_id}'`,
+          "unknown_target",
+        );
+      }
+      if (target !== styleSet.surface_id) {
+        throw new FathomProposalError(
+          `surface_id '${styleSet.surface_id}' does not match the proposal target '${target}'`,
+          "target_mismatch",
+        );
+      }
+      const surfaceBoxIds = new Set(surface.boxes.map((box) => box.box_id));
+      for (const boxId of Object.keys(styleSet.style)) {
+        if (!surfaceBoxIds.has(boxId)) {
+          throw new FathomProposalError(
+            `unknown UI box '${boxId}' in surface '${styleSet.surface_id}'`,
+            "unknown_target",
+          );
+        }
+      }
+      break;
+    }
     case "split":
     case "merge":
       // Recorded in v0.1; applying them on decision is out of scope.
@@ -368,11 +644,11 @@ export function proposeAction(scene: Scene, input: ProposeActionInput): Scene {
   // Validate the payload shape and its targets at propose time: the
   // top-level payload and every candidate payload share one implementation.
   if (input.payload !== undefined) {
-    validatePayloadForKind(clone, input.change_kind, input.payload);
+    validatePayloadForKind(clone, input.change_kind, input.payload, input.target);
   }
   if (variants !== undefined) {
     for (const variant of variants) {
-      validatePayloadForKind(clone, input.change_kind, variant.payload);
+      validatePayloadForKind(clone, input.change_kind, variant.payload, input.target);
     }
   }
 
@@ -457,6 +733,87 @@ function applyProposal(working: Scene, proposal: AgentActionElement, decisionPat
       // v0.8 T2: the accepted decision removes the typed relation.
       const unrelate = unrelatePayload(payload);
       return removeRelation(working, unrelate.relation_id);
+    }
+    case "ui_surface_add": {
+      // 0.7.0 (ADR 0016 / spec §6.1): scene-pure append on accepted/modified;
+      // the applier stamps the proposal provenance trace.
+      const add = uiSurfaceAddPayload(payload);
+      const next = structuredClone(working);
+      const surface = structuredClone(add.surface);
+      surface.provenance_trace = proposalProvenanceTrace(proposal.proposal_id);
+      next.semantic_layer.ui_surfaces.push(surface);
+      return finalize(next);
+    }
+    case "ui_surface_replace": {
+      const replace = uiSurfaceReplacePayload(payload);
+      const next = structuredClone(working);
+      const index = next.semantic_layer.ui_surfaces.findIndex(
+        (s) => s.surface_id === replace.surface_id,
+      );
+      if (index === -1) {
+        throw new FathomProposalError(
+          `unknown UI surface '${replace.surface_id}'`,
+          "unknown_target",
+        );
+      }
+      const surface = structuredClone(replace.surface);
+      surface.provenance_trace = proposalProvenanceTrace(proposal.proposal_id);
+      next.semantic_layer.ui_surfaces[index] = surface;
+      // Cascade prune: drop style entries of boxes that no longer exist.
+      pruneOrphanUiBoxes(next);
+      return finalize(next);
+    }
+    case "ui_surface_discard": {
+      const discard = uiSurfaceDiscardPayload(payload);
+      const next = structuredClone(working);
+      const index = next.semantic_layer.ui_surfaces.findIndex(
+        (s) => s.surface_id === discard.surface_id,
+      );
+      if (index === -1) {
+        throw new FathomProposalError(
+          `unknown UI surface '${discard.surface_id}'`,
+          "unknown_target",
+        );
+      }
+      next.semantic_layer.ui_surfaces.splice(index, 1);
+      // Cascade prune: drop style entries of the discarded surface's boxes.
+      pruneOrphanUiBoxes(next);
+      return finalize(next);
+    }
+    case "ui_style_set": {
+      const styleSet = uiStyleSetPayload(payload);
+      const next = structuredClone(working);
+      const surface = next.semantic_layer.ui_surfaces.find(
+        (s) => s.surface_id === styleSet.surface_id,
+      );
+      if (!surface) {
+        throw new FathomProposalError(
+          `unknown UI surface '${styleSet.surface_id}'`,
+          "unknown_target",
+        );
+      }
+      const surfaceBoxIds = new Set(surface.boxes.map((box) => box.box_id));
+      for (const boxId of Object.keys(styleSet.style)) {
+        if (!surfaceBoxIds.has(boxId)) {
+          throw new FathomProposalError(
+            `unknown UI box '${boxId}' in surface '${styleSet.surface_id}'`,
+            "unknown_target",
+          );
+        }
+      }
+      const uiBoxes = next.visual_layer.ui_boxes ?? {};
+      // Replace the set of entries belonging to this surface; boxes that
+      // survive keep nothing from the previous set (absent entries removed).
+      for (const boxId of surfaceBoxIds) delete uiBoxes[boxId];
+      for (const [boxId, value] of Object.entries(styleSet.style)) {
+        uiBoxes[boxId] = structuredClone(value);
+      }
+      if (Object.keys(uiBoxes).length === 0) {
+        delete next.visual_layer.ui_boxes;
+      } else {
+        next.visual_layer.ui_boxes = uiBoxes;
+      }
+      return finalize(next);
     }
     case "integrate":
       // The scene-pure decision cannot copy elements across scenes: the

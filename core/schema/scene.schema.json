@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fathom.localhost/schema/scene.schema.json",
-  "title": "FATHOM scene contract v0.6",
-  "description": "Two-layer scene contract (ADR 0002): visual representation (how it looks) and semantic representation (what it means), kept separate. Seven semantic categories (ADR 0002). Stable element keys with grammar ^[A-Z]{1,2}[0-9]{1,4}$ (ADR 0010). Agent actions as proposals (ADR 0005). v0.2 adds the hierarchical exploration spaces and harness session contract (ADR 0009/0011) on the board document, extends derives_from with qualified cross-space lineage references <space_id>/<KEY>, and extends change_kind with derive_space and discard_branch. v0.3 adds proposal batches (ADR 0013: batch_id on agent actions), candidate-set variants and source_comment_id (ADR 0014) and selected_variant on decision records. v0.4 (odd/tasks/fathom-core-v0.8.md T2) adds the typed relation layer: a first-class `relations` collection on the semantic layer (typed `rel:<slug>` edges between living elements, beside `keys` — not a new semantic category), the `relate`/`unrelate` change_kinds carrying relation edits through the proposal→decision flow, and the schema_version bump 0.3.0 → 0.4.0 (stored 0.1.0/0.2.0/0.3.0 scenes are lifted by upgradeScene on read; the lift adds the relations collection empty). Referential integrity that JSON Schema can express (required fields, enums, id patterns) is enforced here; existence and acyclicity of references are enforced in code. v0.5 (odd/tasks/fathom-core-v0.9.md T1) adds the provenance layer: the additive optional `provenance_trace` record `{ source_kind: session|proposal|command|manual, source_id?, created_at }` on every semantic element and on typed relations — the production anchor the applier paths stamp from the acting context (direct writes stamp `manual`) — and the schema_version bump 0.4.0 → 0.5.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0 scenes are lifted by upgradeScene on read; the 0.4.0 → 0.5.0 lift is the version bump alone and does NOT backfill traces: elements without the field stay valid). v0.9 T3 (odd/tasks/fathom-core-v0.9.md T3) adds the crystallization layer: the additive optional `crystallization` record `{ crystallized_at, evidence: [{ command_id, observed_at? }], state: draft|crystal }` on typed relations — the audit metadata the promotion path stamps when a human actor promotes an observed pattern with its command-log evidence (the Nowledge-Mem progressive-disclosure pattern absorbed) — and the schema_version bump 0.5.0 → 0.6.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0/0.5.0 scenes are lifted by upgradeScene on read; the 0.5.0 → 0.6.0 lift is the version bump alone and does NOT backfill crystallization records: relations without the field stay valid and absence IS the uncrystallized draft state). v0.10 (odd/tasks/fathom-probabilistic-workflows.md T1 / S3) adds the embedded prompt layer: the additive OPTIONAL `prompt` (string) on every semantic element category — scene data for the embedded-prompt probabilistic workflow (a prompt run only creates pending proposals / candidate variants, S2/ADR 0005). Backward-compatible: NO schema_version bump (the const stays \"0.6.0\"), no lift touches the field and it is NOT backfilled — elements without it stay valid and absence IS the no-prompt state; the MCP tool surface stays frozen at 41 tools.",
+  "title": "FATHOM scene contract v0.7",
+  "description": "Two-layer scene contract (ADR 0002): visual representation (how it looks) and semantic representation (what it means), kept separate. Seven semantic categories (ADR 0002). Stable element keys with grammar ^[A-Z]{1,2}[0-9]{1,4}$ (ADR 0010). Agent actions as proposals (ADR 0005). v0.2 adds the hierarchical exploration spaces and harness session contract (ADR 0009/0011) on the board document, extends derives_from with qualified cross-space lineage references <space_id>/<KEY>, and extends change_kind with derive_space and discard_branch. v0.3 adds proposal batches (ADR 0013: batch_id on agent actions), candidate-set variants and source_comment_id (ADR 0014) and selected_variant on decision records. v0.4 (odd/tasks/fathom-core-v0.8.md T2) adds the typed relation layer: a first-class `relations` collection on the semantic layer (typed `rel:<slug>` edges between living elements, beside `keys` — not a new semantic category), the `relate`/`unrelate` change_kinds carrying relation edits through the proposal→decision flow, and the schema_version bump 0.3.0 → 0.4.0 (stored 0.1.0/0.2.0/0.3.0 scenes are lifted by upgradeScene on read; the lift adds the relations collection empty). Referential integrity that JSON Schema can express (required fields, enums, id patterns) is enforced here; existence and acyclicity of references are enforced in code. v0.5 (odd/tasks/fathom-core-v0.9.md T1) adds the provenance layer: the additive optional `provenance_trace` record `{ source_kind: session|proposal|command|manual, source_id?, created_at }` on every semantic element and on typed relations — the production anchor the applier paths stamp from the acting context (direct writes stamp `manual`) — and the schema_version bump 0.4.0 → 0.5.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0 scenes are lifted by upgradeScene on read; the 0.4.0 → 0.5.0 lift is the version bump alone and does NOT backfill traces: elements without the field stay valid). v0.9 T3 (odd/tasks/fathom-core-v0.9.md T3) adds the crystallization layer: the additive optional `crystallization` record `{ crystallized_at, evidence: [{ command_id, observed_at? }], state: draft|crystal }` on typed relations — the audit metadata the promotion path stamps when a human actor promotes an observed pattern with its command-log evidence (the Nowledge-Mem progressive-disclosure pattern absorbed) — and the schema_version bump 0.5.0 → 0.6.0 (stored 0.1.0/0.2.0/0.3.0/0.4.0/0.5.0 scenes are lifted by upgradeScene on read; the 0.5.0 → 0.6.0 lift is the version bump alone and does NOT backfill crystallization records: relations without the field stay valid and absence IS the uncrystallized draft state). v0.10 (odd/tasks/fathom-probabilistic-workflows.md T1 / S3) adds the embedded prompt layer: the additive OPTIONAL `prompt` (string) on every semantic element category — scene data for the embedded-prompt probabilistic workflow (a prompt run only creates pending proposals / candidate variants, S2/ADR 0005). Backward-compatible: NO schema_version bump (the const stays \"0.6.0\"), no lift touches the field and it is NOT backfilled — elements without it stay valid and absence IS the no-prompt state; the MCP tool surface stays frozen at 41 tools. v0.7.0 (ADR 0016, odd/tasks/fathom-ui-skeleton.md T3 / S5) adds the UI skeleton model: the governed semantic_layer.ui_surfaces[] collection (surfaces of strictly parented, acyclic boxes: box_id/parent/role/label — no breakpoint variants, no presentation) and the additive optional opaque visual_layer.ui_boxes style map (ui_box_id -> object, renderer-owned, INV-14; absent/empty = skeleton-only). The schema_version bumps 0.6.0 -> 0.7.0 (stored 0.1.0-0.6.0 scenes are lifted by upgradeScene on read; the 0.6.0 -> 0.7.0 lift adds ui_surfaces: [] and leaves visual_layer untouched); change_kind widens additively with ui_surface_add, ui_surface_replace, ui_surface_discard and ui_style_set; the frozen 41-tool MCP surface keeps its exact input properties.",
   "type": "object",
   "additionalProperties": false,
   "required": ["scene_id", "schema_version", "space_id", "visual_layer", "semantic_layer"],
@@ -24,8 +24,8 @@
       "pattern": "^scn:[a-z0-9][a-z0-9_-]*$"
     },
     "schema_version": {
-      "description": "Frozen for v0.6 (odd/tasks/fathom-core-v0.9.md T3); validateScene rejects any other or unknown version. Stored 0.1.0, 0.2.0, 0.3.0, 0.4.0 and 0.5.0 scenes are lifted by upgradeScene on read (the lift adds the relations collection empty to pre-0.4.0 scenes; the 0.4.0 → 0.5.0 and 0.5.0 → 0.6.0 lifts are the version bump alone and do not backfill provenance traces or crystallization records).",
-      "const": "0.6.0"
+      "description": "Frozen for v0.7.0 (ADR 0016 / odd/tasks/fathom-ui-skeleton.md T3); validateScene rejects any other or unknown version. Stored 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.5.0 and 0.6.0 scenes are lifted by upgradeScene on read (the lifts add relations: [] to pre-0.4.0 scenes and ui_surfaces: [] to all pre-0.7.0 scenes; the 0.4.0 -> 0.5.0, 0.5.0 -> 0.6.0 and 0.6.0 -> 0.7.0 lifts do not backfill provenance traces, crystallization records or visual_layer.ui_boxes).",
+      "const": "0.7.0"
     },
     "batch_id": {
       "description": "Proposal batch id (ADR 0013): btc:<slug>, lowercase, 1..64 chars after the prefix.",
@@ -192,6 +192,50 @@
       "description": "The visual layer defines no meaning (INV-14).",
       "enum": ["rectangle", "ellipse", "diamond", "text", "sticky", "frame", "image", "group"]
     },
+    "ui_surface_id": {
+      "description": "UI surface id (0.7.0, ADR 0016): uis:<slug-body> — a prefix of its own so it can never be confused with an element id or a relation record id.",
+      "type": "string",
+      "pattern": "^uis:[a-z0-9][a-z0-9_-]*$"
+    },
+    "ui_box_id": {
+      "description": "UI box id (0.7.0, ADR 0016): uib:<slug-body>, unique within the surface that contains it.",
+      "type": "string",
+      "pattern": "^uib:[a-z0-9][a-z0-9_-]*$"
+    },
+    "ui_box": {
+      "description": "One box of a UI skeleton surface (0.7.0, ADR 0016 / spec §2.3): hierarchy and role only — box_id, strict single-root parent, role, optional label. No breakpoint variants and no presentation fields. Root/parent existence and acyclicity are enforced in code (ui_root_violation / ui_unknown_parent / ui_parent_cycle).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["box_id", "parent", "role"],
+      "properties": {
+        "box_id": { "$ref": "#/$defs/ui_box_id" },
+        "parent": {
+          "description": "Strict parent link: null only on the single root of the surface, otherwise a ui_box_id of the same surface.",
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/ui_box_id" }]
+        },
+        "role": { "$ref": "#/$defs/non_empty_string" },
+        "label": { "$ref": "#/$defs/non_empty_string" }
+      }
+    },
+    "ui_surface": {
+      "description": "One governed UI skeleton surface (0.7.0, ADR 0016 / spec §2.2): a scene-level record in semantic_layer.ui_surfaces[] beside keys and relations — not a semantic category and not an element (no el: id, no short key). Surface id uniqueness, box id uniqueness per surface, single root and parent resolution are enforced in code.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["surface_id", "title", "boxes", "provenance", "created_at"],
+      "properties": {
+        "surface_id": { "$ref": "#/$defs/ui_surface_id" },
+        "title": { "$ref": "#/$defs/non_empty_string" },
+        "boxes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ui_box" }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" },
+        "provenance_trace": { "$ref": "#/$defs/provenance_trace" },
+        "created_at": { "$ref": "#/$defs/date_time" },
+        "updated_at": { "$ref": "#/$defs/date_time" }
+      }
+    },
     "visual_element": {
       "type": "object",
       "additionalProperties": false,
@@ -216,6 +260,12 @@
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/element_id" },
           "additionalProperties": { "$ref": "#/$defs/visual_element" }
+        },
+        "ui_boxes": {
+          "description": "Optional opaque UI-box style carrier (0.7.0, ADR 0016 / spec §3): map ui_box_id -> bare opaque object (renderer-owned, never interpreted by the core — INV-14). Absent or empty = skeleton-only; present = styled. Every key must point at a box existing in some ui_surface of the scene (enforced in code: dangling_reference).",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/ui_box_id" },
+          "additionalProperties": { "type": "object" }
         }
       }
     },
@@ -405,7 +455,7 @@
         "derives_from": { "$ref": "#/$defs/derives_from" },
         "proposal_id": { "$ref": "#/$defs/proposal_id" },
         "state": { "enum": ["pending", "accepted", "modified", "rejected"] },
-        "change_kind": { "enum": ["create", "modify", "connect", "split", "merge", "integrate", "discard", "derive_space", "discard_branch", "relate", "unrelate"] },
+        "change_kind": { "enum": ["create", "modify", "connect", "split", "merge", "integrate", "discard", "derive_space", "discard_branch", "relate", "unrelate", "ui_surface_add", "ui_surface_replace", "ui_surface_discard", "ui_style_set"] },
         "target": { "$ref": "#/$defs/non_empty_string" },
         "preview": { "$ref": "#/$defs/non_empty_string" },
         "origin": { "$ref": "#/$defs/non_empty_string" },
@@ -476,7 +526,7 @@
     "semantic_layer": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["nodes", "edges", "containers", "documents", "media", "agent_actions", "comments", "keys", "relations"],
+      "required": ["nodes", "edges", "containers", "documents", "media", "agent_actions", "comments", "keys", "relations", "ui_surfaces"],
       "properties": {
         "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
         "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
@@ -490,6 +540,11 @@
           "description": "First-class typed semantic relations (v0.8 T2): scene-level records beside `keys`, not a semantic category. Required on 0.4.0; the upgrade lift adds it empty to stored legacy scenes. Endpoint existence (living elements) is enforced in code.",
           "type": "array",
           "items": { "$ref": "#/$defs/relation_record" }
+        },
+        "ui_surfaces": {
+          "description": "Governed UI skeleton surfaces (0.7.0, ADR 0016): scene-level records beside `keys` and `relations`, not a semantic category. Required on 0.7.0; the upgrade lift adds it empty to stored legacy scenes. Surface/box id uniqueness, strict single-root parent, parent existence, acyclicity and ui_boxes key existence are enforced in code.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/ui_surface" }
         }
       }
     }

@@ -456,12 +456,12 @@ describe("v0.10 T3 C5: out-of-domain schema versions are rejected (typed codes)"
     }
   });
 
-  it("PRESERVE: the stored legacy versions still lift (0.1.0..0.5.0 -> 0.6.0)", () => {
+  it("PRESERVE: the stored legacy versions still lift (0.1.0..0.6.0 -> 0.7.0)", () => {
     const scene = makeScene("page:c5-preserve");
-    for (const legacy of ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"]) {
+    for (const legacy of ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"]) {
       const candidate = { ...scene, schema_version: legacy } as unknown as Scene;
       const upgraded = upgradeScene(candidate);
-      expect(upgraded.schema_version).toBe("0.6.0");
+      expect(upgraded.schema_version).toBe("0.7.0");
     }
   });
 });

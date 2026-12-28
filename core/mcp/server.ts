@@ -799,6 +799,63 @@ const UnrelatePayloadSchema = z
   })
   .strict();
 
+/**
+ * 0.7.0 (ADR 0016 / spec §6.3): UI skeleton payload mirrors. The boundary
+ * validates the envelope shape only: `style` values stay opaque
+ * (`z.unknown()`, the v0.5 rule — the boundary is never stricter than the
+ * domain); the domain (proposals.ts) owns plain-object checking, existence
+ * and tree integrity. A malformed payload is a typed `invalid_payload`.
+ */
+const UiBoxSchema = z
+  .object({
+    box_id: z.string().regex(/^uib:[a-z0-9][a-z0-9_-]*$/),
+    parent: z
+      .string()
+      .regex(/^uib:[a-z0-9][a-z0-9_-]*$/)
+      .nullable(),
+    role: z.string().min(1),
+    label: z.string().min(1).optional(),
+  })
+  .strict();
+
+const UiSurfaceSchema = z
+  .object({
+    surface_id: z.string().regex(/^uis:[a-z0-9][a-z0-9_-]*$/),
+    title: z.string().min(1),
+    boxes: z.array(UiBoxSchema).min(1),
+    provenance: z.object({ kind: z.enum(["human", "agent"]), origin: z.string().min(1) }),
+    provenance_trace: z.unknown().optional(),
+    created_at: z.string(),
+    updated_at: z.string().optional(),
+  })
+  .strict();
+
+const UiSurfaceAddPayloadSchema = z
+  .object({
+    surface: UiSurfaceSchema,
+  })
+  .strict();
+
+const UiSurfaceReplacePayloadSchema = z
+  .object({
+    surface_id: z.string().regex(/^uis:[a-z0-9][a-z0-9_-]*$/),
+    surface: UiSurfaceSchema,
+  })
+  .strict();
+
+const UiSurfaceDiscardPayloadSchema = z
+  .object({
+    surface_id: z.string().regex(/^uis:[a-z0-9][a-z0-9_-]*$/),
+  })
+  .strict();
+
+const UiStyleSetPayloadSchema = z
+  .object({
+    surface_id: z.string().regex(/^uis:[a-z0-9][a-z0-9_-]*$/),
+    style: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+
 /** Reject a space_id outside the frozen grammar before any filesystem access. */
 function assertValidSpaceId(spaceId: unknown): void {
   if (typeof spaceId !== "string" || !SPACE_ID_PATTERN.test(spaceId)) {
@@ -1053,6 +1110,28 @@ function validatePayloadForKind(changeKind: ChangeKind, payload: unknown): Propo
     case "unrelate": {
       // v0.8 T2: scene-level — applied through removeRelation() after the decision.
       const result = UnrelatePayloadSchema.safeParse(payload);
+      if (!result.success) throw invalidPayloadError(zodIssueDetail(result.error));
+      return result.data;
+    }
+    case "ui_surface_add": {
+      const result = UiSurfaceAddPayloadSchema.safeParse(payload);
+      if (!result.success) throw invalidPayloadError(zodIssueDetail(result.error));
+      // provenance_trace stays z.unknown() at the boundary (the domain/schema
+      // owns its shape); the cast mirrors toAgentActionVariants.
+      return result.data as unknown as ProposalPayload;
+    }
+    case "ui_surface_replace": {
+      const result = UiSurfaceReplacePayloadSchema.safeParse(payload);
+      if (!result.success) throw invalidPayloadError(zodIssueDetail(result.error));
+      return result.data as unknown as ProposalPayload;
+    }
+    case "ui_surface_discard": {
+      const result = UiSurfaceDiscardPayloadSchema.safeParse(payload);
+      if (!result.success) throw invalidPayloadError(zodIssueDetail(result.error));
+      return result.data;
+    }
+    case "ui_style_set": {
+      const result = UiStyleSetPayloadSchema.safeParse(payload);
       if (!result.success) throw invalidPayloadError(zodIssueDetail(result.error));
       return result.data;
     }
@@ -1694,7 +1773,7 @@ export function createFathomMcpServer(
     {
       title: "Validate scene",
       description:
-        "Validate an arbitrary scene JSON object against contract v0.3. Returns { valid, errors: [{ path, message }] }; never throws for invalid scenes.",
+        "Validate an arbitrary scene JSON object against contract v0.7.0 (frozen scene contract v0.7). Returns { valid, errors: [{ path, message }] }; never throws for invalid scenes.",
       inputSchema: {
         scene: z
           .unknown()
@@ -1717,7 +1796,7 @@ export function createFathomMcpServer(
     {
       title: "Propose a scene change",
       description:
-        "Append a pending agent_action proposal to a scene. Never mutates scene content; only a human decision via _proposal_decide applies it. v0.3: optional batch_id groups proposals decided as one unit (ADR 0013), optional variants carry a candidate set of 2..5 alternative payloads (ADR 0014 — an accepted/modified decision must then carry selected_variant) and optional source_comment_id records the comment the proposal originates from. Payload shape depends on change_kind (create/modify/connect/discard are applied on acceptance; integrate/derive_space/discard_branch are board-level: acceptance routes through the board appliers via board_level_apply_required; split/merge are recorded but unsupported; relate/unrelate (v0.8 T2) carry typed relation edits — rel_type grammar rel:<slug>, living endpoints for relate, a known relation_id for unrelate — applied scene-pure on acceptance and recorded in the command log). v0.9 T1: the appended proposal record carries the additive optional provenance_trace stamped from the acting context (a session origin stamps `session`; any other origin stamps the proposal act itself).",
+        "Append a pending agent_action proposal to a scene. Never mutates scene content; only a human decision via _proposal_decide applies it. v0.3: optional batch_id groups proposals decided as one unit (ADR 0013), optional variants carry a candidate set of 2..5 alternative payloads (ADR 0014 — an accepted/modified decision must then carry selected_variant) and optional source_comment_id records the comment the proposal originates from. Payload shape depends on change_kind (create/modify/connect/discard are applied on acceptance; integrate/derive_space/discard_branch are board-level: acceptance routes through the board appliers via board_level_apply_required; split/merge are recorded but unsupported; relate/unrelate (v0.8 T2) carry typed relation edits — rel_type grammar rel:<slug>, living endpoints for relate, a known relation_id for unrelate — applied scene-pure on acceptance and recorded in the command log; the 0.7.0 UI skeleton kinds ui_surface_add/ui_surface_replace/ui_surface_discard/ui_style_set (ADR 0016) are applied scene-pure on acceptance, with no new command-log kind). v0.9 T1: the appended proposal record carries the additive optional provenance_trace stamped from the acting context (a session origin stamps `session`; any other origin stamps the proposal act itself).",
       inputSchema: {
         space_id: z.string().describe("Scene space id."),
         change_kind: z
@@ -2477,7 +2556,7 @@ export function createFathomMcpServer(
     {
       title: "List typed relations",
       description:
-        "Read-only directed read over a scene's typed relation layer (v0.8 T2): returns { relations: [{ relation_id, rel_type, source, target, provenance, created_at, updated_at?, label?, crystallization? }] } for the first-class typed semantic edges recorded in the scene's semantic_layer.relations collection (schema 0.6.0). v0.9 T3 (additive output): a promoted relation carries its stored crystallization record as-is — { crystallized_at, evidence: [{ command_id, observed_at? }], state } (the evidence count is evidence.length); an uncrystallized draft relation simply lacks the field (absence IS the draft state — never a fabricated state). Filters: rel_type (exact match, grammar rel:<slug>) and element_id (relations touching that element on either endpoint; an unknown element matches nothing, never an error). Relation edits reach scene content only through the proposal→decision flow (_scene_propose change_kind relate/unrelate + _proposal_decide), which records each accepted/modified mutation in the command log (cmd:relation-added / cmd:relation-removed, reported as command_id by _proposal_decide); promotion to crystal is the _relation_crystallize human-actor operation (cmd:relation-crystallized). Never mutates anything.",
+        "Read-only directed read over a scene's typed relation layer (v0.8 T2): returns { relations: [{ relation_id, rel_type, source, target, provenance, created_at, updated_at?, label?, crystallization? }] } for the first-class typed semantic edges recorded in the scene's semantic_layer.relations collection (schema 0.7.0). v0.9 T3 (additive output): a promoted relation carries its stored crystallization record as-is — { crystallized_at, evidence: [{ command_id, observed_at? }], state } (the evidence count is evidence.length); an uncrystallized draft relation simply lacks the field (absence IS the draft state — never a fabricated state). Filters: rel_type (exact match, grammar rel:<slug>) and element_id (relations touching that element on either endpoint; an unknown element matches nothing, never an error). Relation edits reach scene content only through the proposal→decision flow (_scene_propose change_kind relate/unrelate + _proposal_decide), which records each accepted/modified mutation in the command log (cmd:relation-added / cmd:relation-removed, reported as command_id by _proposal_decide); promotion to crystal is the _relation_crystallize human-actor operation (cmd:relation-crystallized). Never mutates anything.",
       inputSchema: {
         space_id: z.string().describe("Scene space id."),
         rel_type: z
@@ -2548,7 +2627,7 @@ export function createFathomMcpServer(
     {
       title: "Crystallize a typed relation with evidence",
       description:
-        "Promote a draft typed relation to a crystal with its command-log evidence (v0.9 T3 crystallization — the Nowledge-Mem progressive-disclosure pattern absorbed: Trace -> Unit -> Crystal): a human-actor semantic-topology operation stamping the additive optional `crystallization` record { crystallized_at, evidence: [{ command_id, observed_at? }], state: 'crystal' } on an existing typed relation in the scene's semantic_layer.relations collection (schema 0.6.0). NOT the proposal flow: crystallization is audited metadata promotion, not scene content — the relation topology (rel_type/source/target) is immutable, ADR 0005 gates scene-content writes, and the evidence IS the command-log spine, so the promotion is an audit act recorded as cmd:relation-crystallized (the _delegation_add human-actor convention). Validation precedence: actor (invalid_input on a blank actor) -> space_id grammar (invalid_input) -> scene read (scene_not_found) -> relation existence (unknown_relation) -> the stored relation's rel_type grammar (invalid_relation_type) -> the one-way promotion guard (already_crystallized — re-promotion would rewrite audited metadata) -> evidence shape (a non-empty array of { command_id, observed_at? }; invalid_crystallization_evidence) -> evidence existence in the command log (every command_id must exist in the log; unknown_command_id; whole-log scope — the log is the spine and some command kinds carry no space_id). The lifecycle is recorded in the command log (cmd:relation-crystallized, actor = the actor, space-scoped), reported as command_id (best-effort, the T2/T3 relation-command discipline). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). The relation's provenance_trace is untouched (the record's production anchor stays; the crystallization record carries its own audit trail). Never a silent scene write (S4): no model calls, cheap state.",
+        "Promote a draft typed relation to a crystal with its command-log evidence (v0.9 T3 crystallization — the Nowledge-Mem progressive-disclosure pattern absorbed: Trace -> Unit -> Crystal): a human-actor semantic-topology operation stamping the additive optional `crystallization` record { crystallized_at, evidence: [{ command_id, observed_at? }], state: 'crystal' } on an existing typed relation in the scene's semantic_layer.relations collection (schema 0.7.0). NOT the proposal flow: crystallization is audited metadata promotion, not scene content — the relation topology (rel_type/source/target) is immutable, ADR 0005 gates scene-content writes, and the evidence IS the command-log spine, so the promotion is an audit act recorded as cmd:relation-crystallized (the _delegation_add human-actor convention). Validation precedence: actor (invalid_input on a blank actor) -> space_id grammar (invalid_input) -> scene read (scene_not_found) -> relation existence (unknown_relation) -> the stored relation's rel_type grammar (invalid_relation_type) -> the one-way promotion guard (already_crystallized — re-promotion would rewrite audited metadata) -> evidence shape (a non-empty array of { command_id, observed_at? }; invalid_crystallization_evidence) -> evidence existence in the command log (every command_id must exist in the log; unknown_command_id; whole-log scope — the log is the spine and some command kinds carry no space_id). The lifecycle is recorded in the command log (cmd:relation-crystallized, actor = the actor, space-scoped), reported as command_id (best-effort, the T2/T3 relation-command discipline). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). The relation's provenance_trace is untouched (the record's production anchor stays; the crystallization record carries its own audit trail). Never a silent scene write (S4): no model calls, cheap state.",
       inputSchema: {
         space_id: z.string().describe("Scene space id."),
         relation_id: z
@@ -4067,7 +4146,7 @@ export function createFathomMcpServer(
   // work items. `_priority_set` assigns the additive optional
   // realtime|soft|deferred class (default soft) to a pending handoff, an
   // awaiting-action event or a pending proposal (the board-side registry
-  // `proposal_priorities[]` — the scene schema is frozen at 0.6.0, so the
+  // `proposal_priorities[]` — the scene schema is frozen at 0.7.0, so the
   // proposal record itself cannot carry the class). The lifecycle is recorded
   // in the append-only command log as part of the committed unit (v0.10 T1
   // A2 — strict, not best-effort): cmd:priority-set. The scheduling state
@@ -4097,7 +4176,7 @@ export function createFathomMcpServer(
     {
       title: "Set a work item's priority class",
       description:
-        "Assign or replace the priority class of a live work item (v0.9 T2 scheduler — the AOS kernel pattern absorbed: work carries declared speed classes, arXiv 2607.25076 / 2608.03214): realtime | soft | deferred (the domain owns the enum — invalid_input otherwise; the default when a record carries no class is soft, PRIORITY_DEFAULT). The entity is dispatched by id prefix: a PENDING handoff (hnd:<slug> — the record's additive priority field; unknown_handoff for an unknown id, already_decided for a decided handoff — a decided handoff is a historical record), an awaiting-action event (evt:<slug> — open/batched events carry the class; unknown_event for an unknown id, invalid_event_state for an expired/actioned event — terminal records; the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched — a high event stays open whatever its class), or a PENDING proposal (prp:<slug> — the board-side registry proposal_priorities[] upserts one entry { proposal_id, priority, set_at }, latest wins keyed by proposal_id; the scene schema is frozen at 0.6.0 with additionalProperties: false and the _scene_propose input shape is frozen, so the proposal record itself cannot carry the class; unknown_proposal for an unknown id, already_decided for a decided proposal). The proposal's existence and pending state are pre-checked by a scene scan at this layer (the board store holds no scene data — the _event_action pre-check precedent) BEFORE the board lock is acquired (v0.36 T3: no scene read under the board lock — the documented TOCTOU is accepted, the batchVersionPreconditions class); a malformed prp: id errors invalid_input before the scan. Validation precedence: the actor (invalid_input on a blank actor), the prp: grammar, the scene scan, then the domain (the entity grammar per prefix, the priority enum, the existence/state guards). The lifecycle is recorded in the command log (cmd:priority-set, actor = the actor) as part of the committed unit — success always reports command_id; a command-log failure fails the operation and leaves the board unchanged (v0.10 T1 A2). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). v0.10 T2: the prp: pre-check scan skips-and-reports unreadable scene files (additive `skipped_scenes` output when a scene was skipped; one corrupt file never aborts the scan), and the evt: path runs the lazy expiry sweep like the other event mutations (a batched event past its bounded lifetime expires first — expiry wins — and each transition is recorded as cmd:event-expired). Never writes scene content; the class is scheduling metadata, never a gate (S4) — the proposal→decision discipline (ADR 0005) stays the only approval point.",
+        "Assign or replace the priority class of a live work item (v0.9 T2 scheduler — the AOS kernel pattern absorbed: work carries declared speed classes, arXiv 2607.25076 / 2608.03214): realtime | soft | deferred (the domain owns the enum — invalid_input otherwise; the default when a record carries no class is soft, PRIORITY_DEFAULT). The entity is dispatched by id prefix: a PENDING handoff (hnd:<slug> — the record's additive priority field; unknown_handoff for an unknown id, already_decided for a decided handoff — a decided handoff is a historical record), an awaiting-action event (evt:<slug> — open/batched events carry the class; unknown_event for an unknown id, invalid_event_state for an expired/actioned event — terminal records; the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched — a high event stays open whatever its class), or a PENDING proposal (prp:<slug> — the board-side registry proposal_priorities[] upserts one entry { proposal_id, priority, set_at }, latest wins keyed by proposal_id; the scene schema is frozen at 0.7.0 with additionalProperties: false and the _scene_propose input shape is frozen, so the proposal record itself cannot carry the class; unknown_proposal for an unknown id, already_decided for a decided proposal). The proposal's existence and pending state are pre-checked by a scene scan at this layer (the board store holds no scene data — the _event_action pre-check precedent) BEFORE the board lock is acquired (v0.36 T3: no scene read under the board lock — the documented TOCTOU is accepted, the batchVersionPreconditions class); a malformed prp: id errors invalid_input before the scan. Validation precedence: the actor (invalid_input on a blank actor), the prp: grammar, the scene scan, then the domain (the entity grammar per prefix, the priority enum, the existence/state guards). The lifecycle is recorded in the command log (cmd:priority-set, actor = the actor) as part of the committed unit — success always reports command_id; a command-log failure fails the operation and leaves the board unchanged (v0.10 T1 A2). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). v0.10 T2: the prp: pre-check scan skips-and-reports unreadable scene files (additive `skipped_scenes` output when a scene was skipped; one corrupt file never aborts the scan), and the evt: path runs the lazy expiry sweep like the other event mutations (a batched event past its bounded lifetime expires first — expiry wins — and each transition is recorded as cmd:event-expired). Never writes scene content; the class is scheduling metadata, never a gate (S4) — the proposal→decision discipline (ADR 0005) stays the only approval point.",
       inputSchema: {
         entity_id: z
           .string()

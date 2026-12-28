@@ -27,6 +27,12 @@
  * optional `crystallization` record on typed relations, the 0.5.0 -> 0.6.0
  * lift (version bump alone, no backfill — absence is the uncrystallized draft
  * state) and the write version 0.6.0. The board contract stays 0.3.0.
+ *
+ * ADR 0016 (odd/tasks/fathom-ui-skeleton.md S5) bumps the scene contract to
+ * 0.7.0: the governed `semantic_layer.ui_surfaces[]` collection and the
+ * optional opaque `visual_layer.ui_boxes` map, the 0.6.0 -> 0.7.0 lift
+ * (version bump plus `ui_surfaces: []`, visual_layer untouched) and the write
+ * version 0.7.0. The board contract stays 0.3.0.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -118,10 +124,10 @@ function addNode(scene: Scene, key: string, title = "node"): Scene {
 }
 
 describe("scene schema v0.5", () => {
-  it("createScene produces a scene that validates, with schema_version 0.6.0", () => {
-    expect(SCHEMA_VERSION).toBe("0.6.0");
+  it("createScene produces a scene that validates, with schema_version 0.7.0", () => {
+    expect(SCHEMA_VERSION).toBe("0.7.0");
     const scene = makeScene();
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(scene.space_id).toBe("page:smoke");
     const result = validateScene(scene);
     expect(result.valid).toBe(true);
@@ -378,13 +384,13 @@ describe("store (atomic + locked)", () => {
     expect(() => saveScene(scenesDir, bad as unknown as Scene)).toThrow(FathomValidationError);
   });
 
-  it("saveScene writes 0.6.0 even when handed a stored 0.1.0 scene", () => {
+  it("saveScene writes 0.7.0 even when handed a stored 0.1.0 scene", () => {
     let legacy = makeScene("page:legacy-write");
     legacy = addNode(legacy, "A1", "kept");
     const downgraded = { ...legacy, schema_version: "0.1.0" } as unknown as LegacyScene010;
     saveScene(scenesDir, downgraded);
     const raw = JSON.parse(readFileSync(sceneFilePath(scenesDir, "page:legacy-write"), "utf8"));
-    expect(raw.schema_version).toBe("0.6.0");
+    expect(raw.schema_version).toBe("0.7.0");
     expect(raw.semantic_layer.nodes[0].title).toBe("kept");
   });
 
@@ -581,17 +587,17 @@ describe("proposals (ADR 0005)", () => {
 // v0.2 additions (odd/tasks/fathom-core-v0.2.md, T1)
 // ---------------------------------------------------------------------------
 
-describe("upgrade (0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 -> 0.6.0)", () => {
+describe("upgrade (0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 / 0.6.0 -> 0.7.0)", () => {
   function legacyScene(spaceId = "page:legacy"): LegacyScene010 {
     let scene = makeScene(spaceId);
     scene = addNode(scene, "A1", "kept through upgrade");
     return { ...scene, schema_version: "0.1.0" } as unknown as LegacyScene010;
   }
 
-  it("lifts a 0.1.0 scene to 0.6.0 without losing anything", () => {
+  it("lifts a 0.1.0 scene to 0.7.0 without losing anything", () => {
     const legacy = legacyScene();
     const upgraded = upgradeScene(legacy);
-    expect(upgraded.schema_version).toBe("0.6.0");
+    expect(upgraded.schema_version).toBe("0.7.0");
     expect(upgraded.space_id).toBe(legacy.space_id);
     expect(upgraded.semantic_layer.nodes).toEqual(legacy.semantic_layer.nodes);
     expect(upgraded.semantic_layer.keys).toEqual(legacy.semantic_layer.keys);
@@ -601,22 +607,22 @@ describe("upgrade (0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 -> 0.6.0)", () => {
     expect(legacy.schema_version).toBe("0.1.0");
   });
 
-  it("passes a 0.6.0 scene through and lifts a 0.2.0 scene", () => {
+  it("passes a 0.7.0 scene through and lifts a 0.2.0 scene", () => {
     const scene = addNode(makeScene("page:pass-through"), "A1");
     const passed = upgradeScene(scene);
-    expect(passed.schema_version).toBe("0.6.0");
+    expect(passed.schema_version).toBe("0.7.0");
     expect(passed).toEqual(scene);
     expect(validateScene(passed).valid).toBe(true);
     const as020 = { ...structuredClone(scene), schema_version: "0.2.0" } as unknown as LegacyScene020;
     const lifted = upgradeScene(as020);
-    expect(lifted.schema_version).toBe("0.6.0");
+    expect(lifted.schema_version).toBe("0.7.0");
     expect(lifted.semantic_layer.nodes).toEqual(scene.semantic_layer.nodes);
     expect(validateScene(lifted).valid).toBe(true);
     expect(as020.schema_version).toBe("0.2.0"); // input not mutated
   });
 
   it("rejects other versions with a typed error", () => {
-    for (const bad of ["0.1.0x", "0.7.0", "1.0.0", "nonsense"]) {
+    for (const bad of ["0.1.0x", "0.7.1", "1.0.0", "nonsense"]) {
       const bogus = { ...makeScene("page:bogus"), schema_version: bad } as unknown as LegacyScene010;
       let thrown: unknown;
       try {
@@ -635,11 +641,11 @@ describe("upgrade (0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 -> 0.6.0)", () => {
     const file = sceneFilePath(scenesDir, "page:stored-legacy");
     writeFileSync(file, JSON.stringify(legacy, null, 2), "utf8");
     const got = getScene(scenesDir, "page:stored-legacy");
-    expect(got.schema_version).toBe("0.6.0");
+    expect(got.schema_version).toBe("0.7.0");
     expect(got.semantic_layer.nodes[0].title).toBe("kept through upgrade");
   });
 
-  it("updateScene upgrades a stored 0.1.0 scene and writes 0.6.0", async () => {
+  it("updateScene upgrades a stored 0.1.0 scene and writes 0.7.0", async () => {
     const legacy = legacyScene("page:legacy-mutate");
     const file = sceneFilePath(scenesDir, "page:legacy-mutate");
     writeFileSync(file, JSON.stringify(legacy, null, 2), "utf8");
@@ -647,10 +653,10 @@ describe("upgrade (0.1.0 / 0.2.0 / 0.3.0 / 0.4.0 / 0.5.0 -> 0.6.0)", () => {
     const updated = await updateScene(scenesDir, "page:legacy-mutate", (s) =>
       updateElement(s, id, { title: "edited after upgrade" }),
     );
-    expect(updated.schema_version).toBe("0.6.0");
+    expect(updated.schema_version).toBe("0.7.0");
     expect(updated.semantic_layer.nodes[0].title).toBe("edited after upgrade");
     const raw = JSON.parse(readFileSync(file, "utf8"));
-    expect(raw.schema_version).toBe("0.6.0");
+    expect(raw.schema_version).toBe("0.7.0");
   });
 });
 
@@ -1416,12 +1422,12 @@ describe("proposals v0.2 change kinds", () => {
 // ---------------------------------------------------------------------------
 
 describe("contract v0.3.0: version lift and store", () => {
-  it("upgradeScene lifts a stored 0.2.0 scene to 0.6.0 without losing anything", () => {
+  it("upgradeScene lifts a stored 0.2.0 scene to 0.7.0 without losing anything", () => {
     let scene = makeScene("page:lift-020");
     scene = addNode(scene, "A1", "kept through upgrade");
     const as020 = { ...structuredClone(scene), schema_version: "0.2.0" } as unknown as LegacyScene020;
     const upgraded = upgradeScene(as020);
-    expect(upgraded.schema_version).toBe("0.6.0");
+    expect(upgraded.schema_version).toBe("0.7.0");
     expect(upgraded.space_id).toBe("page:lift-020");
     expect(upgraded.semantic_layer.nodes).toEqual(scene.semantic_layer.nodes);
     expect(upgraded.semantic_layer.keys).toEqual(scene.semantic_layer.keys);
@@ -1430,12 +1436,12 @@ describe("contract v0.3.0: version lift and store", () => {
     expect(as020.schema_version).toBe("0.2.0"); // input not mutated
   });
 
-  it("saveScene writes 0.6.0 even when handed a stored 0.2.0 scene", () => {
+  it("saveScene writes 0.7.0 even when handed a stored 0.2.0 scene", () => {
     const scene = addNode(makeScene("page:write-020"), "A1", "kept");
     const as020 = { ...scene, schema_version: "0.2.0" } as unknown as LegacyScene020;
     saveScene(scenesDir, as020);
     const raw = JSON.parse(readFileSync(sceneFilePath(scenesDir, "page:write-020"), "utf8"));
-    expect(raw.schema_version).toBe("0.6.0");
+    expect(raw.schema_version).toBe("0.7.0");
     expect(raw.semantic_layer.nodes[0].title).toBe("kept");
   });
 
@@ -1445,7 +1451,7 @@ describe("contract v0.3.0: version lift and store", () => {
     const as020 = { ...structuredClone(scene), schema_version: "0.2.0" };
     writeFileSync(sceneFilePath(scenesDir, "page:stored-020"), JSON.stringify(as020, null, 2), "utf8");
     const got = getScene(scenesDir, "page:stored-020");
-    expect(got.schema_version).toBe("0.6.0");
+    expect(got.schema_version).toBe("0.7.0");
     expect(got.semantic_layer.nodes[0].title).toBe("kept on read");
   });
 });
