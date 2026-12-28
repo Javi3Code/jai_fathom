@@ -47,12 +47,62 @@ export function documentLockPath(documentFile: string): string {
   return lockPathFor(documentFile);
 }
 
+/**
+ * Bounded retry of the atomic write's rename (Windows resilience) — the SAME
+ * policy as the lock layer's `retryTransientSync` (core/src/lock.ts:158-176,
+ * mirrored here because that helper is module-private): the transient code set
+ * EPERM/EBUSY/EACCES and bounded attempts with backoff. On Windows the rename
+ * fails transiently while another handle is still open on the target (an
+ * antivirus scanner, an indexer); the handle closes in milliseconds, so a
+ * short bounded retry keeps the write clean instead of surfacing a typed
+ * error. A POSIX rename of a free path succeeds on the first attempt, so the
+ * retry never fires there and the linux/macos guarantees are unchanged.
+ */
+const WRITE_RETRY_ATTEMPTS = 3;
+/** Delay between write retries (the transient handle closes in ms). */
+const WRITE_RETRY_DELAY_MS = 25;
+
+/**
+ * True when an fs error is one of the transient Windows-style failures:
+ * EPERM/EBUSY/EACCES (same set as lock.ts). ENOENT is NEVER transient here: a
+ * vanished path is a real state, not a retryable condition.
+ */
+function isTransientFsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Rename `from` onto `to`, retrying ONLY the transient EPERM/EBUSY/EACCES with
+ * the bounded policy above. Returns on success; rethrows the last error when
+ * the retries are exhausted or the error is not transient (the caller keeps
+ * the typed `write_error` mapping). The first attempt success path performs
+ * no sleep, so POSIX behavior is unchanged.
+ */
+function renameWithTransientRetry(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      if (!isTransientFsError(error) || attempt >= WRITE_RETRY_ATTEMPTS) {
+        throw error;
+      }
+      sleepSync(WRITE_RETRY_DELAY_MS);
+    }
+  }
+}
+
 function writeAtomic(sceneFile: string, value: unknown): void {
   const data = `${JSON.stringify(value, null, 2)}\n`;
   const tmp = join(dirname(sceneFile), `.${basename(sceneFile)}.${process.pid}.${randomUUID()}.tmp`);
   try {
     writeFileSync(tmp, data, "utf8");
-    renameSync(tmp, sceneFile);
+    renameWithTransientRetry(tmp, sceneFile);
   } catch (error) {
     try {
       rmSync(tmp, { force: true });

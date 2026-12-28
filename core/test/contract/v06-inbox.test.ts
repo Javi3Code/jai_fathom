@@ -522,6 +522,54 @@ describe("listInbox: board-wide decision queue", () => {
     expect((thrown as { code: string }).code).toBe("invalid_json");
   });
 
+  it("with a space_id filter reads only the matching scene: an unrelated corrupt scene file never fails the call", () => {
+    // v0.36 regression guard (baseline ffc2b53): the space filter skips
+    // non-matching spaces BEFORE getScene, so an unrelated corrupt scene is
+    // never read/validated and the filtered inbox still succeeds with its
+    // baseline items and totals.
+    const base = addNode(makeScene("page:inbox-a"), "A1");
+    const nodeId = base.semantic_layer.nodes[0].id;
+    const first = proposeAction(base, {
+      change_kind: "modify",
+      target: "A1",
+      preview: "First A proposal",
+      origin: "agent:architect",
+      payload: { element_id: nodeId, patch: { title: "Renamed once" } },
+    });
+    const second = proposeAction(first, {
+      change_kind: "modify",
+      target: "A1",
+      preview: "Second A proposal",
+      origin: "agent:architect",
+      payload: { element_id: nodeId, patch: { title: "Renamed twice" } },
+    });
+    const actions = second.semantic_layer.agent_actions;
+    for (const action of actions) action.created_at = PROPOSAL_CREATED_AT; // pin stored timestamp
+    saveScene(scenesDir, second);
+    saveBoard(scenesDir, boardWithSpaces("page:inbox-a", "page:gamma"));
+    writeFileSync(join(scenesDir, `${encodeURIComponent("page:gamma")}.json`), "{ not json", "utf8");
+
+    const inbox = listInbox(scenesDir, { space_id: "page:inbox-a" }, NOW);
+    expect(inbox.truncated).toBeUndefined();
+    expect(inbox.totals).toEqual({ proposals: 2, questions: 0, results: 0, events: 0, total: 2 });
+    const previewById = new Map([
+      [actions[0].proposal_id, "First A proposal"],
+      [actions[1].proposal_id, "Second A proposal"],
+    ]);
+    const expectedIds = [...previewById.keys()].sort();
+    expect(inbox.items).toEqual(
+      expectedIds.map((id) => ({
+        kind: "proposal",
+        space_id: "page:inbox-a",
+        id,
+        preview: previewById.get(id),
+        origin: "agent:architect",
+        queued_at: PROPOSAL_CREATED_AT,
+        queued_age_ms: NOW - Date.parse(PROPOSAL_CREATED_AT),
+      })),
+    );
+  });
+
   it("skips an awaiting_input session that carries no open question", () => {
     let board = boardWithSpaces("page:inbox-a");
     const { board: opened, session } = openSession(board, {

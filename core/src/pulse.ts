@@ -42,12 +42,10 @@
  * Read-only: the board and the scenes are never written.
  */
 import { getBoard } from "./board.js";
-import { FathomStoreError } from "./errors.js";
 import { buildEventBatch, type PulseEvents } from "./events.js";
-import { INBOX_LIMIT_MAX, listInbox } from "./inbox.js";
+import { INBOX_LIMIT_MAX, listInboxFromScan, scanSceneProposals } from "./inbox.js";
 import { buildOrgChart, type OrgChart } from "./org-chart.js";
 import { buildSchedulingState, type SchedulingState } from "./scheduler.js";
-import { getScene } from "./store.js";
 import type { SessionState, WorkSession } from "./types.js";
 
 /** Session states that are still live (the draft side of the view). */
@@ -176,25 +174,6 @@ function pulseSession(session: WorkSession): PulseSession {
 }
 
 /**
- * Count the decided (non-pending) proposals of one space's scene file. A
- * board space without a scene file holds no proposals (zero counts — the
- * inbox discipline: scene files are the proposal source); any other read
- * failure (a corrupt scene file) surfaces as its typed error, never hidden.
- */
-function countDecidedProposals(scenesDir: string, spaceId: string): number {
-  let scene;
-  try {
-    scene = getScene(scenesDir, spaceId);
-  } catch (error) {
-    if (error instanceof FathomStoreError && error.code === "scene_not_found") {
-      return 0;
-    }
-    throw error;
-  }
-  return scene.semantic_layer.agent_actions.filter((action) => action.state !== "pending").length;
-}
-
-/**
  * Render the board's live control-surface state (v0.6 T4): one row per space
  * on the board separating the DRAFT (revisable: pending proposals, active
  * sessions with their steer depth / open question / variant-request presence,
@@ -207,16 +186,19 @@ function countDecidedProposals(scenesDir: string, spaceId: string): number {
 export function boardPulse(scenesDir: string, input: BoardPulseInput = {}): BoardPulse {
   const board = getBoard(scenesDir); // missing board -> board_not_found (convention)
 
-  // Board-level pending decisions AND per-space pending proposal counts:
-  // ONE inbox aggregation (v0.7 hardening — the previous per-space listInbox
-  // re-runs cost S+1 full scans). The single call keeps the row/totals
-  // alignment guarantee: rows and totals derive from the same snapshot, so
-  // they can never diverge. The space_id filter (when present) narrows the
-  // call exactly like _inbox_list; the limit is the maximum page (500) so
-  // the derived per-space counts cover the full queue up to that bound
-  // (beyond it, rows reflect the page while totals stay full — the same
-  // page/totals semantics as _inbox_list).
-  const inbox = listInbox(scenesDir, {
+  // Board-level pending decisions, per-space pending proposal counts AND the
+  // decided-proposal counts derive from ONE scene scan + inbox aggregation
+  // (v0.7 hardening: one inbox call; v0.36 S4: each scene file read/validated
+  // at most once per call — the scan also feeds the decided counts, so
+  // board rows never re-read their scene). The single scan keeps the
+  // row/totals alignment guarantee: rows and totals derive from the same
+  // snapshot, so they can never diverge. The space_id filter (when present)
+  // narrows the inbox result exactly like _inbox_list; the limit is the
+  // maximum page (500) so the derived per-space counts cover the full queue
+  // up to that bound (beyond it, rows reflect the page while totals stay
+  // full — the same page/totals semantics as _inbox_list).
+  const scan = scanSceneProposals(scenesDir);
+  const inbox = listInboxFromScan(scan, board, {
     ...(input.space_id !== undefined ? { space_id: input.space_id } : {}),
     limit: INBOX_LIMIT_MAX,
   });
@@ -227,6 +209,13 @@ export function boardPulse(scenesDir: string, input: BoardPulseInput = {}): Boar
   for (const item of inbox.items) {
     if (item.kind !== "proposal" || item.space_id === undefined) continue;
     pendingProposalsBySpace.set(item.space_id, (pendingProposalsBySpace.get(item.space_id) ?? 0) + 1);
+  }
+  // Decided-proposal counts derived from the SAME scene scan: a board space
+  // without a scene file holds no proposals (zero counts — the inbox
+  // discipline: scene files are the proposal source).
+  const decidedProposalsBySpace = new Map<string, number>();
+  for (const scanned of scan.scenes) {
+    decidedProposalsBySpace.set(scanned.space_id, scanned.decided_proposals);
   }
 
   // Rows: the spaces on the board (the filter narrows them). A space the
@@ -277,7 +266,7 @@ export function boardPulse(scenesDir: string, input: BoardPulseInput = {}): Boar
         returned_results: returnedResults,
       },
       applied: {
-        decided_proposals: countDecidedProposals(scenesDir, space.space_id),
+        decided_proposals: decidedProposalsBySpace.get(space.space_id) ?? 0,
         terminal_sessions: terminalSessions.length,
         decided_results: decidedResults,
       },
@@ -307,12 +296,12 @@ export function boardPulse(scenesDir: string, input: BoardPulseInput = {}): Boar
     // v0.9 T2: the scheduling dimension (additive output field). Board-wide
     // (the org_chart/events precedent): handoffs and events carry no space.
     // The proposal side needs an unfiltered inbox snapshot; when the space
-    // filter is present the single filtered call above cannot serve it, so a
-    // second (unfiltered) aggregation runs — one extra full scan under a
-    // filter, never per-space (the v0.7 hardening bound).
+    // filter is present the single filtered call above cannot serve it, so
+    // the unfiltered aggregation is assembled from the SAME scene scan
+    // (v0.36 S4: zero extra scene reads, never a second full scan).
     scheduling: buildSchedulingState(board, {
       pending_proposals: (input.space_id !== undefined
-        ? listInbox(scenesDir, { limit: INBOX_LIMIT_MAX })
+        ? listInboxFromScan(scan, board, { limit: INBOX_LIMIT_MAX })
         : inbox
       ).items
         .filter((item) => item.kind === "proposal")

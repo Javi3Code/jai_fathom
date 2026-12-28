@@ -4,7 +4,7 @@
  *
  * Measures, at increasing scales (1k / 5k / 10k elements, 2x typed relations
  * per element — the v012 convention), the wall-clock time and the record
- * count of the five public paths the scale story rests on:
+ * count of the public paths the scale story rests on:
  *
  *   1. buildSceneBulk        — the O(N) bulk assembly (v0.14, the additive
  *                              path around the pure builders' O(scene)-per-op
@@ -13,9 +13,19 @@
  *                              the schema/integrity gates on both sides),
  *   3. updateScene mutate    — lock -> load -> mutate (100 titles) ->
  *                              validate -> integrity -> atomic write,
- *   4. buildSceneHistory     — the navigable version chain over the scene
+ *   4. listInbox             — the board-wide decision queue (v0.6): board
+ *                              read + scene scan with the schema/integrity
+ *                              gates on every scene file,
+ *   5. boardPulse            — the live control surface (v0.6): one inbox
+ *                              aggregation plus the applied-side scene scan
+ *                              and the board dimensions,
+ *   6. recordCommand append  — one append to the 600-entry command log
+ *                              (v0.8): read + validate + rewrite the WHOLE
+ *                              log per append (O(n) per append, O(n^2) over
+ *                              n appends — compactCommandLog is the remedy),
+ *   7. buildSceneHistory     — the navigable version chain over the scene
  *                              records with a command-log window (v0.9 T1),
- *   5. compactCommandLog     — the REM compaction over a 600-entry log
+ *   8. compactCommandLog     — the REM compaction over a 600-entry log
  *                              (v0.9 T4, anchor-preserving retention).
  *
  * It asserts NOTHING (a measurement tool, not a test) and exits 0; a thrown
@@ -90,6 +100,11 @@ const REQUIRED_EXPORTS = [
   "saveScene",
   "getScene",
   "updateScene",
+  "createBoard",
+  "saveBoard",
+  "createPrimarySpace",
+  "listInbox",
+  "boardPulse",
   "recordCommand",
   "listCommands",
   "buildSceneHistory",
@@ -217,7 +232,8 @@ async function main() {
     `node ${process.version} — core loaded from ${via}; ` +
       `scales: ${scales.map((s) => s.label).join("/")} elements, ` +
       `${RELATION_RATIO}x typed relations; updateScene patches ${PATCH_COUNT} titles; ` +
-      `command log: ${COMMAND_COUNT} entries; measurement only — no assertions.`,
+      `command log: ${COMMAND_COUNT} entries (+ one measured append); ` +
+      "measurement only — no assertions.",
   );
   console.log("");
 
@@ -256,6 +272,25 @@ async function main() {
       scene = t.out;
       rows.push({ scale: scale.label, op: `updateScene (patch ${PATCH_COUNT})`, ms: t.ms, ops: n + r });
 
+      // Board setup (NOT measured): register the bench space so the inbox
+      // and the pulse have a board to read (both require board.json).
+      let board = core.createBoard();
+      board = core.createPrimarySpace(board, {
+        space_id: space,
+        title: `bench ${scale.label}`,
+      });
+      core.saveBoard(dir, board);
+
+      // 4. listInbox — board read + scene scan with the schema/integrity
+      //    gates (the v0.6 decision queue over the scene files).
+      t = timeIt(() => core.listInbox(dir));
+      rows.push({ scale: scale.label, op: "listInbox", ms: t.ms, ops: n + r });
+
+      // 5. boardPulse — the v0.6 control surface: one inbox aggregation +
+      //    the applied-side scene scan + the board dimensions.
+      t = timeIt(() => core.boardPulse(dir));
+      rows.push({ scale: scale.label, op: "boardPulse", ms: t.ms, ops: n + r });
+
       // Command-log setup (NOT measured): 600 entries, some payload-
       // referencing scene records so the history spine links are exercised.
       for (let i = 0; i < COMMAND_COUNT; i += 1) {
@@ -266,16 +301,35 @@ async function main() {
           space_id: space,
         });
       }
+      // 6. recordCommand append — one append to the 600-entry log: the
+      //    append reads, validates and rewrites the WHOLE log (O(n) per
+      //    append, O(n^2) over n appends). This extra entry is removed by
+      //    the compaction below (keep 100).
+      t = timeIt(() =>
+        core.recordCommand(dir, {
+          kind: "cmd:bench-append",
+          actor: "bench",
+          payload: { appended: true },
+          space_id: space,
+        }),
+      );
+      rows.push({
+        scale: scale.label,
+        op: `recordCommand append (log ${COMMAND_COUNT})`,
+        ms: t.ms,
+        ops: COMMAND_COUNT,
+      });
+
       const entries = core.listCommands(dir, { limit: HISTORY_LIMIT }).entries;
 
-      // 4. buildSceneHistory — collect + chronological sort over every
+      // 7. buildSceneHistory — collect + chronological sort over every
       //    scene record, spine-linked against the command window.
       t = timeIt(() =>
         core.buildSceneHistory(scene, entries, { limit: HISTORY_LIMIT }),
       );
       rows.push({ scale: scale.label, op: "buildSceneHistory", ms: t.ms, ops: n + r });
 
-      // 5. compactCommandLog — anchor-preserving retention over the log.
+      // 8. compactCommandLog — anchor-preserving retention over the log.
       t = timeIt(() => core.compactCommandLog(dir, { keep: COMPACT_KEEP }));
       rows.push({
         scale: scale.label,

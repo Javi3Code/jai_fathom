@@ -38,7 +38,7 @@ detects both and prints which entry point to use.
 
 At increasing scales — **1k / 5k / 10k elements** with **2× typed relations
 per element** (the v012 ratio), a 600-entry command log, and a 100-title
-mutation — the wall-clock time and record count of the five public paths the
+mutation — the wall-clock time and record count of the public paths the
 scale story rests on:
 
 | Operation | What it exercises |
@@ -46,8 +46,18 @@ scale story rests on:
 | `buildSceneBulk` | the O(N) bulk assembly (v0.14): single pass, per-item O(1) guards, ONE finalize gate |
 | store round-trip (`saveScene` + `getScene`) | write + read-back with the schema/integrity gates on both sides |
 | `updateScene` (patch 100 titles) | lock → load → mutate → validate → integrity → atomic write |
+| `listInbox` | the board-wide decision queue (v0.6): board read + scene scan with the schema/integrity gates |
+| `boardPulse` | the live control surface (v0.6): ONE unfiltered scene scan feeding the inbox aggregation, the applied-side decided counts and the unfiltered scheduling snapshot + board dimensions |
+| `recordCommand` append (log 600) | one append to the 600-entry log: read + validate + rewrite the WHOLE log |
 | `buildSceneHistory` | the navigable version chain (v0.9 T1): collect + chronological sort over every scene record, spine-linked against the command window |
 | `compactCommandLog` | the REM compaction (v0.9 T4): anchor-preserving retention over the log |
+
+The **command-log append** case measures the per-append cost on the large
+(600-entry) log: `recordCommand` reads, validates and rewrites the whole log
+on every append, so cost is **O(n) per append** and **O(n²) over n appends**
+(see `core/README.md` — `_command_log_compact` is the documented remedy).
+The measured append is an extra `cmd:bench-append` entry; the compaction case
+below removes it along with the older entries.
 
 Output is a table of `scale | operation | ms | ops | ops/s`, where `ops` is
 the scene records the operation processes (elements + relations; the
@@ -69,6 +79,19 @@ operation:
   ~45 ms at 10k elements + 20k relations. (The first scale can look slower
   than the second: JIT warm-up and ajv schema compilation land on the first
   build.)
+- **`listInbox` / `boardPulse` (linear per call):** both read and validate
+  every scene file through the same `getScene` gate, once per call
+  (`listInbox` narrows the scan to the filtered space when `space_id` is
+  given). `boardPulse` runs ONE unfiltered scene scan and derives from that
+  same scan the inbox aggregation (whichever `space_id` filter the caller
+  passed), the applied-side decided-proposal counts and — under a space
+  filter — the unfiltered scheduling snapshot; no scene is read twice. On top
+  of that scan it builds the board dimensions (org chart, events, scheduling),
+  and in the measured run it costs roughly twice `listInbox`. At 10k elements
+  `listInbox` is tens of ms and `boardPulse` ~100 ms.
+- **`recordCommand` append (linear per append):** ~1 ms for one append to the
+  600-entry log; the cost grows with the log size (O(n) per append, O(n²)
+  over n appends) — `_command_log_compact` is the documented remedy.
 - **`buildSceneHistory` / `compactCommandLog`:** sub-150 ms at every measured
   scale (history sorts all records; compaction rewrites the 600-entry log).
 
@@ -102,7 +125,8 @@ machine at one point in time, not performance guarantees or regression
 thresholds — wall-clock varies by machine, load and Node build. Compare scales
 and ratios, not absolute numbers.
 
-- **Date:** 2026-12-24
+- **Date:** 2026-12-24 (original five-operation run; the `listInbox`,
+  `boardPulse` and `recordCommand append` cases were added on 2026-12-28).
 - **Environment:** macOS 27.2 (Darwin 27.2.0, arm64, `MacStudio-de-javitxy.local`),
   Node `v22.23.5`, core loaded from `core/src` via `tsx` (no build step).
 - **Command (default):** `core/node_modules/.bin/tsx core/bench/bench.mjs`
@@ -129,3 +153,20 @@ file to resolve provenance/crystallization anchors, so its cost grows with scene
 size — 1661.9 ms at 100k vs 122.6 ms at 10k (the bench scene carries no
 anchors, so that is the scene read/validate cost, not anchor matching). These
 are observations on the development machine, not a contract.
+
+### Expanded bench run (new measurement cases)
+
+- **Date:** 2026-12-28
+- **Environment:** Node `v26.14.0`, core loaded from `core/src` via `tsx`.
+- **Command (default):** `core/node_modules/.bin/tsx core/bench/bench.mjs`
+  (exit 0, ~3.3 s end to end; no 100k run for this expansion).
+
+| Scale | listInbox | boardPulse | recordCommand append (log 600) |
+| --- | --- | --- | --- |
+| 1k | 6.5 | 13.4 | 1.1 |
+| 5k | 30.0 | 57.6 | 1.3 |
+| 10k | 58.0 | 115.0 | 1.0 |
+
+`listInbox` and `boardPulse` grow with the scene size (both read+validate the
+whole scene), while the 600-entry command-log append stays ~1 ms per append;
+the quadratic term is in the **sequence** of appends, not a single one.

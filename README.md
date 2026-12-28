@@ -37,7 +37,9 @@ Three pillars:
 - **`audio/`** — an agnostic STT/TTS adapter module (ports + config-bound local adapters;
   the ADR 0006 module shape).
 - **`core/bench/`** — a repeatable large-scene scale benchmark (a measurement tool, not a
-  test; [`core/bench/README.md`](core/bench/README.md)).
+  test; [`core/bench/README.md`](core/bench/README.md)): scene scale paths plus inbox
+  (`listInbox`), board pulse (`boardPulse`) and command-log append measurements, with the
+  documented O(n)-per-append growth bound.
 - **Process** — [`INTEGRATIONS.md`](INTEGRATIONS.md) (external developer guide: MCP
   deployment, the optional Rhizoma memory provider, library integration, the
   agent-creation tutorial, contract migrations),
