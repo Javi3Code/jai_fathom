@@ -27,9 +27,16 @@ import {
   updateScene,
   validateScene,
   SEMANTIC_CATEGORIES,
+  type Scene,
   type UiSurface,
 } from "../../src/index.js";
 import { AGENT, HUMAN, addNode, makeScene } from "./helpers.js";
+
+/** Resolve the proposal appended by the latest proposeAction (never a positional index). */
+function lastProposalId(scene: Scene): string {
+  const actions = scene.semantic_layer.agent_actions;
+  return actions[actions.length - 1].proposal_id;
+}
 
 let scenesDir: string;
 
@@ -99,6 +106,7 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
         input: { semantic_type: "task", title: "Informe final", provenance: AGENT, key: "A3" },
       },
     });
+    const proposalId = lastProposalId(scene);
 
     // All seven categories are present and the scene validates before saving.
     expect(scene.semantic_layer.nodes).toHaveLength(3);
@@ -181,15 +189,17 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
 
     // The pending proposal is untouched by human content edits (INV-12):
     // still pending, no decision, and the proposed A3 was NOT silently created.
-    const proposal = read.semantic_layer.agent_actions[0];
-    expect(proposal.state).toBe("pending");
-    expect(proposal.decision).toBeUndefined();
+    const proposal = read.semantic_layer.agent_actions.find(
+      (action) => action.proposal_id === proposalId,
+    );
+    expect(proposal?.state).toBe("pending");
+    expect(proposal?.decision).toBeUndefined();
     expect(readNodes.some((n) => n.key === "A3")).toBe(false);
     expect(validateScene(read).valid).toBe(true);
 
     // The human decision still applies cleanly on top of the round-tripped scene.
     const decided = decideProposal(read, {
-      proposal_id: proposal.proposal_id,
+      proposal_id: proposalId,
       outcome: "accepted",
       actor: "operator",
       rationale: "keep it",
@@ -198,7 +208,9 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
     expect(resolveKey(decided, "a3").element_id).toBe(
       decided.semantic_layer.nodes.find((n) => n.key === "A3")!.id,
     );
-    expect(decided.semantic_layer.agent_actions[0].state).toBe("accepted");
+    expect(
+      decided.semantic_layer.agent_actions.find((action) => action.proposal_id === proposalId)?.state,
+    ).toBe("accepted");
 
     // Rejected-input discipline at the store level: a mutate that would break
     // referential integrity (a1 is contained by a container and anchored by a
@@ -234,7 +246,7 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
       origin: "agent:ux",
       payload: { surface },
     });
-    const addId = proposedAdd.semantic_layer.agent_actions[0].proposal_id;
+    const addId = lastProposalId(proposedAdd);
     expect(proposedAdd.semantic_layer.ui_surfaces).toEqual([]);
     scene = decideProposal(proposedAdd, {
       proposal_id: addId,
@@ -265,7 +277,7 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
         },
       },
     });
-    const styleId = proposedStyle.semantic_layer.agent_actions[1].proposal_id;
+    const styleId = lastProposalId(proposedStyle);
     const styled = decideProposal(proposedStyle, {
       proposal_id: styleId,
       outcome: "accepted",
@@ -289,7 +301,7 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
       origin: "agent:ux",
       payload: { surface_id: "uis:home", style: {} },
     });
-    const clearId = proposedClear.semantic_layer.agent_actions[2].proposal_id;
+    const clearId = lastProposalId(proposedClear);
     const cleared = decideProposal(proposedClear, {
       proposal_id: clearId,
       outcome: "accepted",

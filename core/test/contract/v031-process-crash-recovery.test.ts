@@ -829,12 +829,12 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
         [dir],
       );
       try {
-        // The child has committed at least 12 real appends.
+        // The child has committed at least 12 real appends (total includes seed).
         await waitForChildProgress(
           handle,
-          () => listCommands(dir, { limit: 500 }).total >= 12,
+          () => listCommands(dir, { limit: 500 }).total >= 13,
           30_000,
-          "the command-log child to commit >= 12 appends",
+          "the command-log child to commit seed + at least 12 appends",
         );
       } catch (error) {
         handle.child.kill("SIGKILL");

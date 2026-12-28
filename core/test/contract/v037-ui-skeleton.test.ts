@@ -378,7 +378,7 @@ describe("ui surfaces integrity: typed errors", () => {
 // ---------------------------------------------------------------------------
 
 describe("upgrade lift 0.6.0 → 0.7.0", () => {
-  it("lifts a stored 0.6.0 scene by adding ui_surfaces: [] and leaving visual_layer untouched", () => {
+  it("lifts a stored 0.6.0 scene by adding ui_surfaces: [] and preserving a stored orphan ui_boxes map literally", () => {
     let current = createScene("page:lift-060");
     current = addSurfaceViaProposal(current, validSurface()).scene;
     current = styleViaProposal(current, "uis:home", { "uib:page": { fill: "#fff" } });
@@ -393,10 +393,19 @@ describe("upgrade lift 0.6.0 → 0.7.0", () => {
     const upgraded = upgradeScene(legacy);
     expect(upgraded.schema_version).toBe("0.7.0");
     expect(upgraded.semantic_layer.ui_surfaces).toEqual([]);
-    // The lift does NOT touch visual_layer: stored ui_boxes (if any) stays as-is
-    // and an absent ui_boxes is never fabricated.
+    // The lift does NOT touch visual_layer: a stored ui_boxes map is carried
+    // over literally (never dropped, never fabricated). 0.6.0 predates
+    // ui_surfaces, so any stored ui_boxes key is an orphan in the lifted scene:
+    // the scene is schema-valid, but assertSceneIntegrity rejects the orphan
+    // key with dangling_reference (the lift never repairs stored data).
     expect(upgraded.visual_layer).toEqual(visualBefore);
     expect(validateScene(upgraded).valid).toBe(true);
+    expectError(
+      () => assertSceneIntegrity(upgraded),
+      FathomIntegrityError,
+      "dangling_reference",
+      "lifted orphan ui_boxes key",
+    );
   });
 
   it("does not fabricate visual_layer.ui_boxes on a 0.6.0 scene that had none", () => {
@@ -410,6 +419,9 @@ describe("upgrade lift 0.6.0 → 0.7.0", () => {
     const upgraded = upgradeScene(legacy);
     expect(upgraded.visual_layer).toEqual(current.visual_layer);
     expect("ui_boxes" in upgraded.visual_layer).toBe(false);
+    // Orphan-free lifted scene: schema-valid and content-valid.
+    expect(validateScene(upgraded).valid).toBe(true);
+    assertSceneIntegrity(upgraded);
   });
 
   it("older versions chain to 0.7.0 (0.1.0 adds relations [] and ui_surfaces [], 0.5.0 adds ui_surfaces [])", () => {
@@ -718,7 +730,7 @@ describe("ui surface proposals: validation errors and precedence", () => {
     );
   });
 
-  it("replace: unknown_target before target_mismatch, then surface_id coherence and tree revalidation", () => {
+  it("replace precedence order: unknown_target, then target_mismatch (payload surface_id vs target), then surface_id coherence, then tree revalidation", () => {
     let scene = createScene("page:prop-replace-errors");
     scene = addSurfaceViaProposal(scene, validSurface()).scene;
 
@@ -1076,14 +1088,15 @@ describe("ui_style_set semantics and cascade prune", () => {
     expect(validateScene(empty).valid).toBe(true);
   });
 
-  it("replacing a surface with a box_id already used by another surface is rejected as duplicate_id", () => {
+  it("proposing a replace with a box_id already used by another surface is rejected at propose time as duplicate_id", () => {
     let scene = createScene("page:cascade-shared-box");
     scene = addSurfaceViaProposal(scene, validSurface()).scene;
     scene = addSurfaceViaProposal(scene, secondSurface()).scene;
     scene = styleViaProposal(scene, "uis:home", { "uib:page": { fill: "#111" } });
     const before = structuredClone(scene);
     // Box ids are unique across the whole scene (visual_layer.ui_boxes is a
-    // scene-wide key space), so a cross-surface collision cannot be applied.
+    // scene-wide key space), so a cross-surface collision is rejected at
+    // propose time: no pending proposal is created for an unappliable surface.
     const replacement: UiSurface = {
       ...validSurface(),
       boxes: [
@@ -1091,28 +1104,26 @@ describe("ui_style_set semantics and cascade prune", () => {
         { box_id: "uib:settings-form", parent: "uib:page", role: "form" },
       ],
     };
-    const proposed = proposeAction(scene, {
-      change_kind: "ui_surface_replace",
-      target: "uis:home",
-      preview: "Replace Home reusing a settings box id",
-      origin: "agent:ux",
-      payload: { surface_id: "uis:home", surface: replacement },
-    });
     expectError(
       () =>
-        decideProposal(proposed, {
-          proposal_id: lastProposalId(proposed),
-          outcome: "accepted",
-          actor: "operator",
+        proposeAction(scene, {
+          change_kind: "ui_surface_replace",
+          target: "uis:home",
+          preview: "Replace Home reusing a settings box id",
+          origin: "agent:ux",
+          payload: { surface_id: "uis:home", surface: replacement },
         }),
       FathomIntegrityError,
       "duplicate_id",
-      "cross-surface duplicate box_id on replace",
+      "cross-surface duplicate box_id on replace at propose time",
     );
-    // The rejected application leaves the scene and its style untouched, so the
-    // surviving box keeps its style entry.
+    // The call leaves the scene, its surfaces, its style and its proposals
+    // untouched (pending never created; the decision-time integrity check stays
+    // the backstop when a pending proposal conflicts with a later scene change).
+    expect(scene).toEqual(before);
     expect(scene.semantic_layer.ui_surfaces).toEqual(before.semantic_layer.ui_surfaces);
     expect(scene.visual_layer.ui_boxes).toEqual({ "uib:page": { fill: "#111" } });
+    expect(scene.semantic_layer.agent_actions).toEqual(before.semantic_layer.agent_actions);
   });
 });
 
