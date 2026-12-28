@@ -145,7 +145,39 @@ describe("S2: linear UI-surface tree validation", () => {
 
     const scene = createScene("page:deep-chain");
     scene.semantic_layer.ui_surfaces.push(surface);
-    assertSceneIntegrity(scene);
+    // The public integrity path is asserted, not just invoked: the valid 15k
+    // chain passes while a malformed clone rejects with a typed error, proving
+    // the path validates the whole chain.
+    expect(assertSceneIntegrity(scene)).toBeUndefined();
+    const malformed = structuredClone(scene);
+    const deepest = malformed.semantic_layer.ui_surfaces[0].boxes[N - 1];
+    deepest.parent = deepest.box_id;
+    expectError(
+      () => assertSceneIntegrity(malformed),
+      FathomIntegrityError,
+      "ui_parent_cycle",
+      "public scene integrity on a self-parented deep chain",
+    );
+  });
+
+  it("counted work scales linearly across chain sizes (5k, 10k, 20k)", () => {
+    const sizes = [5_000, 10_000, 20_000];
+    const works = sizes.map((N) => {
+      const result = validateUiSurfaceTree(deepChainSurface(N));
+      expect(result.issues).toEqual([]);
+      expect(result.work).toBeGreaterThan(0);
+      // Deterministic linear bound: work <= 8N + 8 for every size.
+      expect(result.work).toBeLessThanOrEqual(8 * N + 8);
+      return result.work;
+    });
+    for (let index = 1; index < works.length; index += 1) {
+      expect(works[index]).toBeGreaterThan(works[index - 1]);
+      // Successive doublings grow by ~2x (no wall clock): the old per-box
+      // ancestor walk would be quadratic (ratio ~4).
+      const ratio = works[index] / works[index - 1];
+      expect(ratio).toBeGreaterThanOrEqual(1.8);
+      expect(ratio).toBeLessThanOrEqual(2.2);
+    }
   });
 
   it("a deep chain with a cycle still reports ui_parent_cycle", () => {
@@ -480,48 +512,70 @@ describe("S3: propose-time scene-wide box_id ownership", () => {
     expect(conflicting).toEqual(beforeDecision);
   });
 
-  it("attributes a scene-wide duplicate box_id to the FIRST owner in semantic_layer.ui_surfaces order", () => {
-    const scene = createScene("page:s4-owner-attribution");
-    // An integrity-invalid stored scene (two surfaces sharing uib:shared):
-    // attribution must be deterministic and first-wins in ui_surfaces order.
-    const firstOwner: UiSurface = {
-      ...secondSurface("uis:first"),
-      boxes: [
-        { box_id: "uib:first-root", parent: null, role: "page" },
-        { box_id: "uib:shared", parent: "uib:first-root", role: "text" },
-      ],
-    };
-    const secondOwner: UiSurface = {
-      ...secondSurface("uis:second"),
-      boxes: [
-        { box_id: "uib:second-root", parent: null, role: "page" },
-        { box_id: "uib:shared", parent: "uib:second-root", role: "text" },
-      ],
-    };
-    scene.semantic_layer.ui_surfaces.push(firstOwner, secondOwner);
-    const before = structuredClone(scene);
-    const colliding: UiSurface = {
-      ...validSurface("uis:new"),
-      boxes: [
-        { box_id: "uib:new-root", parent: null, role: "page" },
-        { box_id: "uib:shared", parent: "uib:new-root", role: "text" },
-      ],
-    };
-    const thrown = captureThrow(() =>
-      proposeAction(scene, {
-        change_kind: "ui_surface_add",
-        target: "uis:new",
-        preview: "colliding with a box owned by two stored surfaces",
-        origin: "agent:ux",
-        payload: { surface: colliding },
-      }),
-    );
-    expect(thrown).toBeInstanceOf(FathomIntegrityError);
-    expect((thrown as FathomIntegrityError).code).toBe("duplicate_id");
-    expect((thrown as Error).message).toContain("already owned by UI surface 'uis:first'");
-    expect((thrown as Error).message).not.toContain("uis:second");
-    expect(scene).toEqual(before);
-  });
+  it.each([
+    {
+      label: "declared [uis:zeta, uis:alpha]",
+      declared: ["uis:zeta", "uis:alpha"],
+      expectedOwner: "uis:zeta",
+      otherOwner: "uis:alpha",
+    },
+    {
+      label: "reversed declaration [uis:alpha, uis:zeta]",
+      declared: ["uis:alpha", "uis:zeta"],
+      expectedOwner: "uis:alpha",
+      otherOwner: "uis:zeta",
+    },
+  ])(
+    "attributes a scene-wide duplicate box_id to the first-DECLARED owner ($label), not alphabetical or last-wins",
+    ({ declared, expectedOwner, otherOwner }) => {
+      const scene = createScene("page:s4-owner-attribution");
+      // An integrity-invalid stored scene (both surfaces share uib:shared):
+      // attribution must follow declaration order, not alphabetical order or
+      // last-wins. In the first case declaration-first (uis:zeta) differs from
+      // both alphabetical-first and last-declared (uis:alpha); the reversed
+      // case differs from last-wins (uis:zeta).
+      const ownerSurface = (surfaceId: string): UiSurface => ({
+        ...secondSurface(surfaceId),
+        boxes: [
+          {
+            box_id: `uib:${surfaceId.replace("uis:", "")}-root`,
+            parent: null,
+            role: "page",
+          },
+          {
+            box_id: "uib:shared",
+            parent: `uib:${surfaceId.replace("uis:", "")}-root`,
+            role: "text",
+          },
+        ],
+      });
+      scene.semantic_layer.ui_surfaces.push(...declared.map(ownerSurface));
+      const before = structuredClone(scene);
+      const colliding: UiSurface = {
+        ...validSurface("uis:new"),
+        boxes: [
+          { box_id: "uib:new-root", parent: null, role: "page" },
+          { box_id: "uib:shared", parent: "uib:new-root", role: "text" },
+        ],
+      };
+      const thrown = captureThrow(() =>
+        proposeAction(scene, {
+          change_kind: "ui_surface_add",
+          target: "uis:new",
+          preview: "colliding with a box owned by two stored surfaces",
+          origin: "agent:ux",
+          payload: { surface: colliding },
+        }),
+      );
+      expect(thrown).toBeInstanceOf(FathomIntegrityError);
+      expect((thrown as FathomIntegrityError).code).toBe("duplicate_id");
+      expect((thrown as Error).message).toContain(
+        `already owned by UI surface '${expectedOwner}'`,
+      );
+      expect((thrown as Error).message).not.toContain(otherOwner);
+      expect(scene).toEqual(before);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
