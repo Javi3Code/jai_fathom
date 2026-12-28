@@ -37,6 +37,8 @@
   var picker = document.getElementById("space-picker");
   var filterInput = document.getElementById("filter");
   var btnSemantic = document.getElementById("btn-semantic");
+  // T2 (fathom-ui-skeleton-view): the UI skeleton view-mode toggle (Esqueleto <-> Estilo).
+  var btnUiMode = document.getElementById("btn-ui-mode");
   var btnZoomIn = document.getElementById("btn-zoom-in");
   var btnZoomOut = document.getElementById("btn-zoom-out");
   var btnFit = document.getElementById("btn-fit");
@@ -74,8 +76,13 @@
     showError("interact.js did not load (open the viewer through the workspace bridge).");
     return;
   }
+  if (!window.FathomUiView) {
+    showError("ui-view.mjs did not load (open the viewer through the workspace bridge).");
+    return;
+  }
   var R = window.FathomRender;
   var I = window.FathomInteract;
+  var UI = window.FathomUiView;
   var ctx = canvas.getContext("2d");
 
   // --- shell state ----------------------------------------------------------
@@ -102,6 +109,13 @@
   // the open edit form belongs to (null = the form is closed).
   var loadedScene = null;
   var editFormFor = null;
+  // T2 (fathom-ui-skeleton-view): the raw scene the UI skeleton canvas lays
+  // out (read-only) and the UI view mode — a VIEW-ONLY state. "skeleton"
+  // (default: wireframe, ignores visual_layer.ui_boxes) <-> "styled" (uses
+  // the stored ui_boxes styles). Toggling only re-renders: the scene is never
+  // written, so toggling back preserves the stored styles.
+  var uiScene = null;
+  var uiViewMode = UI.DEFAULT_MODE;
   // UX increment 1: the pending ledger records of the loaded space (GET
   // /api/proposals — read-only listing) and the ghost whose preview the
   // inspector shows (null when no ghost is selected).
@@ -128,6 +142,8 @@
   function setControlsEnabled(enabled) {
     filterInput.disabled = !enabled;
     btnSemantic.disabled = !enabled;
+    // The UI view toggle only applies to scenes with ui_surfaces.
+    btnUiMode.disabled = !enabled || !UI.hasUiSurfaces(uiScene);
     btnZoomIn.disabled = !enabled;
     btnZoomOut.disabled = !enabled;
     btnFit.disabled = !enabled;
@@ -249,6 +265,97 @@
     };
   }
 
+  // --- T2: the UI skeleton canvas (scenes with semantic_layer.ui_surfaces) ---
+  //
+  // The view state is pure (window.FathomUiView): hasUiSurfaces(scene) picks
+  // the canvas, uiSkeletonView(scene, mode, layoutUiSkeleton) resolves the
+  // model in the current view mode. The view mode is view-only — the renderer
+  // reads the scene and never mutates it (stored ui_boxes styles survive the
+  // toggle). Scenes without surfaces keep today's element canvas untouched.
+
+  function uiSkeletonActive() {
+    return UI.hasUiSurfaces(uiScene);
+  }
+
+  // Deterministic text fit for the skeleton rect: truncate by available
+  // width (no DOM measuring — the canvas text stays deterministic).
+  function skeletonText(text, width) {
+    var value = typeof text === "string" ? text : "";
+    var max = Math.max(1, Math.floor(width / 7));
+    if (value.length <= max) return value;
+    return value.slice(0, Math.max(0, max - 1)) + "…";
+  }
+
+  function drawUiSkeleton(c) {
+    var view = UI.uiSkeletonView(uiScene, uiViewMode, R.layoutUiSkeleton);
+    if (!view.active || !view.model) return false;
+    var m = view.model;
+    c.save();
+    c.fillStyle = R.PALETTE.base;
+    c.fillRect(0, 0, m.width, m.height);
+
+    // Surface slots: dashed well + title header.
+    for (var i = 0; i < m.surfaces.length; i += 1) {
+      var s = m.surfaces[i];
+      c.save();
+      c.strokeStyle = R.PALETTE.grid;
+      c.lineWidth = 1;
+      c.setLineDash([6, 5]);
+      roundedRect(c, s.x, s.y, s.w, s.h, 8);
+      c.stroke();
+      c.setLineDash([]);
+      c.font = "600 11px ui-monospace, monospace";
+      c.fillStyle = R.PALETTE.cyanDim;
+      c.textAlign = "left";
+      c.fillText(skeletonText(s.title || s.surface_id, s.w - 16), s.x + 8, s.y + 16);
+      c.restore();
+    }
+
+    // Boxes: geometry + resolved visuals straight from the pure model
+    // (wireframe defaults in skeleton mode, ui_boxes overrides in styled).
+    for (var j = 0; j < m.boxes.length; j += 1) {
+      var b = m.boxes[j];
+      c.save();
+      roundedRect(c, b.x, b.y, b.w, b.h, 6);
+      c.fillStyle = b.fill;
+      c.fill();
+      c.strokeStyle = b.stroke;
+      c.lineWidth = 1.5;
+      c.stroke();
+      if (b.role) {
+        c.font = "600 9px ui-monospace, monospace";
+        c.fillStyle = b.textColor;
+        c.textAlign = "left";
+        c.fillText(skeletonText(b.role, b.w - 12), b.x + 6, b.y + 13);
+      }
+      if (typeof b.label === "string" && b.label !== "") {
+        c.font = "12px system-ui, sans-serif";
+        c.fillStyle = b.textColor;
+        c.textAlign = "center";
+        c.fillText(skeletonText(b.label, b.w - 12), b.x + b.w / 2, b.y + b.h / 2 + 4);
+      }
+      c.restore();
+    }
+
+    // Legend: the active view mode (view state only, nothing stored).
+    c.save();
+    c.font = "600 11px ui-monospace, monospace";
+    c.fillStyle = R.PALETTE.cyan;
+    c.textAlign = "left";
+    c.fillText("FATHOM · UI skeleton — " + UI.uiViewModeLabel(view.mode).toLowerCase(), 16, 24);
+    c.font = "10px ui-monospace, monospace";
+    c.fillStyle = R.PALETTE.muted;
+    c.fillText(view.mode === UI.MODE_STYLED
+      ? "estilo — visual_layer.ui_boxes (solo lectura; nada se escribe)"
+      : "esqueleto — wireframe (ignora visual_layer.ui_boxes)", 16, 40);
+    c.fillStyle = R.PALETTE.key;
+    c.fillText(skeletonText(m.sceneId || "", 48 * 7), 16, m.height - 14);
+    c.restore();
+
+    c.restore();
+    return true;
+  }
+
   function draw() {
     if (!model) return;
     var dpr = window.devicePixelRatio || 1;
@@ -266,9 +373,16 @@
     ctx.save();
     ctx.translate(vp.x, vp.y);
     ctx.scale(vp.scale, vp.scale);
-    var vis = viewModel();
-    R.drawScene(ctx, vis); // the pure renderer paints the view model
-    drawOverlays(ctx, vis.nodes, 2 / vp.scale); // selection + focus rings
+    if (uiSkeletonActive()) {
+      // Scenes with ui_surfaces render the UI skeleton model of the current
+      // view mode (skeleton-only <-> styled); deterministic, never touches
+      // the scene.
+      drawUiSkeleton(ctx);
+    } else {
+      var vis = viewModel();
+      R.drawScene(ctx, vis); // the pure renderer paints the view model
+      drawOverlays(ctx, vis.nodes, 2 / vp.scale); // selection + focus rings
+    }
     ctx.restore();
   }
 
@@ -700,6 +814,11 @@
 
   function renderButtons() {
     btnSemantic.setAttribute("aria-pressed", state().showSemantic ? "true" : "false");
+    // The UI skeleton view toggle: only for scenes with surfaces; text and
+    // aria-pressed reflect the view mode only (never scene state).
+    btnUiMode.disabled = !model || !uiSkeletonActive();
+    btnUiMode.setAttribute("aria-pressed", uiViewMode === UI.MODE_STYLED ? "true" : "false");
+    btnUiMode.textContent = "Vista UI: " + UI.uiViewModeLabel(uiViewMode);
     var enabled = !!model;
     btnUndo.disabled = !enabled || !I.canUndo(history);
     btnRedo.disabled = !enabled || !I.canRedo(history);
@@ -752,6 +871,15 @@
     canvas.classList.remove("grabbing");
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
     if (!drag.moved) {
+      if (uiSkeletonActive()) {
+        // The UI skeleton canvas has no element nodes to hit-test: the click
+        // only reports the view state (the scene is never written).
+        setStatus("Vista de esqueleto UI (" + UI.uiViewModeLabel(uiViewMode) +
+          ") — la selección de nodos pertenece al lienzo de elementos.");
+        drag = null;
+        sync();
+        return;
+      }
       // Click: select the topmost visible node under the pointer
       // (shift toggles add/remove; a miss clears the selection).
       var rect = canvas.getBoundingClientRect();
@@ -812,6 +940,14 @@
   canvas.addEventListener("keydown", function (e) {
     if (!model) return;
     var s = state();
+    // The UI skeleton canvas has no element nodes to focus/select: the
+    // selection keys belong to the element canvas (zoom + undo still work).
+    if (uiSkeletonActive() &&
+        (e.key === "ArrowRight" || e.key === "ArrowDown" ||
+         e.key === "ArrowLeft" || e.key === "ArrowUp" ||
+         e.key === "Enter" || e.key === "Escape")) {
+      return;
+    }
     if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       e.preventDefault(); focusStep(1);
     } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
@@ -863,6 +999,20 @@
     setStatus(state().showSemantic
       ? "Semantic layer on — relations and edges visible."
       : "Semantic layer off — connections hidden.");
+  });
+
+  // T2: the UI skeleton view-mode toggle (Esqueleto <-> Estilo). View-only:
+  // it changes uiViewMode and re-renders; the scene and its stored
+  // visual_layer.ui_boxes styles are never written, so toggling back restores
+  // the exact styled render.
+  btnUiMode.addEventListener("click", function () {
+    if (!model || !uiSkeletonActive()) return;
+    uiViewMode = UI.toggleUiViewMode(uiViewMode);
+    sync();
+    setStatus("Vista UI: " + UI.uiViewModeLabel(uiViewMode) +
+      (uiViewMode === UI.MODE_STYLED
+        ? " — usa visual_layer.ui_boxes (solo lectura; los estilos guardados no se tocan)."
+        : " — esqueleto sin estilos (ignora visual_layer.ui_boxes)."));
   });
 
   btnZoomIn.addEventListener("click", function () {
@@ -1103,6 +1253,10 @@
     ghostSelectedId = null;
     loadedScene = null;
     editFormFor = null;
+    // T2: the UI skeleton scene + view mode belong to the previous scene; a
+    // fresh scene always starts in the default skeleton-only mode.
+    uiScene = null;
+    uiViewMode = UI.DEFAULT_MODE;
     // UX increment 4 slice 2: the collaboration listing belongs to the
     // previous space — clear it with the rest of the flow state.
     collabData = null;
@@ -1510,6 +1664,10 @@
         // A fresh scene resets the proposal flow (the pending candidate and
         // the hand-anchored scope belong to the previous scene).
         resetProposalFlow();
+        // T2: the raw scene JSON the UI skeleton view lays out (read-only) —
+        // the default skeleton-only mode restarts per scene.
+        uiScene = result.body;
+        uiViewMode = UI.DEFAULT_MODE;
         currentSpaceId = spaceId;
         // UX increment 1: fetch the pending ledger listing so the space's
         // pending proposals render as ghosts on the canvas (read-only).
@@ -1528,9 +1686,12 @@
         var vp0 = state().viewport;
         var fits = model.width * vp0.scale <= viewSize.width && model.height * vp0.scale <= viewSize.height;
         setStatus(spaceId + " — " + model.nodes.length + " nodes · " + model.edges.length + " edges · " +
-          (fits
-            ? "scene fitted — scroll to zoom in, then drag to pan; click to select."
-            : "drag to pan, scroll to zoom, click to select."));
+          (uiSkeletonActive()
+            ? "UI skeleton · vista " + UI.uiViewModeLabel(uiViewMode) +
+              " (el botón Vista UI alterna Esqueleto ↔ Estilo; solo lectura)."
+            : (fits
+              ? "scene fitted — scroll to zoom in, then drag to pan; click to select."
+              : "drag to pan, scroll to zoom, click to select.")));
         canvas.focus();
       })
       .catch(function (e) {

@@ -52,7 +52,7 @@ method is rejected `405 method_not_allowed`.
 | `/api/sessions`              | GET    | `?space_id=…` — the space's work sessions through the core board reader (read-only). A missing board degrades to an empty list, never a crash; `400 invalid_input` for a missing/bad space_id. |
 | `/api/inbox`                 | GET    | `?space_id=…` (`&limit=1..500`) — the space's decision-queue items through the core `listInbox` aggregation (read-only). A missing board degrades to an empty list + zero totals; `400 invalid_input` for a missing/bad space_id. |
 | `/api/scenes/:id`            | GET    | the validated, upgrade-on-read scene JSON via the core `getScene`. Errors: `404 scene_not_found`, `400 invalid_input` (grammar), `422` for other typed domain failures, `500 internal` — typed code in the body, never a stack trace or an absolute host path. |
-| `/`, `/index.html`, `/app.js`, `/renderer/render.js`, `/renderer/interact.js`, `/ui/tokens.css`, `/ui/glass.css`, `/ui/components.js` | GET | the static viewer surface (fixed whitelist, read-only): the viewer shell, the renderer scripts, and the shared Fathom Glass stylesheets + web components from the repo's `ui/` directory. |
+| `/`, `/index.html`, `/app.js`, `/ui-view.mjs`, `/renderer/render.js`, `/renderer/interact.js`, `/ui/tokens.css`, `/ui/glass.css`, `/ui/components.js` | GET | the static viewer surface (fixed whitelist, read-only): the viewer shell, the pure UI skeleton view helper (`ui-view.mjs`), the renderer scripts, and the shared Fathom Glass stylesheets + web components from the repo's `ui/` directory. |
 | `/api/proposals`             | POST   | `{ space_id, actor, change_kind, target?, payload?, preview?, variants? }` — creates a PENDING proposal via the core `proposeAction` (record-only) and records it in the bridge ledger; `201 { proposal_id, status: "pending" }`. The editing kinds `modify`/`discard` require `payload.element_id`; `variants` is the optional candidate set (2..5). `400 invalid_input`, `404 scene_not_found`. Never writes the scene. |
 | `/api/proposals/:id/decide`  | POST   | `{ outcome, actor, selected_variant?, patch? }` — records the human decision (accepted/modified/rejected) via the core `decideProposal` and returns the decided proposal. `404 not_found` (unknown id), `400 invalid_input`, `409 already_decided`. Never writes the scene. |
 
@@ -69,11 +69,43 @@ method is rejected `405 method_not_allowed`.
 - Bridge errors (no spaces, scene fetch failure) surface as a visible message,
   never a blank canvas.
 
+### UI skeleton view (scenes with `semantic_layer.ui_surfaces`)
+
+Scenes whose `semantic_layer.ui_surfaces` is non-empty are drawn as a **UI
+skeleton canvas** instead of the element canvas: the viewer lays the scene out
+through the renderer's pure `FathomRender.layoutUiSkeleton(scene, mode)` model
+and paints each box (rect + role/label text) from the model's geometry and
+resolved visuals - deterministic 2D-context painting, no DOM measuring. The
+raw scene comes from the existing `GET /api/scenes/:id` (it already returns
+`ui_surfaces` and the optional `visual_layer.ui_boxes`); no server contract
+change.
+
+- **View-mode toggle** (toolbar button `Vista UI`, the `btn-semantic`
+  aria-pressed precedent): **Esqueleto** (skeleton-only, the default - ignores
+  `visual_layer.ui_boxes`, wireframe geometry/defaults) <-> **Estilo** (styled
+  - uses the stored `ui_boxes` overrides; missing/invalid fields fall back to
+  the skeleton geometry/defaults).
+- The toggle is a **view mode only**: it changes the view state and
+  re-renders; the scene and its stored `visual_layer.ui_boxes` styles are
+  never written, so toggling back restores the exact styled render. A fresh
+  scene always starts in the default skeleton-only mode.
+- Scenes **without** `ui_surfaces` keep today's element canvas untouched
+  (the toggle is disabled for them).
+- The pure view state lives in `workspace/ui-view.mjs` (dual-loadable classic
+  script, global `FathomUiView`, served read-only by the bridge):
+  `hasUiSurfaces(scene)`, `normalizeUiViewMode(mode)`,
+  `toggleUiViewMode(mode)`, `uiSkeletonView(scene, mode, layoutUiSkeleton)`
+  and `uiViewModeLabel(mode)`. It is DOM-free, so the whole toggle behaviour
+  is testable in Node.
+
 ## Tests
 
 ```sh
 # from the repo root (bridge endpoint tests, node:test under tsx)
 core/node_modules/.bin/tsx --test workspace/test/server.test.mjs
+
+# UI skeleton view + toggle tests (pure helper + static surface)
+core/node_modules/.bin/tsx --test workspace/test/ui-view.test.mjs
 ```
 
 The core suite (`pnpm --dir core test`, incl. the v0.13 decoupling test) and
