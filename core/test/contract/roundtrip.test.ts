@@ -27,6 +27,7 @@ import {
   updateScene,
   validateScene,
   SEMANTIC_CATEGORIES,
+  type UiSurface,
 } from "../../src/index.js";
 import { AGENT, HUMAN, addNode, makeScene } from "./helpers.js";
 
@@ -208,5 +209,98 @@ describe("NFR-5 round-trip (brd.md §8, ADR 0002)", () => {
       updateScene(scenesDir, "page:roundtrip", (s) => removeElement(s, a1)),
     ).rejects.toThrow(FathomIntegrityError);
     expect(readFileSync(file).equals(before)).toBe(true);
+  });
+
+  it("round-trips a UI surface through skeleton-only -> styled -> skeleton-only (0.7.0, ADR 0016)", () => {
+    const surface: UiSurface = {
+      surface_id: "uis:home",
+      title: "Home",
+      boxes: [
+        { box_id: "uib:page", parent: null, role: "page", label: "Home" },
+        { box_id: "uib:header", parent: "uib:page", role: "header" },
+        { box_id: "uib:main", parent: "uib:page", role: "main" },
+        { box_id: "uib:card", parent: "uib:main", role: "card", label: "Feature" },
+      ],
+      provenance: AGENT,
+      created_at: "2026-12-28T10:00:00Z",
+    };
+
+    // Agent proposes the surface: pending never mutates, and the human accepts.
+    let scene = makeScene("page:ui-roundtrip");
+    const proposedAdd = proposeAction(scene, {
+      change_kind: "ui_surface_add",
+      target: surface.surface_id,
+      preview: "Add Home skeleton",
+      origin: "agent:ux",
+      payload: { surface },
+    });
+    const addId = proposedAdd.semantic_layer.agent_actions[0].proposal_id;
+    expect(proposedAdd.semantic_layer.ui_surfaces).toEqual([]);
+    scene = decideProposal(proposedAdd, {
+      proposal_id: addId,
+      outcome: "accepted",
+      actor: "operator",
+    });
+    expect(scene.semantic_layer.ui_surfaces).toHaveLength(1);
+    expect("ui_boxes" in scene.visual_layer).toBe(false);
+    saveScene(scenesDir, scene);
+
+    // Skeleton-only round-trip: readable and complete without style.
+    const skeleton = getScene(scenesDir, "page:ui-roundtrip");
+    expect(skeleton.semantic_layer.ui_surfaces).toEqual(scene.semantic_layer.ui_surfaces);
+    expect("ui_boxes" in skeleton.visual_layer).toBe(false);
+    expect(validateScene(skeleton).valid).toBe(true);
+
+    // Style proposal accepted -> styled view stored in the visual layer only.
+    const proposedStyle = proposeAction(skeleton, {
+      change_kind: "ui_style_set",
+      target: "uis:home",
+      preview: "Style Home",
+      origin: "agent:ux",
+      payload: {
+        surface_id: "uis:home",
+        style: {
+          "uib:page": { x: 0, y: 0, w: 1024, h: 768, fill: "#F7F7F5" },
+          "uib:header": { x: 0, y: 0, w: 1024, h: 56, fill: "#FFFFFF" },
+        },
+      },
+    });
+    const styleId = proposedStyle.semantic_layer.agent_actions[1].proposal_id;
+    const styled = decideProposal(proposedStyle, {
+      proposal_id: styleId,
+      outcome: "accepted",
+      actor: "operator",
+    });
+    // The style proposal never touches the skeleton.
+    expect(styled.semantic_layer.ui_surfaces).toEqual(skeleton.semantic_layer.ui_surfaces);
+    saveScene(scenesDir, styled);
+    const styledRead = getScene(scenesDir, "page:ui-roundtrip");
+    expect(styledRead.visual_layer.ui_boxes).toEqual({
+      "uib:page": { x: 0, y: 0, w: 1024, h: 768, fill: "#F7F7F5" },
+      "uib:header": { x: 0, y: 0, w: 1024, h: 56, fill: "#FFFFFF" },
+    });
+    expect(styledRead.semantic_layer.ui_surfaces).toEqual(skeleton.semantic_layer.ui_surfaces);
+
+    // ui_style_set with {} returns to skeleton-only while leaving the surfaces intact.
+    const proposedClear = proposeAction(styledRead, {
+      change_kind: "ui_style_set",
+      target: "uis:home",
+      preview: "Clear Home style",
+      origin: "agent:ux",
+      payload: { surface_id: "uis:home", style: {} },
+    });
+    const clearId = proposedClear.semantic_layer.agent_actions[2].proposal_id;
+    const cleared = decideProposal(proposedClear, {
+      proposal_id: clearId,
+      outcome: "accepted",
+      actor: "operator",
+    });
+    expect(cleared.semantic_layer.ui_surfaces).toEqual(skeleton.semantic_layer.ui_surfaces);
+    expect("ui_boxes" in cleared.visual_layer).toBe(false);
+    saveScene(scenesDir, cleared);
+    const backToSkeleton = getScene(scenesDir, "page:ui-roundtrip");
+    expect(backToSkeleton.semantic_layer.ui_surfaces).toEqual(skeleton.semantic_layer.ui_surfaces);
+    expect("ui_boxes" in backToSkeleton.visual_layer).toBe(false);
+    expect(validateScene(backToSkeleton).valid).toBe(true);
   });
 });
