@@ -26,11 +26,17 @@ Three pillars:
 - **`workspace/`** — a read-only live viewer over real core scenes: a dependency-free
   HTTP bridge ([`workspace/server.mjs`](workspace/server.mjs)) plus a browser viewer
   rendering through the pure renderer pipeline, with the ADR 0005 proposal write path
-  (record-only — never a silent write). See [`workspace/README.md`](workspace/README.md).
+  (record-only — never a silent write). Scenes with `semantic_layer.ui_surfaces` render
+  as a UI skeleton canvas via the pure view helper `workspace/ui-view.mjs`, with a
+  view-only toolbar toggle **Esqueleto ↔ Estilo** (default skeleton-only; toggling never
+  mutates the scene, stored styles preserved); scenes without surfaces keep the element
+  canvas. See [`workspace/README.md`](workspace/README.md).
 - **`renderer/`** — the reference canvas in dependency-free vanilla JS
   ([`renderer/README.md`](renderer/README.md)): pure interaction model
-  (`renderer/interact.js`), pure layout/draw (`renderer/render.js`), pure SVG export;
-  `renderer/demo.html` works from `file://`.
+  (`renderer/interact.js`), pure layout/draw (`renderer/render.js`), pure SVG export,
+  plus the additive pure UI skeleton functions `layoutUiSkeleton(scene, mode)`
+  (`skeleton` | `styled` deterministic tree layout of `ui_surfaces` boxes) and
+  `uiSkeletonToSvg(model)`; `renderer/demo.html` works from `file://`.
 - **`ui/`** — the Fathom Glass design system: design tokens + liquid-glass material
   (`ui/tokens.css`, `ui/glass.css`) and embeddable web components (panel, button,
   palette, review-bar — `ui/components.js`).
