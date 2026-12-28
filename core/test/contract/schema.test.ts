@@ -1,20 +1,24 @@
 /**
- * T2 contract: scene schema validation v0.6 (core/schema/scene.schema.json via
+ * T2 contract: scene schema validation v0.7 (core/schema/scene.schema.json via
  * `validateScene`; frozen in odd/tasks/fathom-core-v0.3.md «Contrato 0.3.0
  * congelado», ADR 0002 two layers / seven categories).
  *
  * v0.8 T2 (odd/tasks/fathom-core-v0.8.md): the typed relation layer bumped
  * the scene contract to 0.4.0. v0.9 T1 (odd/tasks/fathom-core-v0.9.md)
  * bumped it to 0.5.0 (the additive optional `provenance_trace` production
- * anchor) and v0.9 T3 bumps it to 0.6.0 (the additive optional
- * `crystallization` record on typed relations); `schema_version` is the const
- * "0.6.0" and stored 0.1.0, 0.2.0, 0.3.0, 0.4.0 and 0.5.0 scenes are lifted
- * by `upgradeScene` on read (pinned in v02-upgrade.test.ts,
- * v08-relations.test.ts, v09-provenance.test.ts and
- * v09-crystallization.test.ts), so `validateScene` itself rejects them like
- * any other non-0.6.0 version. The semantic layer carries the additive
- * `relations` collection (required since 0.4.0; the lift adds it empty to
- * pre-0.4.0 scenes).
+ * anchor), v0.9 T3 bumped it to 0.6.0 (the additive optional
+ * `crystallization` record on typed relations), and ADR 0016 /
+ * odd/tasks/fathom-ui-skeleton.md S5 bumps it to 0.7.0 (the governed
+ * `semantic_layer.ui_surfaces[]` collection and the optional opaque
+ * `visual_layer.ui_boxes` map); `schema_version` is the const "0.7.0" and
+ * stored 0.1.0–0.6.0 scenes are lifted by `upgradeScene` on read (pinned in
+ * v02-upgrade.test.ts, v08-relations.test.ts, v09-provenance.test.ts,
+ * v09-crystallization.test.ts and v037-ui-skeleton.test.ts), so
+ * `validateScene` itself rejects them like any other non-0.7.0 version. The
+ * semantic layer carries the `relations` collection (required since 0.4.0;
+ * the lift adds it empty to pre-0.4.0 scenes) and the `ui_surfaces`
+ * collection (required since 0.7.0; the lift adds it empty to pre-0.7.0
+ * scenes).
  *
  * The schema enforces what JSON Schema can express (required fields, enums,
  * id/key/space patterns, additionalProperties: false). Existence and acyclicity
@@ -45,10 +49,10 @@ function validScene(): Scene {
 }
 
 describe("schema validation: the happy path", () => {
-  it("SCHEMA_VERSION is frozen at 0.6.0 and a built scene validates with no errors", () => {
-    expect(SCHEMA_VERSION).toBe("0.6.0");
+  it("SCHEMA_VERSION is frozen at 0.7.0 and a built scene validates with no errors", () => {
+    expect(SCHEMA_VERSION).toBe("0.7.0");
     const scene = validScene();
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     const result = validateScene(scene);
     expect(result.valid).toBe(true);
     expect(result.errors).toEqual([]);
@@ -61,16 +65,16 @@ describe("schema validation: the happy path", () => {
 });
 
 describe("schema validation: rejections with instance paths", () => {
-  it("accepts schema_version 0.6.0 and rejects every other version (0.1.0, 0.2.0, 0.3.0, 0.4.0 and 0.5.0 included; upgradeScene lifts them, not validateScene)", () => {
+  it("accepts schema_version 0.7.0 and rejects every other version (0.1.0 to 0.6.0 included; upgradeScene lifts them, not validateScene)", () => {
     const scene = validScene();
-    // 0.6.0 is the frozen const: a built scene carries it and validates.
-    expect(validateScene({ ...scene, schema_version: "0.6.0" }).valid).toBe(true);
-    // Every other version — including the stored-but-legacy 0.1.0, 0.2.0,
-    // 0.3.0, 0.4.0 and 0.5.0 — is rejected at the schema layer with a path
-    // pointing at /schema_version. Legacy scenes stay readable only through
-    // upgradeScene (v02-upgrade.test.ts, v08-relations.test.ts,
-    // v09-provenance.test.ts, v09-crystallization.test.ts).
-    for (const bad of ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "1.0.0", "0.1", "nonsense", ""]) {
+    // 0.7.0 is the frozen const: a built scene carries it and validates.
+    expect(validateScene({ ...scene, schema_version: "0.7.0" }).valid).toBe(true);
+    // Every other version — including the stored-but-legacy 0.1.0–0.6.0 —
+    // is rejected at the schema layer with a path pointing at
+    // /schema_version. Legacy scenes stay readable only through upgradeScene
+    // (v02-upgrade.test.ts, v08-relations.test.ts, v09-provenance.test.ts,
+    // v09-crystallization.test.ts, v037-ui-skeleton.test.ts).
+    for (const bad of ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "1.0.0", "0.1", "nonsense", ""]) {
       const r = validateScene({ ...scene, schema_version: bad });
       expect(r.valid, `version '${bad}' must be rejected`).toBe(false);
       expect(r.errors.some((e) => e.path === "/schema_version")).toBe(true);
@@ -252,7 +256,7 @@ describe("schema validation: existence is enforced in code, not by the schema", 
   });
 });
 
-describe("decision_record.rejected_variants (lluvia delivery Gap 2: additive optional field within scene schema 0.6.0)", () => {
+describe("decision_record.rejected_variants (lluvia delivery Gap 2: additive optional field within the scene schema)", () => {
   /**
    * A decided candidate-set scene built through the public API: accepted with
    * v2 selected, so the decision record carries rejected_variants [v1].

@@ -110,9 +110,40 @@ tests and design records can cite the iteration that introduced a change.
   documented command-log growth bound is **O(n) per append** (each append reads,
   validates and rewrites the whole log) and **O(n²) over n appends**, with
   `_command_log_compact` as the documented remedy.
+- **UI skeleton contract slice — scene contract 0.7.0** (ADR 0016,
+  `odd/tasks/fathom-ui-skeleton.md` S5 / T3;
+  `core/schema/scene.schema.json`, `core/src/types.ts`, `core/src/schema.ts`,
+  `core/src/upgrade.ts`, `core/src/scene.ts`, `core/src/proposals.ts`,
+  `core/src/index.ts`, `core/mcp/server.ts`, `core/agent-card.json`,
+  `core/README.md`, `README.md`, `.agents/skills/fathom-core/SKILL.md`): adds the
+  governed `semantic_layer.ui_surfaces[]` collection (surfaces of strictly
+  parented, acyclic boxes: `box_id`/`parent`/`role`/`label` — target-agnostic,
+  **no breakpoints**, no geometry) and the additive optional opaque
+  `visual_layer.ui_boxes` style map (`ui_box_id -> object`, renderer-owned,
+  INV-14; absent/empty = skeleton-only, present = styled; governed keys, cascade
+  prune on replace/discard, `ui_style_set` with `{}` clears). Four additive
+  scene-pure `change_kind` values (`ui_surface_add`, `ui_surface_replace`,
+  `ui_surface_discard`, `ui_style_set`) through the existing
+  `_scene_propose` → `_proposal_decide` flow (pending never mutates; applied
+  surfaces stamp a proposal `provenance_trace`; no new `cmd:` kind). Typed
+  errors `ui_root_violation`, `ui_unknown_parent`, `ui_parent_cycle` plus the
+  reused `duplicate_id`/`dangling_reference`/`invalid_payload`/`invalid_input`/
+  `unknown_target`/`target_mismatch`. Zod payload mirror in
+  `validatePayloadForKind`; contract tests in
+  `core/test/contract/v037-ui-skeleton.test.ts` and the round-trip UI surface
+  case; docs record invariants INV-18…INV-23.
 
 ### Changed
 
+- **Scene contract 0.7.0 and additive MCP `change_kind` enum widening**
+  (`core/schema/scene.schema.json`, `core/src/schema.ts`, `core/src/upgrade.ts`,
+  `core/mcp/server.ts`, `core/agent-card.json`): `SCHEMA_VERSION` is `"0.7.0"`;
+  stored `0.1.0`–`0.6.0` scenes lift on read to `0.7.0` (the `0.6.0 → 0.7.0`
+  lift adds `semantic_layer.ui_surfaces: []` and leaves `visual_layer` untouched;
+  older lifts chain); writes always store `0.7.0`. The frozen 41-tool MCP surface
+  keeps its exact input property sets — only the `change_kind` enum values widen
+  by the four additive UI skeleton kinds — and `_scene_validate` validates 0.7.0.
+  Existing tests pinning the current contract version updated to `0.7.0`.
 - **Single-scan board pulse** (`core/src/pulse.ts`, `core/src/inbox.ts`):
   `_board_pulse` derives the decided-proposal counts and the scheduling snapshot
   from the same scene scan `listInbox` performs — each scene file is read and

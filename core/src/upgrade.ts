@@ -1,10 +1,14 @@
 /**
- * Scene and board contract upgrade (v0.9 T3, odd/tasks/fathom-core-v0.9.md:
- * the v0.5 lift was odd/tasks/fathom-core-v0.9.md T1 / S2; the v0.4 lift was
- * odd/tasks/fathom-core-v0.8.md T2 / S3; the v0.3 freeze was
+ * Scene and board contract upgrade (ADR 0016 / odd/tasks/fathom-ui-skeleton.md
+ * T3 / S5: the v0.7 lift; v0.9 T3, odd/tasks/fathom-core-v0.9.md: the v0.6
+ * lift; the v0.5 lift was odd/tasks/fathom-core-v0.9.md T1 / S2; the v0.4
+ * lift was odd/tasks/fathom-core-v0.8.md T2 / S3; the v0.3 freeze was
  * odd/tasks/fathom-core-v0.3.md «Contrato 0.3.0 congelado»): lifts a stored
- * 0.1.0, 0.2.0, 0.3.0, 0.4.0 or 0.5.0 scene to 0.6.0 without losing anything,
- * passes 0.6.0 through and rejects any other version with a typed error.
+ * 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.5.0 or 0.6.0 scene to 0.7.0 without losing
+ * anything, passes 0.7.0 through and rejects any other version with a typed
+ * error. The 0.6.0 -> 0.7.0 lift is the version bump plus
+ * `semantic_layer.ui_surfaces: []` and leaves `visual_layer` untouched (no
+ * `ui_boxes` fabricated); older versions chain through the same lift.
  * `upgradeBoard` does the same for stored board documents (0.2.0 -> 0.3.0;
  * boards were introduced in v0.2, so 0.1.0 is not a board version), keeping
  * previously valid stored state readable after the v0.3 schema bump (native
@@ -34,6 +38,13 @@
  * (structuredClone preserves the field; the schema accepts it). Old scenes
  * load exactly as before and new scenes carry their prompts through the
  * store round-trip and the proposal flow.
+ *
+ * 0.7.0 (ADR 0016 / odd/tasks/fathom-ui-skeleton.md S5) adds the UI skeleton
+ * model: the governed semantic_layer.ui_surfaces[] collection (required on
+ * 0.7.0) and the additive optional opaque visual_layer.ui_boxes map. The lift
+ * adds ui_surfaces: [] to every pre-0.7.0 scene and never invents surfaces or
+ * touches visual_layer (absence of ui_boxes = skeleton-only). Writes always
+ * store 0.7.0.
  */
 import { FathomValidationError } from "./errors.js";
 import { formatValidationErrors, validateBoard, validateScene } from "./schema.js";
@@ -44,20 +55,21 @@ import type {
   LegacyScene030,
   LegacyScene040,
   LegacyScene050,
+  LegacyScene060,
   Relation,
   Scene,
 } from "./types.js";
 
 /**
- * Upgrade a scene to contract v0.6.
+ * Upgrade a scene to contract v0.7.0.
  *
- * - `schema_version: "0.1.0"`, `"0.2.0"`, `"0.3.0"`, `"0.4.0"` or `"0.5.0"`
- *   -> returned as 0.6.0 (validated; nothing lost — the lift adds the empty
- *   relations collection to pre-0.4.0 scenes and does NOT backfill provenance
- *   traces or crystallization records: absence of the additive optional
- *   `crystallization` record IS the uncrystallized draft state, the
- *   documented choice).
- * - `schema_version: "0.6.0"` -> passed through (validated; returned clone).
+ * - `schema_version` `"0.1.0"` … `"0.6.0"` -> returned as 0.7.0 (validated;
+ *   nothing lost — the lift adds the empty relations collection to pre-0.4.0
+ *   scenes and `ui_surfaces: []` to every pre-0.7.0 scene, leaves
+ *   `visual_layer` untouched, and does NOT backfill provenance traces,
+ *   crystallization records or ui_boxes: absence is the documented honest
+ *   anchor / skeleton-only state).
+ * - `schema_version: "0.7.0"` -> passed through (validated; returned clone).
  * - anything else -> FathomValidationError code `unsupported_schema_version`.
  */
 export function upgradeScene(
@@ -67,6 +79,7 @@ export function upgradeScene(
     | LegacyScene030
     | LegacyScene040
     | LegacyScene050
+    | LegacyScene060
     | Scene,
 ): Scene {
   if (!scene || typeof scene !== "object" || Array.isArray(scene)) {
@@ -79,15 +92,16 @@ export function upgradeScene(
     version !== "0.3.0" &&
     version !== "0.4.0" &&
     version !== "0.5.0" &&
-    version !== "0.6.0"
+    version !== "0.6.0" &&
+    version !== "0.7.0"
   ) {
     throw new FathomValidationError(
-      `unsupported schema_version '${String(version)}' (expected 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.5.0 or 0.6.0)`,
+      `unsupported schema_version '${String(version)}' (expected 0.1.0, 0.2.0, 0.3.0, 0.4.0, 0.5.0, 0.6.0 or 0.7.0)`,
       "unsupported_schema_version",
     );
   }
   let upgraded: Scene;
-  if (version === "0.6.0") {
+  if (version === "0.7.0") {
     upgraded = structuredClone(scene) as Scene;
   } else {
     upgraded = {
@@ -98,9 +112,10 @@ export function upgradeScene(
           | LegacyScene030
           | LegacyScene040
           | LegacyScene050
+          | LegacyScene060
       ),
-      schema_version: "0.6.0",
-    } as Scene;
+      schema_version: "0.7.0",
+    } as unknown as Scene;
     // v0.4 (odd/tasks/fathom-core-v0.8.md T2 / S3): the lift adds the new
     // relation structure as empty — stored scenes never carried the field.
     // v0.5 (odd/tasks/fathom-core-v0.9.md T1 / S2): the 0.4.0 -> 0.5.0 lift
@@ -117,30 +132,34 @@ export function upgradeScene(
     // no lift step touches it: stored scenes never carried it (no backfill,
     // absence IS the no-prompt state) and a 0.6.0 scene carrying prompts
     // passes through the structuredClone above unchanged.
-    if (version === "0.1.0" || version === "0.2.0" || version === "0.3.0") {
-      // v0.10 T2 (B3): shape guard — a stored scene without a well-formed
-      // semantic_layer must not crash the lift with a raw TypeError: the
-      // dereference is guarded, and the v0.6 schema gate below rejects the
-      // malformed scene with the typed invalid_scene error (the existing
-      // convention for legacy-shaped scenes that fail the v0.6 schema). The
-      // lift never fabricates the missing structure: absence stays absence
-      // (the no-backfill discipline).
-      const layer = upgraded.semantic_layer as { relations?: Relation[] } | undefined;
+    // v0.10 T2 (B3): shape guard — a stored scene without a well-formed
+    // semantic_layer must not crash the lift with a raw TypeError: the
+    // dereference is guarded, and the v0.7 schema gate below rejects the
+    // malformed scene with the typed invalid_scene error (the existing
+    // convention for legacy-shaped scenes that fail the schema). The lift
+    // never fabricates missing structure beyond the documented empty
+    // collections: absence stays absence (the no-backfill discipline).
+    const layer = upgraded.semantic_layer as
+      | { relations?: Relation[]; ui_surfaces?: unknown }
+      | undefined;
+    if (layer !== undefined && layer !== null && typeof layer === "object" && !Array.isArray(layer)) {
       if (
-        layer !== undefined &&
-        layer !== null &&
-        typeof layer === "object" &&
-        !Array.isArray(layer) &&
+        (version === "0.1.0" || version === "0.2.0" || version === "0.3.0") &&
         layer.relations === undefined
       ) {
         layer.relations = [];
+      }
+      // 0.7.0 (ADR 0016): every pre-0.7.0 scene gains the empty ui_surfaces
+      // collection; visual_layer is never touched (no ui_boxes fabricated).
+      if (layer.ui_surfaces === undefined) {
+        layer.ui_surfaces = [];
       }
     }
   }
   const result = validateScene(upgraded);
   if (!result.valid) {
     throw new FathomValidationError(
-      `scene is invalid under contract v0.6: ${formatValidationErrors(result.errors)}`,
+      `scene is invalid under contract v0.7: ${formatValidationErrors(result.errors)}`,
       "invalid_scene",
     );
   }

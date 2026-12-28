@@ -22,6 +22,11 @@
  * become draft routines promoted after two successful applications) and the
  * anchor-preserving command-log compaction (REM).
  *
+ * ADR 0016 (odd/tasks/fathom-ui-skeleton.md S5) adds the UI skeleton
+ * contract slice on scene contract 0.7.0: the governed
+ * `semantic_layer.ui_surfaces[]` collection (surfaces of strictly parented,
+ * acyclic boxes) and the optional opaque `visual_layer.ui_boxes` style map.
+ *
  * The structural contract lives in core/schema/scene.schema.json and
  * core/schema/board.schema.json; these types mirror them. Language split:
  * identifiers in English.
@@ -76,6 +81,15 @@ export interface VisualElement {
 /** Visual representation layer: how it looks. Keyed by semantic element id. */
 export interface VisualLayer {
   elements: Record<string, VisualElement>;
+  /**
+   * Optional UI-box style carrier (0.7.0, ADR 0016 / spec §3): map
+   * `ui_box_id -> object`. Opaque and renderer-owned exactly like
+   * `VisualElement.style` (INV-14, v0.13 decoupling invariant): the core
+   * stores and transports it verbatim and never interprets its shape. Absent
+   * (or empty) = skeleton-only; present = styled. The lift 0.6.0 -> 0.7.0
+   * never touches it.
+   */
+  ui_boxes?: Record<string, Record<string, unknown>>;
 }
 
 export type ProvenanceKind = "human" | "agent";
@@ -205,6 +219,10 @@ export const CHANGE_KINDS = [
   "discard_branch",
   "relate",
   "unrelate",
+  "ui_surface_add",
+  "ui_surface_replace",
+  "ui_surface_discard",
+  "ui_style_set",
 ] as const;
 
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
@@ -304,6 +322,29 @@ export interface ProposalPayloadUnrelate {
 }
 
 /**
+ * UI skeleton proposal payloads (0.7.0, ADR 0016 / spec §6.1): all four are
+ * scene-pure and apply on an accepted/modified decision.
+ */
+export interface ProposalPayloadUiSurfaceAdd {
+  surface: UiSurface;
+}
+
+export interface ProposalPayloadUiSurfaceReplace {
+  surface_id: string;
+  surface: UiSurface;
+}
+
+export interface ProposalPayloadUiSurfaceDiscard {
+  surface_id: string;
+}
+
+export interface ProposalPayloadUiStyleSet {
+  surface_id: string;
+  /** Map ui_box_id -> opaque style object; `{}` clears to skeleton-only. */
+  style: Record<string, Record<string, unknown>>;
+}
+
+/**
  * Payload shape depends on the proposal's change_kind; the union members are
  * validated at propose time and cast per change_kind at decision time.
  */
@@ -316,7 +357,11 @@ export type ProposalPayload =
   | ProposalPayloadDeriveSpace
   | ProposalPayloadDiscardBranch
   | ProposalPayloadRelate
-  | ProposalPayloadUnrelate;
+  | ProposalPayloadUnrelate
+  | ProposalPayloadUiSurfaceAdd
+  | ProposalPayloadUiSurfaceReplace
+  | ProposalPayloadUiSurfaceDiscard
+  | ProposalPayloadUiStyleSet;
 
 /**
  * One candidate of a candidate set (ADR 0014): an alternative payload for the
@@ -589,7 +634,41 @@ export interface KeyRegistry {
   aliases: AliasEntry[];
 }
 
-/** Semantic representation layer: what it means. The seven collections + key registry + typed relations. */
+/** UI surface id grammar (0.7.0, spec §2.1): `uis:<slug-body>`. */
+export const UI_SURFACE_ID_PATTERN = /^uis:[a-z0-9][a-z0-9_-]*$/;
+
+/** UI box id grammar (0.7.0, spec §2.1): `uib:<slug-body>`, unique within a surface. */
+export const UI_BOX_ID_PATTERN = /^uib:[a-z0-9][a-z0-9_-]*$/;
+
+/**
+ * One box of a UI skeleton surface (0.7.0, spec §2.3): only hierarchy and
+ * role — no breakpoint variants, no presentation. `parent` is null only on
+ * the single root and otherwise a `uib:` id of the same surface (enforced in
+ * code: ui_root_violation / ui_unknown_parent / ui_parent_cycle).
+ */
+export interface UiBox {
+  box_id: string;
+  parent: string | null;
+  role: string;
+  label?: string;
+}
+
+/**
+ * One UI skeleton surface (0.7.0, spec §2.2): a governed record of
+ * `semantic_layer.ui_surfaces[]` — not a semantic category and not an
+ * element (no `el:` id, no short key; ADR 0016/INV-20).
+ */
+export interface UiSurface {
+  surface_id: string;
+  title: string;
+  boxes: UiBox[];
+  provenance: Provenance;
+  provenance_trace?: ProvenanceTrace;
+  created_at: string;
+  updated_at?: string;
+}
+
+/** Semantic representation layer: what it means. The seven collections + key registry + typed relations + UI surfaces. */
 export interface SemanticLayer {
   nodes: NodeElement[];
   edges: EdgeElement[];
@@ -607,12 +686,19 @@ export interface SemanticLayer {
    * legacy scenes (0.1.0–0.3.0).
    */
   relations: Relation[];
+  /**
+   * Governed UI skeleton surfaces (0.7.0, ADR 0016): scene-level records
+   * beside `keys` and `relations` — NOT a semantic category (the seven
+   * categories of ADR 0002 stay intact) and NOT elements. Required on 0.7.0;
+   * the upgrade lift adds it empty to stored legacy scenes (0.1.0–0.6.0).
+   */
+  ui_surfaces: UiSurface[];
 }
 
 /** The scene contract: two layers, always separate (ADR 0002, INV-14). */
 export interface Scene {
   scene_id: string;
-  schema_version: "0.6.0";
+  schema_version: "0.7.0";
   /** `page:<slug>` (primary) or `xspace:<slug>` (exploration). */
   space_id: string;
   visual_layer: VisualLayer;
@@ -620,15 +706,24 @@ export interface Scene {
 }
 
 /**
- * The semantic layer without the v0.8 relations collection: the shape stored
- * scenes 0.1.0–0.3.0 carry. `upgradeScene` lifts them to 0.6.0 and the lift
- * adds `relations: []` (S3: stored scenes gain the new structure as empty).
+ * The semantic layer with typed relations but without the 0.7.0 UI surfaces:
+ * the shape stored scenes 0.4.0–0.6.0 carry. `upgradeScene` lifts them to
+ * 0.7.0 and the lift adds `ui_surfaces: []` (without touching the visual
+ * layer).
  */
-export type LegacySemanticLayer = Omit<SemanticLayer, "relations">;
+export type LegacySemanticLayerWithRelations = Omit<SemanticLayer, "ui_surfaces">;
+
+/**
+ * The semantic layer without the v0.8 relations collection and the 0.7.0 UI
+ * surfaces collection: the shape stored scenes 0.1.0–0.3.0 carry.
+ * `upgradeScene` lifts them to 0.7.0 and the lift adds `relations: []` and
+ * `ui_surfaces: []` (S3: stored scenes gain the new structures as empty).
+ */
+export type LegacySemanticLayer = Omit<SemanticLayer, "relations" | "ui_surfaces">;
 
 /**
  * A stored v0.1 scene: still readable; `upgradeScene` and the store lift it
- * to 0.6.0 on read. Writes always store 0.6.0.
+ * to 0.7.0 on read. Writes always store 0.7.0.
  */
 export interface LegacyScene010 extends Omit<Scene, "schema_version" | "semantic_layer"> {
   schema_version: "0.1.0";
@@ -637,7 +732,7 @@ export interface LegacyScene010 extends Omit<Scene, "schema_version" | "semantic
 
 /**
  * A stored v0.2 scene: still readable; `upgradeScene` and the store lift it
- * to 0.6.0 on read. Writes always store 0.6.0.
+ * to 0.7.0 on read. Writes always store 0.7.0.
  */
 export interface LegacyScene020 extends Omit<Scene, "schema_version" | "semantic_layer"> {
   schema_version: "0.2.0";
@@ -646,8 +741,8 @@ export interface LegacyScene020 extends Omit<Scene, "schema_version" | "semantic
 
 /**
  * A stored v0.3 scene: still readable; `upgradeScene` and the store lift it
- * to 0.6.0 on read (the lift adds the empty relations collection). Writes
- * always store 0.6.0.
+ * to 0.7.0 on read (the lift adds the empty relations and ui_surfaces
+ * collections). Writes always store 0.7.0.
  */
 export interface LegacyScene030 extends Omit<Scene, "schema_version" | "semantic_layer"> {
   schema_version: "0.3.0";
@@ -656,24 +751,36 @@ export interface LegacyScene030 extends Omit<Scene, "schema_version" | "semantic
 
 /**
  * A stored v0.4 scene: still readable; `upgradeScene` and the store lift it
- * to 0.6.0 on read (the lift is the version bump alone — the additive
- * optional `provenance_trace` field is NOT backfilled: a stored record
- * predates the provenance era and absence stays absence). Writes always
- * store 0.6.0.
+ * to 0.7.0 on read (the lift adds `ui_surfaces: []`; the additive optional
+ * `provenance_trace` field is NOT backfilled: a stored record predates the
+ * provenance era and absence stays absence). Writes always store 0.7.0.
  */
-export interface LegacyScene040 extends Omit<Scene, "schema_version"> {
+export interface LegacyScene040 extends Omit<Scene, "schema_version" | "semantic_layer"> {
   schema_version: "0.4.0";
+  semantic_layer: LegacySemanticLayerWithRelations;
 }
 
 /**
  * A stored v0.5 scene: still readable; `upgradeScene` and the store lift it
- * to 0.6.0 on read (the lift is the version bump alone — the additive
- * optional `crystallization` record is NOT backfilled: a relation without the
- * field stays valid and absence IS the uncrystallized draft state, the
- * documented choice). Writes always store 0.6.0.
+ * to 0.7.0 on read (the lift adds `ui_surfaces: []`; the additive optional
+ * `crystallization` record is NOT backfilled: a relation without the field
+ * stays valid and absence IS the uncrystallized draft state). Writes always
+ * store 0.7.0.
  */
-export interface LegacyScene050 extends Omit<Scene, "schema_version"> {
+export interface LegacyScene050 extends Omit<Scene, "schema_version" | "semantic_layer"> {
   schema_version: "0.5.0";
+  semantic_layer: LegacySemanticLayerWithRelations;
+}
+
+/**
+ * A stored v0.6 scene: still readable; `upgradeScene` and the store lift it
+ * to 0.7.0 on read — the version bump plus `semantic_layer.ui_surfaces: []`,
+ * leaving `visual_layer` untouched (no `ui_boxes` fabricated). Writes always
+ * store 0.7.0.
+ */
+export interface LegacyScene060 extends Omit<Scene, "schema_version" | "semantic_layer"> {
+  schema_version: "0.6.0";
+  semantic_layer: LegacySemanticLayerWithRelations;
 }
 
 /** Input for addElement; category-specific fields are only honored per category. */

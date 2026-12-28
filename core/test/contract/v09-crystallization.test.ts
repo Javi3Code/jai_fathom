@@ -312,11 +312,11 @@ describe("crystallizeRelation: the pure promotion builder", () => {
   });
 });
 
-describe("scene contract 0.6.0: the crystallization record in the schema (S3)", () => {
-  it("SCHEMA_VERSION is frozen at 0.6.0 and a built scene validates with no errors", () => {
-    expect(SCHEMA_VERSION).toBe("0.6.0");
+describe("scene contract 0.7.0: the crystallization record in the schema (S3)", () => {
+  it("SCHEMA_VERSION is frozen at 0.7.0 and a built scene validates with no errors", () => {
+    expect(SCHEMA_VERSION).toBe("0.7.0");
     const scene = createScene("page:cryst-schema");
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(validateScene(scene).valid).toBe(true);
   });
 
@@ -357,19 +357,26 @@ describe("scene contract 0.6.0: the crystallization record in the schema (S3)", 
   });
 });
 
-describe("upgrade 0.5.0 -> 0.6.0: additive lift, no backfill (S2)", () => {
-  /** A true stored 0.5.0 scene: relations present, no crystallization anywhere. */
+describe("upgrade 0.5.0 -> 0.7.0: additive lift, no backfill (S2)", () => {
+  /** A true stored 0.5.0 scene: relations present, no ui_surfaces, no crystallization anywhere. */
   function legacy050Scene(spaceId: string): LegacyScene050 {
+    void spaceId;
     const { scene } = sceneWithRelation();
-    return { ...scene, schema_version: "0.5.0" } as unknown as LegacyScene050;
+    const { ui_surfaces: _ui, ...semanticLayer } = scene.semantic_layer;
+    return {
+      ...scene,
+      schema_version: "0.5.0",
+      semantic_layer: semanticLayer,
+    } as unknown as LegacyScene050;
   }
 
-  it("lifts a stored 0.5.0 scene to 0.6.0: version bump alone, no crystallization backfill", () => {
+  it("lifts a stored 0.5.0 scene to 0.7.0: version bump plus ui_surfaces: [], no crystallization backfill", () => {
     const legacy = legacy050Scene("page:cryst-lift");
     const before = structuredClone(legacy);
     const upgraded = upgradeScene(legacy);
 
-    expect(upgraded.schema_version).toBe("0.6.0");
+    expect(upgraded.schema_version).toBe("0.7.0");
+    expect(upgraded.semantic_layer.ui_surfaces).toEqual([]);
     expect(validateScene(upgraded).valid).toBe(true);
     // The relation survived the lift WITHOUT a crystallization record
     // (absence = uncrystallized draft — the documented choice, no backfill).
@@ -385,24 +392,30 @@ describe("upgrade 0.5.0 -> 0.6.0: additive lift, no backfill (S2)", () => {
     expect(upgraded).not.toBe(legacy);
   });
 
-  it("passes a 0.6.0 scene through as a validated clone", () => {
+  it("passes a 0.7.0 scene through as a validated clone", () => {
     const { scene } = sceneWithCrystallizedRelation();
     const before = structuredClone(scene);
     const passed = upgradeScene(scene);
-    expect(passed.schema_version).toBe("0.6.0");
+    expect(passed.schema_version).toBe("0.7.0");
     expect(passed).toEqual(before);
     expect(passed).not.toBe(scene);
   });
 
-  it("still lifts 0.1.0-0.4.0 to 0.6.0 (the chain is intact) and rejects any other version", () => {
+  it("still lifts 0.1.0-0.4.0 to 0.7.0 (the chain is intact) and rejects any other version", () => {
     const { scene } = sceneWithRelation();
+    const { ui_surfaces: _ui, ...legacySemantic } = scene.semantic_layer;
     for (const version of ["0.1.0", "0.2.0", "0.3.0", "0.4.0"] as const) {
-      const legacy = { ...scene, schema_version: version } as never;
+      const legacy = {
+        ...scene,
+        schema_version: version,
+        semantic_layer: legacySemantic,
+      } as never;
       const upgraded = upgradeScene(legacy);
-      expect(upgraded.schema_version, `lift from ${version}`).toBe("0.6.0");
+      expect(upgraded.schema_version, `lift from ${version}`).toBe("0.7.0");
+      expect(upgraded.semantic_layer.ui_surfaces, `lift from ${version}`).toEqual([]);
       expect(validateScene(upgraded).valid, `lift from ${version} validates`).toBe(true);
     }
-    for (const version of ["0.5.1", "0.7.0", "9.9.9"]) {
+    for (const version of ["0.5.1", "0.7.1", "9.9.9"]) {
       const thrown = captureThrow(() =>
         upgradeScene({ ...scene, schema_version: version } as never),
       );
@@ -411,7 +424,7 @@ describe("upgrade 0.5.0 -> 0.6.0: additive lift, no backfill (S2)", () => {
     }
   });
 
-  it("the store writes 0.6.0 and lifts a stored 0.5.0 file on read without rewriting it", () => {
+  it("the store writes 0.7.0 and lifts a stored 0.5.0 file on read without rewriting it", () => {
     // A stored 0.5.0 file on disk (the pre-T3 shape), space_id matching the
     // file name so saveScene writes the same path.
     let scene = makeScene("page:cryst-store");
@@ -423,21 +436,27 @@ describe("upgrade 0.5.0 -> 0.6.0: additive lift, no backfill (S2)", () => {
       target: scene.semantic_layer.nodes[1].id,
       provenance: HUMAN,
     });
-    const stored = { ...scene, schema_version: "0.5.0" } as unknown as LegacyScene050;
+    const { ui_surfaces: _ui, ...legacySemantic } = scene.semantic_layer;
+    const stored = {
+      ...scene,
+      schema_version: "0.5.0",
+      semantic_layer: legacySemantic,
+    } as unknown as LegacyScene050;
     const file = sceneFilePath(scenesDir, "page:cryst-store");
     writeFileSync(file, `${JSON.stringify(stored, null, 2)}\n`, "utf8");
     const bytesBefore = readFileSync(file, "utf8");
 
     const read = getScene(scenesDir, "page:cryst-store");
-    expect(read.schema_version).toBe("0.6.0");
+    expect(read.schema_version).toBe("0.7.0");
+    expect(read.semantic_layer.ui_surfaces).toEqual([]);
     expect(read.semantic_layer.relations[0].crystallization).toBeUndefined();
     // The read did not rewrite the file.
     expect(readFileSync(file, "utf8")).toBe(bytesBefore);
 
-    // A write always stores 0.6.0.
+    // A write always stores 0.7.0.
     saveScene(scenesDir, read);
     const written = JSON.parse(readFileSync(file, "utf8")) as Scene;
-    expect(written.schema_version).toBe("0.6.0");
+    expect(written.schema_version).toBe("0.7.0");
   });
 });
 

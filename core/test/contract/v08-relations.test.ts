@@ -87,7 +87,7 @@ function legacyFixture(
 ): LegacyScene010 | LegacyScene020 | LegacyScene030 {
   let scene = makeScene(spaceId);
   scene = addNode(scene, "A1", "legacy node");
-  const { relations: _relations, ...semanticLayer } = scene.semantic_layer;
+  const { relations: _relations, ui_surfaces: _ui, ...semanticLayer } = scene.semantic_layer;
   return {
     ...scene,
     schema_version: version,
@@ -105,12 +105,13 @@ function expectCode(error: unknown, code: string, label: string): void {
   expect((error as { code: string }).code, `${label} must carry ${code}`).toBe(code);
 }
 
-describe("the 0.6.0 contract: createScene and the relations collection", () => {
-  it("createScene produces a 0.6.0 scene with an empty relations collection", () => {
-    expect(SCHEMA_VERSION).toBe("0.6.0");
+describe("the 0.7.0 contract: createScene and the relations collection", () => {
+  it("createScene produces a 0.7.0 scene with empty relations and ui_surfaces collections", () => {
+    expect(SCHEMA_VERSION).toBe("0.7.0");
     const scene = createScene("page:rel-empty");
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(scene.semantic_layer.relations).toEqual([]);
+    expect(scene.semantic_layer.ui_surfaces).toEqual([]);
     expect(validateScene(scene).valid).toBe(true);
   });
 
@@ -477,23 +478,24 @@ describe("relation integrity: living endpoints and removal guards", () => {
   });
 });
 
-describe("the 0.6.0 upgrade: stored scenes stay readable (S3)", () => {
-  it("lifts stored 0.1.0, 0.2.0 and 0.3.0 scenes to 0.6.0, gaining relations: [] with content preserved", () => {
+describe("the 0.7.0 upgrade: stored scenes stay readable (S3)", () => {
+  it("lifts stored 0.1.0, 0.2.0 and 0.3.0 scenes to 0.7.0, gaining relations: [] and ui_surfaces: [] with content preserved", () => {
     for (const version of ["0.1.0", "0.2.0", "0.3.0"] as const) {
       const legacy = legacyFixture(`page:lift-${versionLabel(version)}`, version);
       const before = structuredClone(legacy);
       const upgraded = upgradeScene(legacy);
 
-      expect(upgraded.schema_version, `lift from ${version}`).toBe("0.6.0");
+      expect(upgraded.schema_version, `lift from ${version}`).toBe("0.7.0");
       // The new relation structure is gained as EMPTY (S3: empty/absent).
       expect(upgraded.semantic_layer.relations, `lift from ${version}`).toEqual([]);
+      expect(upgraded.semantic_layer.ui_surfaces, `lift from ${version}`).toEqual([]);
       // Content preserved: every stored field survives the lift.
       expect(upgraded.semantic_layer.nodes, `lift from ${version}`).toEqual(before.semantic_layer.nodes);
       expect(upgraded.semantic_layer.keys, `lift from ${version}`).toEqual(before.semantic_layer.keys);
       expect(upgraded.visual_layer, `lift from ${version}`).toEqual(before.visual_layer);
       expect(upgraded.scene_id, `lift from ${version}`).toBe(before.scene_id);
       expect(upgraded.space_id, `lift from ${version}`).toBe(before.space_id);
-      // The lift validates under the 0.6.0 contract.
+      // The lift validates under the 0.7.0 contract.
       expect(validateScene(upgraded).valid, `lift from ${version}`).toBe(true);
       // Purity: the input is untouched — it never carried the field.
       expect(legacy).toEqual(before);
@@ -501,11 +503,11 @@ describe("the 0.6.0 upgrade: stored scenes stay readable (S3)", () => {
     }
   });
 
-  it("passes a 0.6.0 scene through as a validated clone", () => {
+  it("passes a 0.7.0 scene through as a validated clone", () => {
     const scene = sceneWithNodes();
     const before = structuredClone(scene);
     const passed = upgradeScene(scene);
-    expect(passed.schema_version).toBe("0.6.0");
+    expect(passed.schema_version).toBe("0.7.0");
     expect(passed).toEqual(before);
     expect(passed).not.toBe(scene);
     expect(scene).toEqual(before);
@@ -531,7 +533,7 @@ describe("the 0.6.0 upgrade: stored scenes stay readable (S3)", () => {
   });
 });
 
-describe("the 0.6.0 schema: the relations structure (S3 additionalProperties discipline)", () => {
+describe("the 0.7.0 schema: the relations structure (S3 additionalProperties discipline)", () => {
   /** A schema-valid scene carrying one well-formed relation (existence is code, not schema). */
   function sceneWithHandBuiltRelation(): Scene {
     const scene = sceneWithNodes();
@@ -551,7 +553,7 @@ describe("the 0.6.0 schema: the relations structure (S3 additionalProperties dis
     expect(validateScene(sceneWithHandBuiltRelation()).valid).toBe(true);
   });
 
-  it("requires the relations collection on a 0.6.0 scene", () => {
+  it("requires the relations collection on a 0.7.0 scene", () => {
     const scene = sceneWithNodes();
     const { relations: _relations, ...semanticLayer } = scene.semantic_layer;
     const missing = { ...scene, semantic_layer: semanticLayer } as unknown as Scene;

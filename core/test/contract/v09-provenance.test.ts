@@ -454,11 +454,11 @@ describe("buildSceneHistory (the version chain)", () => {
   });
 });
 
-describe("scene contract 0.6.0 (schema + upgrade-on-read)", () => {
-  it("SCHEMA_VERSION is frozen at 0.6.0 and a built scene validates with no errors", () => {
-    expect(SCHEMA_VERSION).toBe("0.6.0");
+describe("scene contract 0.7.0 (schema + upgrade-on-read)", () => {
+  it("SCHEMA_VERSION is frozen at 0.7.0 and a built scene validates with no errors", () => {
+    expect(SCHEMA_VERSION).toBe("0.7.0");
     const scene = createScene("page:prov");
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(validateScene(scene).valid).toBe(true);
   });
 
@@ -541,16 +541,22 @@ describe("scene contract 0.6.0 (schema + upgrade-on-read)", () => {
     }
   });
 
-  it("upgradeScene lifts 0.4.0 to 0.6.0 additively: no backfill, content preserved, input untouched", () => {
-    // A stored 0.4.0 scene: relations present, no provenance_trace anywhere.
+  it("upgradeScene lifts 0.4.0 to 0.7.0 additively: no backfill, content preserved, input untouched", () => {
+    // A stored 0.4.0 scene: relations present, no ui_surfaces, no provenance_trace anywhere.
     const stored = handScene();
     delete stored.semantic_layer.nodes[0].provenance_trace;
     delete stored.semantic_layer.relations[0].provenance_trace;
-    const legacy = { ...structuredClone(stored), schema_version: "0.4.0" } as LegacyScene040;
+    const { ui_surfaces: _ui, ...legacySemantic } = stored.semantic_layer;
+    const legacy = {
+      ...structuredClone(stored),
+      schema_version: "0.4.0",
+      semantic_layer: legacySemantic,
+    } as unknown as LegacyScene040;
     const before = structuredClone(legacy);
 
     const upgraded = upgradeScene(legacy);
-    expect(upgraded.schema_version).toBe("0.6.0");
+    expect(upgraded.schema_version).toBe("0.7.0");
+    expect(upgraded.semantic_layer.ui_surfaces).toEqual([]);
     // The documented choice: the lift does NOT backfill — absence stays absence.
     expect(upgraded.semantic_layer.nodes[0].provenance_trace).toBeUndefined();
     expect(upgraded.semantic_layer.nodes[1].provenance_trace).toBeUndefined();
@@ -563,9 +569,9 @@ describe("scene contract 0.6.0 (schema + upgrade-on-read)", () => {
     expect(legacy).toEqual(before);
   });
 
-  it("upgradeScene still lifts 0.1.0/0.2.0/0.3.0 (relations empty) and passes 0.6.0 through", () => {
+  it("upgradeScene still lifts 0.1.0/0.2.0/0.3.0 (relations and ui_surfaces empty) and passes 0.7.0 through", () => {
     const base = handScene();
-    const layer010 = { ...base.semantic_layer, relations: undefined };
+    const { relations: _relations, ui_surfaces: _ui, ...layer010 } = base.semantic_layer;
     const legacy010 = {
       ...structuredClone(base),
       schema_version: "0.1.0",
@@ -575,12 +581,13 @@ describe("scene contract 0.6.0 (schema + upgrade-on-read)", () => {
     const legacy030 = { ...legacy010, schema_version: "0.3.0" } as LegacyScene030;
     for (const legacy of [legacy010, legacy020, legacy030]) {
       const upgraded = upgradeScene(legacy);
-      expect(upgraded.schema_version).toBe("0.6.0");
+      expect(upgraded.schema_version).toBe("0.7.0");
       expect(upgraded.semantic_layer.relations).toEqual([]);
+      expect(upgraded.semantic_layer.ui_surfaces).toEqual([]);
       expect(upgraded.semantic_layer.nodes).toHaveLength(2);
     }
     const current = upgradeScene(base);
-    expect(current.schema_version).toBe("0.6.0");
+    expect(current.schema_version).toBe("0.7.0");
     expect(current).toEqual(base);
 
     let thrown: unknown;
@@ -593,14 +600,20 @@ describe("scene contract 0.6.0 (schema + upgrade-on-read)", () => {
     expect((thrown as { code?: string }).code).toBe("unsupported_schema_version");
   });
 
-  it("the store lifts a stored 0.4.0 file on read and always writes 0.6.0", () => {
+  it("the store lifts a stored 0.4.0 file on read and always writes 0.7.0", () => {
     const scene = handScene();
     delete scene.semantic_layer.nodes[0].provenance_trace;
-    const stored040 = { ...structuredClone(scene), schema_version: "0.4.0" };
+    const { ui_surfaces: _ui, ...legacySemantic } = scene.semantic_layer;
+    const stored040 = {
+      ...structuredClone(scene),
+      schema_version: "0.4.0",
+      semantic_layer: legacySemantic,
+    };
     writeFileSync(sceneFilePath(scenesDir, "page:prov"), JSON.stringify(stored040, null, 2));
 
     const read = getScene(scenesDir, "page:prov");
-    expect(read.schema_version).toBe("0.6.0");
+    expect(read.schema_version).toBe("0.7.0");
+    expect(read.semantic_layer.ui_surfaces).toEqual([]);
     expect(read.semantic_layer.nodes[0].provenance_trace).toBeUndefined();
     // The read does not rewrite the file (upgrade-on-read, not migration).
     expect(
@@ -610,6 +623,6 @@ describe("scene contract 0.6.0 (schema + upgrade-on-read)", () => {
 
     saveScene(scenesDir, read);
     const written = JSON.parse(readFileSync(sceneFilePath(scenesDir, "page:prov"), "utf8")) as Scene;
-    expect(written.schema_version).toBe("0.6.0");
+    expect(written.schema_version).toBe("0.7.0");
   });
 });

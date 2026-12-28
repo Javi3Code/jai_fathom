@@ -791,7 +791,7 @@ describe("_scene_get", () => {
     expect(result.isError).toBeFalsy();
     const scene = jsonOf<Scene>(result);
     expect(scene.space_id).toBe("page:mcp-contract");
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(scene.semantic_layer.nodes).toHaveLength(1);
     expect(scene.semantic_layer.nodes[0].key).toBe("A1");
     expect(scene).toEqual(getScene(scenesDir, "page:mcp-contract"));
@@ -2191,7 +2191,7 @@ describe("_space_create (v0.4 primary spaces)", () => {
     // the empty scene file exists at the new id
     const scene = getScene(scenesDir, spaceId);
     expect(scene.space_id).toBe(spaceId);
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(scene.semantic_layer.nodes).toHaveLength(0);
     // the board gained the primary space entry
     const board = getBoard(scenesDir);
@@ -2286,7 +2286,7 @@ describe("_space_create (v0.4 primary spaces)", () => {
     expect(raw.length).toBeGreaterThan(0);
     const stored = JSON.parse(raw) as Scene;
     expect(stored.space_id).toBe(spaceId);
-    expect(stored.schema_version).toBe("0.6.0");
+    expect(stored.schema_version).toBe("0.7.0");
     expect(stored.semantic_layer.nodes).toHaveLength(0);
   });
 });
@@ -2320,7 +2320,7 @@ describe("_space_derive", () => {
       board.derivation_links.some((l) => l.derivation_id === body.derivation_link.derivation_id),
     ).toBe(true);
     const scene = getScene(scenesDir, "xspace:derive-main");
-    expect(scene.schema_version).toBe("0.6.0");
+    expect(scene.schema_version).toBe("0.7.0");
     expect(scene.space_id).toBe("xspace:derive-main");
     expect(scene.semantic_layer.nodes).toHaveLength(0);
   });
@@ -2460,7 +2460,7 @@ describe("_space_derive", () => {
     expect(raw.length).toBeGreaterThan(0);
     const stored = JSON.parse(raw) as Scene;
     expect(stored.space_id).toBe(spaceId);
-    expect(stored.schema_version).toBe("0.6.0");
+    expect(stored.schema_version).toBe("0.7.0");
     expect(stored.semantic_layer.nodes).toHaveLength(0);
   });
 });
@@ -6621,12 +6621,12 @@ describe("v0.8 T4 tiered event channel (_event_publish / _event_action)", () => 
 });
 
 describe("stored 0.3.0 scene readability (v0.8 T2 upgrade on read)", () => {
-  it("_scene_get lifts a stored 0.3.0 scene to 0.6.0 with relations: [] without rewriting the file", async () => {
+  it("_scene_get lifts a stored 0.3.0 scene to 0.7.0 with relations: [] and ui_surfaces: [] without rewriting the file", async () => {
     const spaceId = "page:rel-legacy-mcp";
     let scene = createScene(spaceId);
     scene = addElement(scene, "nodes", { semantic_type: "concept", title: "legacy", provenance: HUMAN, key: "A1" });
-    // True stored 0.3.0 shape: no relations collection, version 0.3.0.
-    const { relations: _relations, ...semanticLayer } = scene.semantic_layer;
+    // True stored 0.3.0 shape: no relations/ui_surfaces collections, version 0.3.0.
+    const { relations: _relations, ui_surfaces: _ui, ...semanticLayer } = scene.semantic_layer;
     const stored = { ...scene, schema_version: "0.3.0", semantic_layer: semanticLayer };
     const file = sceneFilePath(scenesDir, spaceId);
     writeFileSync(file, JSON.stringify(stored, null, 2), "utf8");
@@ -6635,8 +6635,9 @@ describe("stored 0.3.0 scene readability (v0.8 T2 upgrade on read)", () => {
     const result = await call("_scene_get", { space_id: spaceId });
     expect(result.isError).toBeFalsy();
     const got = jsonOf<Scene>(result);
-    expect(got.schema_version).toBe("0.6.0");
+    expect(got.schema_version).toBe("0.7.0");
     expect(got.semantic_layer.relations).toEqual([]);
+    expect(got.semantic_layer.ui_surfaces).toEqual([]);
     expect(got.semantic_layer.nodes[0].key).toBe("A1");
     expect(validateScene(got).valid).toBe(true);
     // A read never rewrites the stored file.

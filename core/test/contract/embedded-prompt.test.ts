@@ -114,9 +114,14 @@ describe("embedded prompt (a): scenes WITHOUT prompt stay backward-compatible", 
 
   it("a stored legacy scene (0.5.0, no prompt) lifts through upgradeScene without gaining the field", () => {
     const scene = sceneWithoutPrompts();
-    const legacy = { ...structuredClone(scene), schema_version: "0.5.0" } as Scene;
+    const { ui_surfaces: _ui, ...legacySemantic } = scene.semantic_layer;
+    const legacy = {
+      ...structuredClone(scene),
+      schema_version: "0.5.0",
+      semantic_layer: legacySemantic,
+    } as unknown as Scene;
     const upgraded = upgradeScene(legacy);
-    expect(upgraded.schema_version).toBe("0.6.0");
+    expect(upgraded.schema_version).toBe("0.7.0");
     expect(upgraded).toEqual(scene);
     for (const node of upgraded.semantic_layer.nodes) {
       expect(Object.prototype.hasOwnProperty.call(node, "prompt")).toBe(false);
@@ -196,7 +201,7 @@ describe("embedded prompt (b): scenes WITH element prompts validate and round-tr
     expect(read.semantic_layer.comments[0].prompt).toBe("Why this anchor?");
   });
 
-  it("upgradeScene passes a 0.6.0 scene with prompts through unchanged", () => {
+  it("upgradeScene passes a 0.7.0 scene with prompts through unchanged", () => {
     const scene = sceneWithPrompts();
     const upgraded = upgradeScene(scene);
     expect(upgraded).toEqual(scene);

@@ -1,12 +1,12 @@
 /**
- * Scene and board schema validation (contract v0.6).
+ * Scene and board schema validation (contract v0.7).
  *
  * Compiles core/schema/scene.schema.json and core/schema/board.schema.json
  * (draft 2020-12) with Ajv and exposes `validateScene` / `validateBoard`.
  * Errors carry a JSON instance path. Any other or unknown `schema_version`
- * is rejected by the schemas' `const "0.6.0"`; stored 0.1.0, 0.2.0, 0.3.0,
- * 0.4.0 and 0.5.0 scenes are lifted by `upgradeScene` before validation (see
- * upgrade.ts).
+ * is rejected by the schemas' `const "0.7.0"`; stored 0.1.0, 0.2.0, 0.3.0,
+ * 0.4.0, 0.5.0 and 0.6.0 scenes are lifted by `upgradeScene` before validation
+ * (see upgrade.ts).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,8 +24,8 @@ import { FathomValidationError } from "./errors.js";
 const Ajv2020 = Ajv2020Package.default;
 const addFormats = addFormatsPackage.default;
 
-/** Frozen for v0.6 (odd/tasks/fathom-core-v0.9.md T3; the v0.5 freeze was odd/tasks/fathom-core-v0.9.md T1). */
-export const SCHEMA_VERSION = "0.6.0";
+/** Frozen for v0.7.0 (ADR 0016 / odd/tasks/fathom-ui-skeleton.md T3; the v0.6 freeze was odd/tasks/fathom-core-v0.9.md T3). */
+export const SCHEMA_VERSION = "0.7.0";
 
 export interface SceneValidationError {
   /** JSON instance path of the offending value, e.g. `/semantic_layer/nodes/0/key`. */
@@ -85,7 +85,7 @@ function getBoardValidator(): ValidateFunction {
 }
 
 /**
- * Validate a scene against the frozen v0.6 contract. Accepts `unknown` so the
+ * Validate a scene against the frozen v0.7 contract. Accepts `unknown` so the
  * MCP surface can validate arbitrary agent input; callers holding a `Scene`
  * keep their own type safety.
  */

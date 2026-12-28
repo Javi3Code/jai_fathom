@@ -19,8 +19,10 @@ Three pillars:
   agent proposals with human approval, an atomic scene store, version restore (Time
   Travel), and a frozen **41-tool MCP surface** plus a 7-tool discovery surface
   (including the optional Rhizoma memory tools). Scene
-  contract **0.6.0**, board contract **0.3.0**. Publishable as a library — the
-  `fathom-mcp` and `fathom-mcp-discovery` bins, Agent Card at `core/agent-card.json`.
+  contract **0.7.0** (including the ADR 0016 UI skeleton surfaces: `semantic_layer.ui_surfaces[]`
+  and the optional opaque `visual_layer.ui_boxes` style map), board contract **0.3.0**.
+  Publishable as a library — the `fathom-mcp` and `fathom-mcp-discovery` bins, Agent Card
+  at `core/agent-card.json`.
 - **`workspace/`** — a read-only live viewer over real core scenes: a dependency-free
   HTTP bridge ([`workspace/server.mjs`](workspace/server.mjs)) plus a browser viewer
   rendering through the pure renderer pipeline, with the ADR 0005 proposal write path

@@ -441,18 +441,19 @@ describe("v0.10 T2 B3: the 0.4.0 lift shape-guards semantic_layer (typed error, 
     expect((error as FathomValidationError).code).toBe("invalid_scene");
   });
 
-  it("PRESERVE: a well-formed legacy scene still lifts (relations added empty, content preserved)", () => {
+  it("PRESERVE: a well-formed legacy scene still lifts (relations and ui_surfaces added empty, content preserved)", () => {
     let scene = seedScene("page:lift");
     scene = addElement(scene, "nodes", { semantic_type: "concept", title: "Legacy node", provenance: HUMAN, key: "A2" });
-    const { relations: _relations, ...semanticLayer } = scene.semantic_layer;
+    const { relations: _relations, ui_surfaces: _ui, ...semanticLayer } = scene.semantic_layer;
     const legacy = {
       ...scene,
       schema_version: "0.3.0",
       semantic_layer: semanticLayer,
     } as unknown as Scene;
     const upgraded = upgradeScene(legacy);
-    expect(upgraded.schema_version).toBe("0.6.0");
+    expect(upgraded.schema_version).toBe("0.7.0");
     expect(upgraded.semantic_layer.relations).toEqual([]);
+    expect(upgraded.semantic_layer.ui_surfaces).toEqual([]);
     expect(upgraded.semantic_layer.nodes).toHaveLength(2);
   });
 });

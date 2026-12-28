@@ -227,8 +227,8 @@ describe("store: typed read errors", () => {
   });
 
   it("getScene upgrades a stored valid 0.1.0 scene on read without rewriting the file", () => {
-    // v0.6 read rule: a stored 0.1.0 scene stays readable; the read lifts it
-    // to 0.6.0 in memory, content preserved, and does NOT touch the file.
+    // read rule: a stored 0.1.0 scene stays readable; the read lifts it to
+    // 0.7.0 in memory, content preserved, and does NOT touch the file.
     const file = sceneFilePath(scenesDir, "page:stored-legacy");
     mkdirSync(scenesDir, { recursive: true });
     let scene = makeScene("page:stored-legacy");
@@ -246,7 +246,7 @@ describe("store: typed read errors", () => {
     const before = readFileSync(file);
 
     const got = getScene(scenesDir, "page:stored-legacy");
-    expect(got.schema_version).toBe("0.6.0");
+    expect(got.schema_version).toBe("0.7.0");
     expect(validateScene(got).valid).toBe(true);
     // The lift adds the new relation structure as empty; content preserved.
     expect(got.semantic_layer.relations).toEqual([]);
