@@ -1887,10 +1887,16 @@ Honest growth characteristics of the persistent documents (no hidden retention):
   (snapshots are the recovery anchor of the restore flow — dropping one is never
   silent); a pruned version degrades through the typed `version_snapshot_unavailable`.
 - **Command log** (`command-log.json`): **append-only and monotonic** — no
-  update/delete API exists. The only bounded retention is the **explicit**
-  `_command_log_compact` (REM compaction, v0.9 T4): keep the last N entries plus
-  every provenance anchor (crystallization evidence / command-sourced traces);
-  never an automatic sweep on write.
+  update/delete API exists. **Growth bound (documented):** each `recordCommand`
+  append reads, validates and rewrites the **whole** log
+  (`core/src/command-log.ts:300-350`), so a single append costs **O(n)** for a
+  log of n entries and a sequence of n appends costs **O(n²)** in total. The
+  documented remedy is the **explicit** `_command_log_compact` (REM compaction,
+  v0.9 T4, `compactCommandLog`): keep the last N entries plus every provenance
+  anchor (crystallization evidence / command-sourced traces), which bounds the
+  log length — and therefore the per-append cost — without dropping an anchor;
+  never an automatic sweep on write. `core/bench` measures the per-append cost
+  on a 600-entry log (`core/bench/README.md`).
 - **Agent contexts** (`board.json` `agent_contexts[]`): **capped** — the board
   keeps at most `AGENT_CONTEXTS_MAX` (**200**) contexts, the most recent ones
   (`core/src/sessions.ts`), so board writes and `_board_get` never bloat
