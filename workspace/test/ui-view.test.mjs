@@ -5,8 +5,9 @@
  * extracted from the browser shell so the skeleton-only <-> styled toggle is
  * testable without a browser or DOM: default mode, toggle transition, no
  * scene mutation, styled scenes yielding skeleton geometry, element scenes
- * staying on the element canvas — plus the static surface the viewer needs
- * (`/ui-view.mjs` served by the bridge, index.html/app.js wiring).
+ * staying on the element canvas, the user-facing view controls helper — plus
+ * the static surface the viewer needs (`/ui-view.mjs` served by the bridge,
+ * the classic-script load path, index.html/app.js wiring).
  *
  * Run under tsx (the bridge loads core/src through tsx, no build step):
  *
@@ -19,6 +20,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 import { loadCore, createServer } from "../server.mjs";
 
@@ -43,8 +45,9 @@ let uiView;
 
 before(async () => {
   core = await loadCore();
-  // The helper is a dual-loadable classic script (browser global) — imported
-  // here as an ESM side-effect module, which attaches globalThis.FathomUiView.
+  // The helper is a classic script exposing globalThis.FathomUiView — imported
+  // here as an ESM side-effect module, which executes it and attaches the
+  // global (the same path the browser <script> tag uses).
   await import(new URL("../ui-view.mjs", import.meta.url).href);
   uiView = globalThis.FathomUiView;
 });
@@ -236,6 +239,71 @@ test("scenes without ui_surfaces yield no skeleton view (the element canvas stay
   assert.equal(JSON.stringify(a), JSON.stringify(b));
 });
 
+test("uiViewControls exposes the user-facing toggle state for scenes with surfaces", () => {
+  const UI = loadUiView();
+  const fixture = uiSceneFixture();
+  const snapshot = JSON.stringify(fixture);
+
+  assert.deepEqual(UI.uiViewControls(fixture, undefined), {
+    enabled: true,
+    mode: "skeleton",
+    label: "Vista UI: Esqueleto",
+    pressed: "false",
+    status: "Vista UI: Esqueleto — esqueleto sin estilos (ignora visual_layer.ui_boxes).",
+  });
+  assert.deepEqual(UI.uiViewControls(fixture, "skeleton"), {
+    enabled: true,
+    mode: "skeleton",
+    label: "Vista UI: Esqueleto",
+    pressed: "false",
+    status: "Vista UI: Esqueleto — esqueleto sin estilos (ignora visual_layer.ui_boxes).",
+  });
+  assert.deepEqual(UI.uiViewControls(fixture, "styled"), {
+    enabled: true,
+    mode: "styled",
+    label: "Vista UI: Estilo",
+    pressed: "true",
+    status: "Vista UI: Estilo — usa visual_layer.ui_boxes (solo lectura; los estilos guardados no se tocan).",
+  });
+
+  // The helper is pure: the scene is untouched.
+  assert.equal(JSON.stringify(fixture), snapshot);
+});
+
+test("uiViewControls disables the toggle for scenes without ui_surfaces", () => {
+  const UI = loadUiView();
+  const elementScene = elementSceneFixture();
+  for (const mode of [undefined, "skeleton", "styled"]) {
+    const controls = UI.uiViewControls(elementScene, mode);
+    assert.equal(controls.enabled, false);
+    assert.equal(controls.pressed, mode === "styled" ? "true" : "false");
+  }
+  assert.equal(UI.uiViewControls({}, "styled").enabled, false);
+  assert.equal(UI.uiViewControls(null, "skeleton").enabled, false);
+});
+
+test("toggleUiViewMode feeds uiViewControls the expected next control state", () => {
+  const UI = loadUiView();
+  const fixture = uiSceneFixture();
+  const nextStyled = UI.toggleUiViewMode(UI.DEFAULT_MODE);
+  assert.deepEqual(UI.uiViewControls(fixture, nextStyled), {
+    enabled: true,
+    mode: "styled",
+    label: "Vista UI: Estilo",
+    pressed: "true",
+    status: "Vista UI: Estilo — usa visual_layer.ui_boxes (solo lectura; los estilos guardados no se tocan).",
+  });
+
+  const nextSkeleton = UI.toggleUiViewMode(nextStyled);
+  assert.deepEqual(UI.uiViewControls(fixture, nextSkeleton), {
+    enabled: true,
+    mode: "skeleton",
+    label: "Vista UI: Esqueleto",
+    pressed: "false",
+    status: "Vista UI: Esqueleto — esqueleto sin estilos (ignora visual_layer.ui_boxes).",
+  });
+});
+
 // --- static viewer surface: the helper must be loadable by the browser shell ---
 
 test("the bridge serves the pure UI-view helper (/ui-view.mjs) as a classic script", async () => {
@@ -254,6 +322,14 @@ test("the bridge serves the pure UI-view helper (/ui-view.mjs) as a classic scri
     const text = await res.text();
     assert.ok(text.length > 0, "/ui-view.mjs must not be empty");
     assert.ok(text.includes("FathomUiView"), "the served helper must define the FathomUiView global");
+    assert.ok(!text.includes("module.exports"), "the helper must not carry a dead CommonJS export branch");
+    assert.ok(text.includes("globalThis.FathomUiView"), "the helper must attach globalThis.FathomUiView");
+    // Exercise the real classic-script load path: a fresh global with no
+    // CommonJS module/exports still receives the FathomUiView global.
+    const sandbox = {};
+    runInNewContext(text, sandbox);
+    assert.ok(sandbox.FathomUiView, "the classic script must attach globalThis.FathomUiView");
+    assert.equal(sandbox.FathomUiView.uiViewControls(uiSceneFixture(), "styled").label, "Vista UI: Estilo");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -267,8 +343,10 @@ test("index.html loads ui-view.mjs before app.js and carries the UI view-mode to
   assert.ok(appAt > helperAt, "./ui-view.mjs must load before ./app.js");
   assert.ok(html.includes('id="btn-ui-mode"'), "index.html must carry the UI view-mode toggle button");
   const app = readFileSync(join(workspaceDir, "app.js"), "utf8");
+  const helper = readFileSync(join(workspaceDir, "ui-view.mjs"), "utf8");
   assert.ok(app.includes("FathomUiView"), "app.js must consume the FathomUiView helper");
   assert.ok(app.includes("btn-ui-mode"), "app.js must wire the UI view-mode toggle");
   assert.ok(app.includes("layoutUiSkeleton"), "app.js must render through the pure layoutUiSkeleton model");
-  assert.ok(app.includes("Esqueleto") && app.includes("Estilo"), "the toggle must label both modes");
+  assert.ok(app.includes("UI.uiViewControls"), "app.js must assign the view controls from the pure helper");
+  assert.ok(helper.includes("Esqueleto") && helper.includes("Estilo"), "the helper must label both view modes");
 });

@@ -91,12 +91,21 @@ change.
   scene always starts in the default skeleton-only mode.
 - Scenes **without** `ui_surfaces` keep today's element canvas untouched
   (the toggle is disabled for them).
-- The pure view state lives in `workspace/ui-view.mjs` (dual-loadable classic
-  script, global `FathomUiView`, served read-only by the bridge):
-  `hasUiSurfaces(scene)`, `normalizeUiViewMode(mode)`,
-  `toggleUiViewMode(mode)`, `uiSkeletonView(scene, mode, layoutUiSkeleton)`
-  and `uiViewModeLabel(mode)`. It is DOM-free, so the whole toggle behaviour
-  is testable in Node.
+- The pure view state lives in `workspace/ui-view.mjs` (classic browser
+  script exposing `globalThis.FathomUiView`, no CommonJS/ES module export
+  branch, served read-only by the bridge): `hasUiSurfaces(scene)`,
+  `normalizeUiViewMode(mode)`, `toggleUiViewMode(mode)`,
+  `uiSkeletonView(scene, mode, layoutUiSkeleton)`, `uiViewModeLabel(mode)`
+  and `uiViewControls(scene, mode)`. It is DOM-free, so the whole toggle
+  behaviour is testable in Node.
+- `uiViewControls(scene, mode)` is the single source of the user-facing
+  view-control state: `{ enabled, mode, label, pressed, status }` — the
+  toggle button is disabled when `enabled` is false (scenes without
+  `ui_surfaces`), `label` is `Vista UI: Esqueleto` / `Vista UI: Estilo`,
+  `pressed` is the `aria-pressed` value (`"true"` for styled, `"false"` for
+  skeleton) and `status` is the toggle status line. `app.js` only assigns
+  these values to the DOM; the toggle keeps the default skeleton mode and
+  never writes the scene.
 
 ## Tests
 
