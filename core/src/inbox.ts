@@ -28,7 +28,7 @@ import { basename } from "node:path";
 import { getBoard } from "./board.js";
 import { FathomStoreError, FathomValidationError } from "./errors.js";
 import { getScene } from "./store.js";
-import { SPACE_ID_PATTERN } from "./types.js";
+import { SPACE_ID_PATTERN, type Board } from "./types.js";
 
 /** Limit bounds, mirroring the frozen `_scene_search` convention (integer 1..500). */
 export const INBOX_LIMIT_MIN = 1;
@@ -145,23 +145,38 @@ function listSceneSpaceIds(scenesDir: string): string[] {
   return spaceIds.sort();
 }
 
-/**
- * Aggregate everything on the board that needs a human decision (v0.6 Agent
- * Inbox): pending proposals from the scene files, `awaiting_input` sessions
- * with their open question, `returned` results not yet decided and (v0.8 T4)
- * open high-severity board events. Read-only:
- * the board and the scenes are never written. Items are ordered oldest-first
- * (null ages last, deterministic kind/id tie-break); `limit` (integer
- * 1..500, default 100) truncates after aggregation and `truncated` reports
- * dropped items; `totals` count the full queue per kind. A missing board is
- * the typed `board_not_found`; a corrupt scene file surfaces as its typed
- * error instead of silently hiding the space's proposals.
- */
-export function listInbox(
-  scenesDir: string,
-  input: InboxListInput = {},
-  nowMs: number = Date.now(),
-): InboxListResult {
+/** One pending proposal captured by the single scene scan (v0.36). */
+export interface ScannedProposal {
+  space_id: string;
+  proposal_id: string;
+  preview: string;
+  origin: string;
+  created_at?: string;
+}
+
+/** One validated scene's proposal summary from the single scene scan (v0.36). */
+export interface ScannedSceneProposals {
+  space_id: string;
+  /** Pending proposals in stored order (the inbox item source). */
+  pending: ScannedProposal[];
+  /** Decided proposals (`state !== "pending"`) — the pulse applied side. */
+  decided_proposals: number;
+}
+
+/** The single scene scan result: each scene file read and validated once. */
+export interface SceneScan {
+  /** One entry per scene file on disk, in stable space-id order. */
+  scenes: ScannedSceneProposals[];
+}
+
+/** The result of one scan + inbox aggregation (v0.36 additive export). */
+export interface InboxScanResult {
+  inbox: InboxListResult;
+  scan: SceneScan;
+}
+
+/** Resolve and validate the page limit (the frozen integer 1..500 grammar). */
+function validateLimit(input: InboxListInput): number {
   // Limit validation runs BEFORE any filesystem access, mirroring the frozen
   // _scene_search convention: an invalid limit is a domain invalid_input
   // error, never a silently empty page. Explicit undefined check (the
@@ -176,19 +191,61 @@ export function listInbox(
       "invalid_input",
     );
   }
-  const board = getBoard(scenesDir);
+  return limit;
+}
+
+/**
+ * Read and validate every scene file ONCE (scene files are the proposal
+ * source; a space the board does not list still contributes its proposals).
+ * Returns per-space pending proposal records and decided-proposal counts from
+ * the same scan, so consumers never re-read/validate a scene per derived view
+ * (v0.36 S4: `_board_pulse` reads each scene at most once per call).
+ */
+export function scanSceneProposals(scenesDir: string): SceneScan {
+  const scenes: ScannedSceneProposals[] = [];
+  for (const spaceId of listSceneSpaceIds(scenesDir)) {
+    const scene = getScene(scenesDir, spaceId);
+    const pending: ScannedProposal[] = [];
+    let decided = 0;
+    for (const action of scene.semantic_layer.agent_actions) {
+      if (action.state !== "pending") {
+        decided += 1;
+        continue;
+      }
+      pending.push({
+        space_id: spaceId,
+        proposal_id: action.proposal_id,
+        preview: action.preview,
+        origin: action.origin,
+        ...(action.created_at !== undefined ? { created_at: action.created_at } : {}),
+      });
+    }
+    scenes.push({ space_id: spaceId, pending, decided_proposals: decided });
+  }
+  return { scenes };
+}
+
+/**
+ * Assemble the inbox aggregation from an already-scanned snapshot and board —
+ * no filesystem reads. Pure: `items`, `totals` and the page keep the exact
+ * listInbox semantics (oldest first, null ages last, deterministic tie-break).
+ */
+function buildInboxResult(
+  board: Board,
+  scan: SceneScan,
+  input: InboxListInput,
+  limit: number,
+  nowMs: number,
+): InboxListResult {
   const items: InboxItem[] = [];
 
-  // Proposals: every scene file on disk (scene files are the proposal source;
-  // a space the board does not list still contributes its pending proposals).
-  for (const spaceId of listSceneSpaceIds(scenesDir)) {
-    if (input.space_id !== undefined && spaceId !== input.space_id) continue;
-    const scene = getScene(scenesDir, spaceId);
-    for (const action of scene.semantic_layer.agent_actions) {
-      if (action.state !== "pending") continue;
+  // Proposals: every scanned scene (filtered by space when requested).
+  for (const scanned of scan.scenes) {
+    if (input.space_id !== undefined && scanned.space_id !== input.space_id) continue;
+    for (const action of scanned.pending) {
       items.push({
         kind: "proposal",
-        space_id: spaceId,
+        space_id: action.space_id,
         id: action.proposal_id,
         preview: action.preview,
         origin: action.origin,
@@ -272,4 +329,56 @@ export function listInbox(
   const out = items.slice(0, limit);
   const truncated = items.length > limit;
   return truncated ? { items: out, totals, truncated: true } : { items: out, totals };
+}
+
+/**
+ * Aggregate everything on the board that needs a human decision (v0.6 Agent
+ * Inbox): pending proposals from the scene files, `awaiting_input` sessions
+ * with their open question, `returned` results not yet decided and (v0.8 T4)
+ * open high-severity board events. Read-only:
+ * the board and the scenes are never written. Items are ordered oldest-first
+ * (null ages last, deterministic kind/id tie-break); `limit` (integer
+ * 1..500, default 100) truncates after aggregation and `truncated` reports
+ * dropped items; `totals` count the full queue per kind. A missing board is
+ * the typed `board_not_found`; a corrupt scene file surfaces as its typed
+ * error instead of silently hiding the space's proposals.
+ */
+export function listInbox(
+  scenesDir: string,
+  input: InboxListInput = {},
+  nowMs: number = Date.now(),
+): InboxListResult {
+  return scanAndListInbox(scenesDir, input, nowMs).inbox;
+}
+
+/**
+ * Scan every scene file ONCE and aggregate the inbox in the same pass (v0.36
+ * additive export): returns both the inbox result and the scene scan, so the
+ * pulse derives decided counts and the unfiltered scheduling snapshot without
+ * re-reading any scene file.
+ */
+export function scanAndListInbox(
+  scenesDir: string,
+  input: InboxListInput = {},
+  nowMs: number = Date.now(),
+): InboxScanResult {
+  const limit = validateLimit(input);
+  const board = getBoard(scenesDir);
+  const scan = scanSceneProposals(scenesDir);
+  return { inbox: buildInboxResult(board, scan, input, limit, nowMs), scan };
+}
+
+/**
+ * Aggregate the inbox from an existing scene scan and board without touching
+ * the filesystem (v0.36 additive export — the pulse's unfiltered scheduling
+ * snapshot under a space filter, zero extra scene reads).
+ */
+export function listInboxFromScan(
+  scan: SceneScan,
+  board: Board,
+  input: InboxListInput = {},
+  nowMs: number = Date.now(),
+): InboxListResult {
+  const limit = validateLimit(input);
+  return buildInboxResult(board, scan, input, limit, nowMs);
 }
