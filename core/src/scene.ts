@@ -214,13 +214,14 @@ export function assertSceneIntegrity(scene: Scene): void {
   }
 
   // 0.7.0 (ADR 0016 / spec §4.1): UI surface integrity — what JSON Schema
-  // cannot express: unique surface_id in the scene, unique box_id per
-  // surface, exactly one root, parent resolution inside the surface and
-  // acyclicity; plus every visual_layer.ui_boxes key resolving to an existing
-  // box of some surface.
+  // cannot express: unique surface_id and unique box_id in the scene (the
+  // scene-wide visual_layer.ui_boxes key space), exactly one root, parent
+  // resolution inside the surface and acyclicity; plus every
+  // visual_layer.ui_boxes key resolving to an existing box of some surface.
   const seenSurfaceIds = new Set<string>();
   const allBoxIds = new Set<string>();
-  for (const surface of scene.semantic_layer.ui_surfaces ?? []) {
+  const surfaces = scene.semantic_layer.ui_surfaces ?? [];
+  for (const surface of surfaces) {
     if (seenSurfaceIds.has(surface.surface_id)) {
       throw new FathomIntegrityError(
         `duplicate UI surface_id '${surface.surface_id}' in scene`,
@@ -228,9 +229,17 @@ export function assertSceneIntegrity(scene: Scene): void {
       );
     }
     seenSurfaceIds.add(surface.surface_id);
-    assertUiSurfaceTree(surface);
-    for (const box of surface.boxes) allBoxIds.add(box.box_id);
+    for (const box of surface.boxes) {
+      if (allBoxIds.has(box.box_id)) {
+        throw new FathomIntegrityError(
+          `duplicate box_id '${box.box_id}' in scene`,
+          "duplicate_id",
+        );
+      }
+      allBoxIds.add(box.box_id);
+    }
   }
+  for (const surface of surfaces) assertUiSurfaceTree(surface);
   if (scene.visual_layer.ui_boxes !== undefined) {
     for (const boxId of Object.keys(scene.visual_layer.ui_boxes)) {
       if (!allBoxIds.has(boxId)) {
@@ -299,7 +308,8 @@ export function assertSceneIntegrity(scene: Scene): void {
 
 /**
  * Integrity of ONE UI surface tree (0.7.0, spec §2.4 / §4.1): unique box ids
- * within the surface (`duplicate_id`), exactly one root with parent: null
+ * within the surface (`duplicate_id`; scene-wide uniqueness across surfaces is
+ * enforced by assertSceneIntegrity), exactly one root with parent: null
  * (`ui_root_violation`), every non-null parent resolving to a box of the SAME
  * surface (`ui_unknown_parent`), and an acyclic parent chain
  * (`ui_parent_cycle`, including self-parent). Shared by the scene integrity

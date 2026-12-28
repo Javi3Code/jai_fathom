@@ -5,8 +5,9 @@
  *
  * Covers:
  * - the 0.7.0 contract: semantic_layer.ui_surfaces[] (strict single-root
- *   parent, acyclic, role/label) and the optional opacity-preserving
- *   visual_layer.ui_boxes style map;
+ *   parent, acyclic, role/label, box ids unique across the whole scene) and the
+ *   optional opacity-preserving visual_layer.ui_boxes style map (scene-wide key
+ *   space);
  * - typed errors and their precedence (ui_root_violation, ui_unknown_parent,
  *   ui_parent_cycle, duplicate_id, dangling_reference, invalid_payload,
  *   invalid_input, unknown_target, target_mismatch);
@@ -15,7 +16,8 @@
  * - proposals: pending never mutates, accepted/modified applies and records,
  *   rejected leaves the scene unchanged, cascade prune on replace/discard,
  *   ui_style_set semantics including {} clears;
- * - the MCP boundary: zod payload mirror (malformed → invalid_payload),
+ * - the MCP boundary: zod payload mirror (malformed → invalid_payload; strict,
+ *   so an extra field inside a surface's provenance is rejected too),
  *   _scene_propose accepts the four additive change kinds, _scene_validate
  *   validates 0.7.0, and the frozen 41-tool surface keeps its exact input
  *   property sets.
@@ -257,6 +259,33 @@ describe("ui surfaces integrity: typed errors", () => {
       role: "label",
     });
     expectError(() => assertSceneIntegrity(mutated), FathomIntegrityError, "duplicate_id", "duplicate box_id");
+  });
+
+  it("duplicate box_id across surfaces is duplicate_id (scene-wide uniqueness, before tree checks)", () => {
+    const scene = sceneWithSurfaces();
+    const crossed = structuredClone(scene);
+    crossed.semantic_layer.ui_surfaces[1].boxes.push({
+      box_id: "uib:card",
+      parent: "uib:settings-root",
+      role: "text",
+    });
+    expectError(
+      () => assertSceneIntegrity(crossed),
+      FathomIntegrityError,
+      "duplicate_id",
+      "duplicate box_id shared by two surfaces",
+    );
+
+    // Scene-wide uniqueness runs before the per-surface tree checks: a root
+    // violation elsewhere in the scene does not mask the duplicate.
+    const crossedAndRoot = structuredClone(crossed);
+    crossedAndRoot.semantic_layer.ui_surfaces[0].boxes[1].parent = null;
+    expectError(
+      () => assertSceneIntegrity(crossedAndRoot),
+      FathomIntegrityError,
+      "duplicate_id",
+      "scene-wide duplicate box_id wins over a root violation",
+    );
   });
 
   it("zero roots or two roots is ui_root_violation", () => {
@@ -1047,38 +1076,43 @@ describe("ui_style_set semantics and cascade prune", () => {
     expect(validateScene(empty).valid).toBe(true);
   });
 
-  it("replacing a surface preserves style entries of a box_id that still exists in another surface", () => {
+  it("replacing a surface with a box_id already used by another surface is rejected as duplicate_id", () => {
     let scene = createScene("page:cascade-shared-box");
     scene = addSurfaceViaProposal(scene, validSurface()).scene;
-    scene = addSurfaceViaProposal(scene, {
-      ...secondSurface(),
-      boxes: [
-        { box_id: "uib:page", parent: null, role: "page" },
-        { box_id: "uib:settings-form", parent: "uib:page", role: "form" },
-      ],
-    }).scene;
+    scene = addSurfaceViaProposal(scene, secondSurface()).scene;
     scene = styleViaProposal(scene, "uis:home", { "uib:page": { fill: "#111" } });
+    const before = structuredClone(scene);
+    // Box ids are unique across the whole scene (visual_layer.ui_boxes is a
+    // scene-wide key space), so a cross-surface collision cannot be applied.
     const replacement: UiSurface = {
       ...validSurface(),
       boxes: [
-        { box_id: "uib:home-root", parent: null, role: "page" },
-        { box_id: "uib:card", parent: "uib:home-root", role: "card" },
+        { box_id: "uib:page", parent: null, role: "page" },
+        { box_id: "uib:settings-form", parent: "uib:page", role: "form" },
       ],
     };
     const proposed = proposeAction(scene, {
       change_kind: "ui_surface_replace",
       target: "uis:home",
-      preview: "Replace Home",
+      preview: "Replace Home reusing a settings box id",
       origin: "agent:ux",
       payload: { surface_id: "uis:home", surface: replacement },
     });
-    const next = decideProposal(proposed, {
-      proposal_id: lastProposalId(proposed),
-      outcome: "accepted",
-      actor: "operator",
-    });
-    // uib:page still exists as a box in uis:settings, so its style survives.
-    expect(next.visual_layer.ui_boxes).toEqual({ "uib:page": { fill: "#111" } });
+    expectError(
+      () =>
+        decideProposal(proposed, {
+          proposal_id: lastProposalId(proposed),
+          outcome: "accepted",
+          actor: "operator",
+        }),
+      FathomIntegrityError,
+      "duplicate_id",
+      "cross-surface duplicate box_id on replace",
+    );
+    // The rejected application leaves the scene and its style untouched, so the
+    // surviving box keeps its style entry.
+    expect(scene.semantic_layer.ui_surfaces).toEqual(before.semantic_layer.ui_surfaces);
+    expect(scene.visual_layer.ui_boxes).toEqual({ "uib:page": { fill: "#111" } });
   });
 });
 
@@ -1246,6 +1280,31 @@ describe("MCP boundary: ui skeleton proposals, validation and frozen surface", (
     const stored = JSON.parse(
       textOf(await call("_scene_get", { space_id: "page:mcp-ui-bad" })),
     ) as Scene;
+    expect(stored.semantic_layer.agent_actions).toEqual([]);
+  });
+
+  it("a ui_surface_add payload with an extra field inside provenance is invalid_payload, never -32602 and never silently accepted", async () => {
+    saveScene(scenesDir, createScene("page:mcp-ui-strict-provenance"));
+    const surfaceWithExtraProvenance = {
+      ...validSurface(),
+      provenance: { kind: "agent", origin: "agent:ux", trusted: true },
+    };
+    const result = await call("_scene_propose", {
+      space_id: "page:mcp-ui-strict-provenance",
+      change_kind: "ui_surface_add",
+      target: "uis:home",
+      preview: "extra provenance field",
+      origin: "agent:ux",
+      payload: { surface: surfaceWithExtraProvenance },
+    });
+    expect(result.isError).toBe(true);
+    const text = textOf(result);
+    expect(text).toContain("invalid_payload:");
+    expect(text).not.toContain("-32602");
+    const stored = JSON.parse(
+      textOf(await call("_scene_get", { space_id: "page:mcp-ui-strict-provenance" })),
+    ) as Scene;
+    expect(stored.semantic_layer.ui_surfaces).toEqual([]);
     expect(stored.semantic_layer.agent_actions).toEqual([]);
   });
 

@@ -823,7 +823,7 @@ const UiSurfaceSchema = z
     surface_id: z.string().regex(/^uis:[a-z0-9][a-z0-9_-]*$/),
     title: z.string().min(1),
     boxes: z.array(UiBoxSchema).min(1),
-    provenance: z.object({ kind: z.enum(["human", "agent"]), origin: z.string().min(1) }),
+    provenance: z.object({ kind: z.enum(["human", "agent"]), origin: z.string().min(1) }).strict(),
     provenance_trace: z.unknown().optional(),
     created_at: z.string(),
     updated_at: z.string().optional(),

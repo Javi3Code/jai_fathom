@@ -66,7 +66,8 @@ is optional, renderer-owned and lives in the visual layer (INV-14 intact).
   `visual_layer.elements` or `_scene_search` (INV-20).
 - **Boxes = hierarchy + role only**: a `ui_box` is
   `{ box_id, parent, role, label? }` with `box_id` following
-  `UI_BOX_ID_PATTERN` (`^uib:[a-z0-9][a-z0-9_-]*$`) unique within its surface;
+  `UI_BOX_ID_PATTERN` (`^uib:[a-z0-9][a-z0-9_-]*$`) unique **across the whole
+  scene** (the scene-wide `visual_layer.ui_boxes` key space);
   `role` is a non-empty free string (open vocabulary, like `semantic_type`);
   `label` is an optional non-empty human label. **No breakpoint fields** (no
   `desktop`/`mobile`, `visible`, `order` or `span`), **no geometry**.
@@ -75,7 +76,8 @@ is optional, renderer-owned and lives in the visual layer (INV-14 intact).
   else `ui_root_violation`); every other box's `parent` resolves to a `box_id` of the
   **same** surface (else `ui_unknown_parent`, including a box of another surface); the
   parent chain is acyclic and never self-parenting (else `ui_parent_cycle`); box ids
-  are unique per surface and surface ids unique per scene (else `duplicate_id`).
+  are unique across the scene (two surfaces sharing a `box_id` is `duplicate_id`,
+  checked before the tree rules) and surface ids unique per scene (else `duplicate_id`).
 - **Optional style `visual_layer.ui_boxes`** (additive optional property, no extra
   bump): map `ui_box_id → object` where every value is a **bare opaque object** —
   the core transports it literally and never interprets its shape (same rule as
@@ -115,7 +117,10 @@ is optional, renderer-owned and lives in the visual layer (INV-14 intact).
   `_scene_validate` shape are unchanged). The zod payload mirror lives in
   `validatePayloadForKind` (`core/mcp/server.ts`); the domain
   (`core/src/proposals.ts`) remains the authority for shape, grammar, existence and
-  tree rules. Invariants INV-18…INV-23 are documented below in «Scene contract v0.7».
+  tree rules. The zod mirror is **strict**: an extra unknown field inside a payload —
+  including inside the nested `ui_surface.provenance` object — is `invalid_payload` at
+  the boundary (never silently stripped, never `-32602`). Invariants INV-18…INV-23 are
+  documented below in «Scene contract v0.7».
 
 ## What's new in 0.9
 
@@ -855,7 +860,7 @@ on the first violation (dangling edge/comment/contains/derives_from/visual refer
 `FathomIntegrityError` codes `dangling_reference`; `contains`/`derives_from` cycles →
 `contains_cycle`/`derives_from_cycle`; duplicate element ids → `duplicate_id`; shared
 living keys → `FathomKeyError` `duplicate_key`; 0.7.0 UI surfaces: duplicate
-`surface_id` / per-surface duplicate `box_id` → `duplicate_id`, single root →
+`surface_id` / scene-wide duplicate `box_id` → `duplicate_id`, single root →
 `ui_root_violation`, same-surface parent resolution → `ui_unknown_parent`, acyclic
 parent chain → `ui_parent_cycle`, `visual_layer.ui_boxes` keys resolving to an
 existing box → `dangling_reference`). Shared by the builders and the scene store;
@@ -1393,8 +1398,9 @@ A scene is `{ scene_id, schema_version, space_id, visual_layer, semantic_layer }
   are unique; living keys are
   unique. `derives_from` may point at a retired (tombstoned) element or at a qualified
   cross-space reference `<space_id>/<KEY>`. **0.7.0**: UI surface integrity — unique
-  `surface_id` per scene (`duplicate_id`), unique `box_id` per surface
-  (`duplicate_id`), exactly one root per surface (`ui_root_violation`), every `parent`
+  `surface_id` per scene (`duplicate_id`), unique `box_id` across the scene (two
+  surfaces sharing a `box_id` is `duplicate_id`, before the tree checks), exactly one
+  root per surface (`ui_root_violation`), every `parent`
   resolving to a box of the SAME surface (`ui_unknown_parent`), an acyclic parent chain
   (`ui_parent_cycle`, self-parent included), and every `visual_layer.ui_boxes` key
   resolving to a box of some surface (`dangling_reference`).
@@ -1427,8 +1433,9 @@ upgrades stored legacy scenes on read, and **writes always store 0.7.0**. A stor
 record is `{ surface_id, title, boxes, provenance, provenance_trace?, created_at,
 updated_at? }` (`additionalProperties: false`); `boxes` is a non-empty array of
 `{ box_id, parent, role, label? }` (`additionalProperties: false`). `surface_id` is
-`uis:<slug>` (unique in the scene), `box_id` is `uib:<slug>` (unique within its
-surface), `role` is a non-empty free string and `label` is an optional non-empty
+`uis:<slug>` (unique in the scene), `box_id` is `uib:<slug>` (unique across the
+scene — two surfaces sharing a `box_id` is `duplicate_id`), `role` is a non-empty
+free string and `label` is an optional non-empty
 string. **The root is the single box with `parent: null`** — there is no `root` field;
 every other `parent` resolves to a box of the same surface, and the chain is acyclic.
 `box_id` and `parent` are immutable via patch: changing a parent means replacing the
@@ -2247,8 +2254,10 @@ time: `create`/`modify`/`connect`/`discard` are applied on acceptance; `relate`/
 scene-pure on acceptance and recorded in the command log; the 0.7.0 UI skeleton kinds
 `ui_surface_add` (`{ surface }`), `ui_surface_replace` (`{ surface_id, surface }`),
 `ui_surface_discard` (`{ surface_id }`) and `ui_style_set` (`{ surface_id, style }`) are
-validated by the zod mirror in `validatePayloadForKind` plus the domain tree/existence
-rules, applied scene-pure on acceptance and record **no** new command-log kind;
+validated by the zod mirror in `validatePayloadForKind` (strict — an extra field in the
+payload, including inside `ui_surface.provenance`, is `invalid_payload`) plus the domain
+tree/existence rules, applied scene-pure on acceptance and record **no** new command-log
+kind;
 `integrate`/`derive_space`/`discard_branch` are board-level — `_proposal_decide` with
 `accepted`/`modified` returns `board_level_apply_required` (apply through
 `consolidate()`/`deriveSpace`/`setBranchVerdict`); `split`/`merge` are recorded but

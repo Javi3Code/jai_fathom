@@ -198,7 +198,7 @@
       "pattern": "^uis:[a-z0-9][a-z0-9_-]*$"
     },
     "ui_box_id": {
-      "description": "UI box id (0.7.0, ADR 0016): uib:<slug-body>, unique within the surface that contains it.",
+      "description": "UI box id (0.7.0, ADR 0016): uib:<slug-body>, unique across the scene (enforced in code).",
       "type": "string",
       "pattern": "^uib:[a-z0-9][a-z0-9_-]*$"
     },
@@ -218,7 +218,7 @@
       }
     },
     "ui_surface": {
-      "description": "One governed UI skeleton surface (0.7.0, ADR 0016 / spec §2.2): a scene-level record in semantic_layer.ui_surfaces[] beside keys and relations — not a semantic category and not an element (no el: id, no short key). Surface id uniqueness, box id uniqueness per surface, single root and parent resolution are enforced in code.",
+      "description": "One governed UI skeleton surface (0.7.0, ADR 0016 / spec §2.2): a scene-level record in semantic_layer.ui_surfaces[] beside keys and relations — not a semantic category and not an element (no el: id, no short key). Surface id uniqueness, box id uniqueness across the scene, single root and parent resolution are enforced in code.",
       "type": "object",
       "additionalProperties": false,
       "required": ["surface_id", "title", "boxes", "provenance", "created_at"],
