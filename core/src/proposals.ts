@@ -447,11 +447,6 @@ function validateVariants(variants: unknown): AgentActionVariant[] {
 }
 
 /**
- * Validate the payload shape and its targets at propose time, per
- * change_kind. Shared by the top-level payload and every candidate payload of
- * a variant set (one implementation for all).
- */
-/**
  * 0.7.0 (ADR 0016 / spec §2.1, §2.4, §4.3): scene-wide box_id ownership at
  * propose time — a payload box_id already owned by a DIFFERENT surface of the
  * stored scene is `duplicate_id` (the same code and class the write gate /
@@ -459,6 +454,9 @@ function validateVariants(variants: unknown): AgentActionVariant[] {
  * surface that would be unappliable. `ownSurfaceId` is the surface being
  * replaced (reusing its OWN box ids is allowed). Called AFTER the payload
  * shape, existence/target checks and the tree checks (precedence preserved).
+ * The owner map is first-wins in `semantic_layer.ui_surfaces` order so an
+ * integrity-invalid stored scene repeating a box_id attributes the earliest
+ * surface deterministically.
  */
 function assertSceneWideBoxOwnership(
   clone: Scene,
@@ -468,7 +466,11 @@ function assertSceneWideBoxOwnership(
   const ownedByOthers = new Map<string, string>();
   for (const other of clone.semantic_layer.ui_surfaces) {
     if (other.surface_id === ownSurfaceId) continue;
-    for (const box of other.boxes) ownedByOthers.set(box.box_id, other.surface_id);
+    for (const box of other.boxes) {
+      // First-wins in ui_surfaces order (S4 advisory): later duplicates never
+      // overwrite the first owner's attribution.
+      if (!ownedByOthers.has(box.box_id)) ownedByOthers.set(box.box_id, other.surface_id);
+    }
   }
   for (const box of surface.boxes) {
     const owner = ownedByOthers.get(box.box_id);
@@ -481,6 +483,11 @@ function assertSceneWideBoxOwnership(
   }
 }
 
+/**
+ * Validate the payload shape and its targets at propose time, per
+ * change_kind. Shared by the top-level payload and every candidate payload of
+ * a variant set (one implementation for all).
+ */
 function validatePayloadForKind(
   clone: Scene,
   changeKind: ChangeKind,

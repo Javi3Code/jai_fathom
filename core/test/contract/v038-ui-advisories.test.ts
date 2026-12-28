@@ -31,6 +31,7 @@ import {
   decideProposal,
   proposeAction,
   saveScene,
+  validateUiSurfaceTree,
   type Scene,
   type UiSurface,
 } from "../../src/index.js";
@@ -131,15 +132,20 @@ function deepChainSurface(size: number): UiSurface {
 // ---------------------------------------------------------------------------
 
 describe("S2: linear UI-surface tree validation", () => {
-  it("validates a deep valid chain (15k boxes) in linear time — a quadratic walk is too slow", () => {
+  it("validates a deep valid chain (15k boxes) with counted work linear in N", () => {
+    const N = 15_000;
+    const surface = deepChainSurface(N);
+    const result = validateUiSurfaceTree(surface);
+    expect(result.issues).toEqual([]);
+    expect(result.work).toBeGreaterThan(0);
+    // Deterministic discriminator (no wall clock): every box, parent and
+    // state is resolved a bounded number of times, so work <= 8N + 8. The
+    // previous per-box ancestor walk is O(N^2) (~112M resolutions at N=15k).
+    expect(result.work).toBeLessThanOrEqual(8 * N + 8);
+
     const scene = createScene("page:deep-chain");
-    scene.semantic_layer.ui_surfaces.push(deepChainSurface(15_000));
-    const started = performance.now();
+    scene.semantic_layer.ui_surfaces.push(surface);
     assertSceneIntegrity(scene);
-    const elapsed = performance.now() - started;
-    // Linear validation is a few milliseconds; the previous per-box ancestor
-    // walk is ~O(N^2) and takes seconds at this depth.
-    expect(elapsed, `deep-chain validation took ${elapsed.toFixed(1)}ms`).toBeLessThan(1000);
   });
 
   it("a deep chain with a cycle still reports ui_parent_cycle", () => {
@@ -472,6 +478,49 @@ describe("S3: propose-time scene-wide box_id ownership", () => {
       "decision-time backstop duplicate box_id",
     );
     expect(conflicting).toEqual(beforeDecision);
+  });
+
+  it("attributes a scene-wide duplicate box_id to the FIRST owner in semantic_layer.ui_surfaces order", () => {
+    const scene = createScene("page:s4-owner-attribution");
+    // An integrity-invalid stored scene (two surfaces sharing uib:shared):
+    // attribution must be deterministic and first-wins in ui_surfaces order.
+    const firstOwner: UiSurface = {
+      ...secondSurface("uis:first"),
+      boxes: [
+        { box_id: "uib:first-root", parent: null, role: "page" },
+        { box_id: "uib:shared", parent: "uib:first-root", role: "text" },
+      ],
+    };
+    const secondOwner: UiSurface = {
+      ...secondSurface("uis:second"),
+      boxes: [
+        { box_id: "uib:second-root", parent: null, role: "page" },
+        { box_id: "uib:shared", parent: "uib:second-root", role: "text" },
+      ],
+    };
+    scene.semantic_layer.ui_surfaces.push(firstOwner, secondOwner);
+    const before = structuredClone(scene);
+    const colliding: UiSurface = {
+      ...validSurface("uis:new"),
+      boxes: [
+        { box_id: "uib:new-root", parent: null, role: "page" },
+        { box_id: "uib:shared", parent: "uib:new-root", role: "text" },
+      ],
+    };
+    const thrown = captureThrow(() =>
+      proposeAction(scene, {
+        change_kind: "ui_surface_add",
+        target: "uis:new",
+        preview: "colliding with a box owned by two stored surfaces",
+        origin: "agent:ux",
+        payload: { surface: colliding },
+      }),
+    );
+    expect(thrown).toBeInstanceOf(FathomIntegrityError);
+    expect((thrown as FathomIntegrityError).code).toBe("duplicate_id");
+    expect((thrown as Error).message).toContain("already owned by UI surface 'uis:first'");
+    expect((thrown as Error).message).not.toContain("uis:second");
+    expect(scene).toEqual(before);
   });
 });
 

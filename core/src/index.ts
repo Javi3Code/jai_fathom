@@ -200,6 +200,17 @@ export {
 // Referential integrity check (shared by the builders and the scene store)
 export { assertSceneIntegrity } from "./scene.js";
 
+// Additive deterministic counted UI-surface tree validation (S3 advisory):
+// reports the first typed issue and a counted work unit without relying on a
+// wall-clock bound; public assertSceneIntegrity/assertUiSurfaceTree behaviour
+// is unchanged (assertUiSurfaceTree delegates to it).
+export {
+  validateUiSurfaceTree,
+  type UiSurfaceTreeIssue,
+  type UiSurfaceTreeIssueCode,
+  type UiSurfaceTreeValidation,
+} from "./scene.js";
+
 // Additive element content read (the context dimension of the «mejorar
 // absolutamente todos» program): getElementContent returns ONE element's
 // content by id (`el:<uuid>` or `el:<slug>`) without a whole-scene dump.

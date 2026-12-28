@@ -306,23 +306,49 @@ export function assertSceneIntegrity(scene: Scene): void {
   );
 }
 
+/** Typed issue codes reported by validateUiSurfaceTree (mirror assertUiSurfaceTree). */
+export type UiSurfaceTreeIssueCode =
+  | "duplicate_id"
+  | "ui_root_violation"
+  | "ui_unknown_parent"
+  | "ui_parent_cycle";
+
+export interface UiSurfaceTreeIssue {
+  code: UiSurfaceTreeIssueCode;
+  message: string;
+}
+
+export interface UiSurfaceTreeValidation {
+  /** At most the first issue, in assertUiSurfaceTree's precedence order. */
+  issues: UiSurfaceTreeIssue[];
+  /** Deterministic counted work units (box-map and parent/state lookups). */
+  work: number;
+}
+
 /**
- * Integrity of ONE UI surface tree (0.7.0, spec §2.4 / §4.1): unique box ids
- * within the surface (`duplicate_id`; scene-wide uniqueness across surfaces is
- * enforced by assertSceneIntegrity), exactly one root with parent: null
- * (`ui_root_violation`), every non-null parent resolving to a box of the SAME
- * surface (`ui_unknown_parent`), and an acyclic parent chain
- * (`ui_parent_cycle`, including self-parent). Shared by the scene integrity
- * check and by proposeAction's tree validation (one implementation).
+ * Additive deterministic counted validation of ONE UI surface tree: same
+ * checks, order, messages and codes as assertUiSurfaceTree, reporting the
+ * first issue (or none) plus a counted work unit (box-map lookups, parent
+ * resolutions and chain-state lookups). Lets tests prove validation work is
+ * linear in the number of boxes without a wall-clock bound; public validation
+ * behaviour is unchanged because assertUiSurfaceTree delegates here and
+ * throws.
  */
-export function assertUiSurfaceTree(surface: UiSurface): void {
+export function validateUiSurfaceTree(surface: UiSurface): UiSurfaceTreeValidation {
+  let work = 0;
   const boxById = new Map<string, import("./types.js").UiBox>();
   for (const box of surface.boxes) {
+    work += 1;
     if (boxById.has(box.box_id)) {
-      throw new FathomIntegrityError(
-        `duplicate box_id '${box.box_id}' in UI surface '${surface.surface_id}'`,
-        "duplicate_id",
-      );
+      return {
+        issues: [
+          {
+            code: "duplicate_id",
+            message: `duplicate box_id '${box.box_id}' in UI surface '${surface.surface_id}'`,
+          },
+        ],
+        work,
+      };
     }
     boxById.set(box.box_id, box);
   }
@@ -331,17 +357,30 @@ export function assertUiSurfaceTree(surface: UiSurface): void {
     if (box.parent === null) roots += 1;
   }
   if (roots !== 1) {
-    throw new FathomIntegrityError(
-      `UI surface '${surface.surface_id}' must have exactly one root box (parent: null), found ${roots}`,
-      "ui_root_violation",
-    );
+    return {
+      issues: [
+        {
+          code: "ui_root_violation",
+          message: `UI surface '${surface.surface_id}' must have exactly one root box (parent: null), found ${roots}`,
+        },
+      ],
+      work,
+    };
   }
   for (const box of surface.boxes) {
-    if (box.parent !== null && !boxById.has(box.parent)) {
-      throw new FathomIntegrityError(
-        `UI box '${box.box_id}' parent '${box.parent}' does not exist in surface '${surface.surface_id}'`,
-        "ui_unknown_parent",
-      );
+    if (box.parent !== null) {
+      work += 1;
+      if (!boxById.has(box.parent)) {
+        return {
+          issues: [
+            {
+              code: "ui_unknown_parent",
+              message: `UI box '${box.box_id}' parent '${box.parent}' does not exist in surface '${surface.surface_id}'`,
+            },
+          ],
+          work,
+        };
+      }
     }
   }
   // Acyclicity in ONE bounded pass (R4-002): `state` marks each box as
@@ -356,20 +395,44 @@ export function assertUiSurfaceTree(surface: UiSurface): void {
     let current: string | null = box.box_id;
     const path: string[] = [];
     while (current !== null) {
+      work += 1; // chain-state lookup
       const mark = state.get(current);
       if (mark === 1) {
-        throw new FathomIntegrityError(
-          `parent cycle in UI surface '${surface.surface_id}' involving box '${current}'`,
-          "ui_parent_cycle",
-        );
+        return {
+          issues: [
+            {
+              code: "ui_parent_cycle",
+              message: `parent cycle in UI surface '${surface.surface_id}' involving box '${current}'`,
+            },
+          ],
+          work,
+        };
       }
       if (mark === 2) break;
       state.set(current, 1);
       path.push(current);
+      work += 1; // parent resolution lookup
       const node = boxById.get(current);
       current = node !== undefined && node.parent !== null ? node.parent : null;
     }
     for (const visited of path) state.set(visited, 2);
+  }
+  return { issues: [], work };
+}
+
+/**
+ * Integrity of ONE UI surface tree (0.7.0, spec §2.4 / §4.1): unique box ids
+ * within the surface (`duplicate_id`; scene-wide uniqueness across surfaces is
+ * enforced by assertSceneIntegrity), exactly one root with parent: null
+ * (`ui_root_violation`), every non-null parent resolving to a box of the SAME
+ * surface (`ui_unknown_parent`), and an acyclic parent chain
+ * (`ui_parent_cycle`, including self-parent). Shared by the scene integrity
+ * check and by proposeAction's tree validation (one implementation).
+ */
+export function assertUiSurfaceTree(surface: UiSurface): void {
+  const issue = validateUiSurfaceTree(surface).issues[0];
+  if (issue !== undefined) {
+    throw new FathomIntegrityError(issue.message, issue.code);
   }
 }
 
