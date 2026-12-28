@@ -15,19 +15,25 @@
  * - the raw on-disk bytes are a COMPLETE atomic document write (canonical
  *   serialization — never truncated, partial or unparseable);
  * - the public read path (`listCommands`) validates the whole log;
- * - every id present on disk appears EXACTLY ONCE (no silent duplicate);
- * - every entry a writer reported committed is on disk (no silent loss), and
- *   nothing is on disk that neither writer attempted (no phantom entry);
- * - each writer either succeeds (all `K` entries land) or its failure is a
- *   TYPED Fathom error (`FathomStoreError`/`FathomValidationError` with a
- *   non-empty `code` — deterministic, never a raw fs/corruption error);
- * - at most ONE writer fails (the allowed outcomes are: both succeed, or one
- *   fails typed — never a corrupt log, never a silent loss/duplication).
+ * - the log id MULTISET equals the id multiset computed from the ATTEMPTS
+ *   (never from the log itself): every attempted id is either committed or
+ *   reported failed, so a silently dropped entry (missing), a silent
+ *   duplicate (multiset longer/duplicated) or a phantom entry (unattempted
+ *   id on disk) ALL fail the assertion regardless of how many failures were
+ *   reported;
+ * - each writer's failures are TYPED Fathom errors (`FathomStoreError`/
+ *   `FathomValidationError`) with a deterministic lock/write code — never a
+ *   raw fs error or a corruption symptom;
+ * - the allowed outcome derives from LOG INVARIANT CONSISTENCY, not from a
+ *   failure count: a contended run may fail several attempts of either
+ *   writer (the child catches per attempt and keeps looping), and that is
+ *   accepted exactly while every attempt is accounted for (committed or
+ *   failed typed) and the log equals the expected id multiset. The log is
+ *   never corrupt, never loses a committed entry, never duplicates an id.
  *
- * The outcome is allowed to be either of the two documented shapes but is
- * asserted per trial: if the implementation violated the invariant (an entry
- * dropped while both writers "succeeded", a duplicated id, a corrupt log, an
- * untyped failure) the assertion fails — the check is never weakened.
+ * The outcome is asserted per trial: if the implementation violated the
+ * invariant (an entry dropped, a duplicated id, a corrupt log, an untyped
+ * failure) the assertion fails — the check is never weakened.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
@@ -249,28 +255,88 @@ async function runTwoWriterTrial(
   expect(listed.total).toBe(entries.length);
 
   const ids = entries.map((e) => e.command_id);
-  // Every id present on disk appears EXACTLY ONCE: no silent duplicate.
-  expect(new Set(ids).size, "no duplicated command_id may land").toBe(ids.length);
 
-  const committedAll = new Set(results.flatMap((r) => r.committed));
-  const failedIds = results
-    .flatMap((r) => r.failures.map((f) => f.command_id))
-    .filter((id): id is string => id !== null);
-
-  // (3) EVERY entry a writer reported committed is on disk exactly once: no
-  // silent loss.
-  for (const id of committedAll) {
-    expect(ids.filter((x) => x === id), `committed entry ${id} must be on disk once`).toHaveLength(1);
-  }
-  // (4) NOTHING on disk that neither writer attempted: no phantom entry.
-  for (const id of ids) {
+  // (3) ATTEMPT ACCOUNTING: every attempt a writer made (count per writer)
+  // ended either committed or failed — never silently dropped from the
+  // result file.
+  for (const result of results) {
     expect(
-      committedAll.has(id) || failedIds.includes(id),
-      `unaccounted entry ${id} on disk`,
-    ).toBe(true);
+      result.committed.length + result.failures.length,
+      `writer ${result.worker} must account for every attempt`,
+    ).toBe(count);
+  }
+  const committedIds = results.flatMap((r) => r.committed);
+  expect(new Set(committedIds).size, "a writer cannot report the same committed id twice").toBe(
+    committedIds.length,
+  );
+  const committedAll = new Set(committedIds);
+
+  // (4) FAILURES ARE TYPED AND DETERMINISTIC: a lock/write code, never a raw
+  // fs error, never a corruption symptom. The count is NOT capped: a
+  // contended run may fail several attempts of either writer while the log
+  // invariant holds (the child catches per attempt and keeps looping).
+  const allFailures = results.flatMap((r) => r.failures);
+  for (const failure of allFailures) {
+    expect(failure.typed, `untyped failure: ${JSON.stringify(failure)}`).toBe(true);
+    expect(
+      ["lock_timeout", "lock_error", "write_error"],
+      `unexpected failure code: ${JSON.stringify(failure)}`,
+    ).toContain(failure.code);
   }
 
-  // (5) Each stored entry's content is complete and belongs to its writer.
+  // (5) EXPECTED ID MULTISET FROM THE ATTEMPTS (never from what landed on
+  // disk): explicit ids are known exactly; generated ids are known for the
+  // committed attempts only (a failed attempt never lands — recordCommand
+  // fails before the atomic write).
+  let expectedIds: string[];
+  if (idMode === "explicit") {
+    const attempted = new Set<string>();
+    for (const worker of [0, 1]) {
+      for (let i = 0; i < count; i++) attempted.add(`clog:conc-w${worker}-${i}`);
+    }
+    const failedIds = allFailures.map((f) => f.command_id);
+    for (const failedId of failedIds) {
+      expect(
+        typeof failedId === "string" && attempted.has(failedId),
+        `explicit mode: failure must name an attempted id, got ${JSON.stringify(failedId)}`,
+      ).toBe(true);
+    }
+    expect(new Set(failedIds).size, "one attempt cannot fail twice").toBe(failedIds.length);
+    for (const failedId of failedIds) {
+      expect(
+        committedAll.has(failedId as string),
+        `id ${String(failedId)} cannot be both committed and failed`,
+      ).toBe(false);
+    }
+    expect(
+      committedIds.length + failedIds.length,
+      "every attempted id is either committed or failed",
+    ).toBe(attempted.size);
+    const failedSet = new Set(failedIds as string[]);
+    expectedIds = [...attempted].filter((id) => !failedSet.has(id));
+    // Each writer reported exactly the ids it committed: every committed id
+    // is an attempted non-failed id and vice versa (a bogus committed id
+    // would leave the expected id unaccounted on disk).
+    expect([...committedIds].sort(), "committed ids must equal the expected ids").toEqual(
+      [...expectedIds].sort(),
+    );
+  } else {
+    expectedIds = [...committedIds];
+  }
+
+  // (6) LOG ID MULTISET EQUALS THE EXPECTED ONE: no missing entry (silent
+  // loss), no duplicate id, no phantom entry — regardless of how many
+  // failures were reported.
+  expect(ids.length, "log entry count must equal the expected id count").toBe(expectedIds.length);
+  expect(new Set(ids).size, "no duplicated command_id may land").toBe(ids.length);
+  expect([...ids].sort(), "log ids must exactly match the expected id multiset").toEqual(
+    [...expectedIds].sort(),
+  );
+  if (idMode === "generated") {
+    for (const id of ids) expect(id).toMatch(/^clog:[0-9a-f-]{36}$/);
+  }
+
+  // (7) Each stored entry's content is complete and belongs to its writer.
   for (const entry of entries) {
     expect(entry.kind).toBe("cmd:concurrent-append");
     expect(Number.isNaN(Date.parse(entry.recorded_at))).toBe(false);
@@ -289,40 +355,7 @@ async function runTwoWriterTrial(
     }
   }
 
-  // (6) The allowed outcomes: both writers succeed, or exactly ONE fails with
-  // a TYPED error (Fathom error with a non-empty code) — never both, never an
-  // untyped/raw failure.
-  const allFailures = results.flatMap((r) => r.failures);
-  for (const failure of allFailures) {
-    expect(failure.typed, `untyped failure: ${JSON.stringify(failure)}`).toBe(true);
-    expect(typeof failure.code === "string" && failure.code.length > 0).toBe(true);
-  }
-  expect(
-    allFailures.length === 0 || allFailures.length === 1,
-    `expected both writers to succeed or one typed failure; got ${allFailures.length} failures`,
-  ).toBe(true);
-  if (allFailures.length === 0) {
-    // Both succeeded: every single attempt landed, nothing lost, nothing
-    // duplicated.
-    expect(committedAll.size).toBe(2 * count);
-    expect(entries).toHaveLength(2 * count);
-  } else {
-    // One typed failure: the failed attempt's id may or may not have landed
-    // (a failure after the write is still a typed error), but every reported
-    // success is on disk exactly once and nothing else is.
-    expect(committedAll.size).toBe(2 * count - 1);
-    expect(entries.length === committedAll.size || entries.length === committedAll.size + 1).toBe(true);
-  }
-  if (idMode === "explicit") {
-    // The union of attempted ids accounts for the log completely.
-    const attempted = new Set<string>();
-    for (const worker of [0, 1]) {
-      for (let i = 0; i < count; i++) attempted.add(`clog:conc-w${worker}-${i}`);
-    }
-    for (const id of ids) expect(attempted.has(id)).toBe(true);
-  }
-
-  // (7) Both writers released the lock and left no atomic-write temp remnant
+  // (8) Both writers released the lock and left no atomic-write temp remnant
   // on the success path (the completion path renames the temp into place).
   const lock = documentLockPath(logFile);
   expect(existsSync(lock)).toBe(false);

@@ -200,11 +200,10 @@ async function crashChildMidWrite(spaceId: string): Promise<{ pid: number; lock:
   const lock = documentLockPath(sceneFilePath(scenesDir, spaceId));
   try {
     await waitFor(() => existsSync(markerPath), 30_000, "phase 1 to commit");
-    await waitFor(
-      () => readLease(lock)?.owner.startsWith(`${child.pid}:`) ?? false,
-      30_000,
-      `the child (pid ${child.pid}) to hold the scene lock`,
-    );
+    // The marker proves phase 1 released its lock; the only writer on this
+    // scene is the child, so a live lease on the scene lock is the child's
+    // phase-2 critical section (no pid-prefix coupling on the kill gate).
+    await waitFor(() => lockIsHeld(lock), 30_000, "the child to hold the scene lock");
     child.kill("SIGKILL");
     await exited;
   } catch (error) {
@@ -320,19 +319,35 @@ describe.runIf(HAS_TSX)("v0.31: SIGKILL mid-write — the store recovers", () =>
  */
 const SRC_INDEX_URL = pathToFileURL(join(CORE_DIR, "src", "index.ts")).href;
 
+/** True when a live lease is held on `lockPath` (any owner — the parent is the
+ * only other process and it never writes the document while observing). */
+function lockIsHeld(lockPath: string): boolean {
+  const lease = readLease(lockPath);
+  return lease !== null && lease.expires > Date.now();
+}
+
+/** A spawned crash child plus its exit state (for fail-fast polling). */
+interface KillableChild {
+  child: ReturnType<typeof spawn>;
+  exited: Promise<void>;
+  exitState: () => { exited: boolean; error: Error | null };
+}
+
 /**
  * Spawn a looping crash child (same `node --import tsx --eval` entry as
  * `spawnCrashChild` above, same SIGKILL-only exit contract): the child writes
- * one document mutation per iteration through a real public write path until
- * the parent SIGKILLs it. The `exited` promise resolves ONLY on SIGKILL, so a
- * child that finishes its bounded loop before the kill fails the test loudly.
+ * one document mutation per iteration through a real public write path in an
+ * UNBOUNDED loop until the parent SIGKILLs it. The loop is deliberately
+ * unbounded so the kill can never race a completed loop (the child is still
+ * writing whenever the parent's kill gate opens); a non-SIGKILL exit can only
+ * be a child error and rejects the `exited` promise and the poll helper.
  */
 function spawnKillableLoopChild(
   trialDir: string,
   scriptName: string,
   scriptLines: string[],
   args: string[],
-): { child: ReturnType<typeof spawn>; exited: Promise<void> } {
+): KillableChild {
   const childScriptPath = join(trialDir, scriptName);
   writeFileSync(childScriptPath, scriptLines.join("\n"), "utf8");
   const child = spawn(
@@ -350,66 +365,237 @@ function spawnKillableLoopChild(
   child.stderr?.on("data", (chunk: Buffer) => {
     stderr += chunk.toString();
   });
+  let exitState: { exited: boolean; error: Error | null } = { exited: false, error: null };
   const exited = new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
+    child.once("error", (error) => {
+      exitState = {
+        exited: true,
+        error: error instanceof Error ? error : new Error(String(error)),
+      };
+      reject(exitState.error);
+    });
     child.once("exit", (code, signal) => {
       if (signal === "SIGKILL") {
+        exitState = { exited: true, error: null };
         resolve();
       } else {
-        reject(
-          new Error(
-            `v031: crash child exited unexpectedly (code=${code}, signal=${signal})${stderr ? `: ${stderr}` : ""}`,
-          ),
+        const error = new Error(
+          `v031: crash child exited unexpectedly (code=${code}, signal=${signal})${stderr ? `: ${stderr}` : ""}`,
         );
+        exitState = { exited: true, error };
+        reject(error);
       }
     });
   });
-  return { child, exited };
+  // Mark the rejection handled after recording it in exitState: a child error
+  // must surface from the poll helper (fail fast), not as an unhandled
+  // rejection while the parent is still polling.
+  exited.catch(() => undefined);
+  return { child, exited, exitState: () => exitState };
 }
 
 /**
- * Wait until the child holds the document lock (its real lease owner record —
- * the kill then lands INSIDE that document's critical section, on the real
- * lock, never a mock) and SIGKILL it. A failed wait always kills the child
- * (never leaves a writer behind) and rethrows.
+ * Poll `predicate` until true, the timeout, or the child exiting: a dead
+ * child fails fast with its own error (never a misleading 30s timeout).
+ */
+async function waitForChildProgress(
+  handle: KillableChild,
+  predicate: () => boolean,
+  timeoutMs: number,
+  label: string,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    const exit = handle.exitState();
+    if (exit.exited) {
+      throw exit.error ?? new Error(`v031: crash child exited before ${label}`);
+    }
+    await sleep(25);
+  }
+  throw new Error(`v031: timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
+/**
+ * Wait until the child holds the document lock (a live lease on the real
+ * lock — the kill then lands INSIDE that document's critical section, never a
+ * mock) and SIGKILL it. The gate does NOT depend on the lease owner's pid
+ * prefix: only the child writes this document, so a live lease is the child's.
+ * A failed wait always kills the child (never leaves a writer behind) and
+ * rethrows.
  */
 async function killChildHoldingLock(
-  child: ReturnType<typeof spawn>,
-  exited: Promise<void>,
+  handle: KillableChild,
   lock: string,
   label: string,
 ): Promise<void> {
   try {
-    await waitFor(
-      () => readLease(lock)?.owner.startsWith(`${child.pid}:`) ?? false,
-      30_000,
-      `the child (pid ${child.pid}) to hold the ${label} lock`,
-    );
-    child.kill("SIGKILL");
-    await exited;
+    await waitForChildProgress(handle, () => lockIsHeld(lock), 30_000, `the ${label} lock to be held`);
+    handle.child.kill("SIGKILL");
+    await handle.exited;
   } catch (error) {
-    child.kill("SIGKILL");
-    await exited.catch(() => undefined);
+    handle.child.kill("SIGKILL");
+    await handle.exited.catch(() => undefined);
     throw error;
   }
 }
 
 /**
- * The file-level crash invariant, checked on the RAW bytes on disk: the
- * document is a COMPLETE atomic write (`JSON.stringify(value, null, 2) +\n`,
- * the exact writeAtomic serialization) — never truncated, partial or a mix of
- * the previous and the next state.
+ * Strict JSON parser: the JSON grammar plus DUPLICATE-KEY REJECTION at every
+ * depth. JSON.parse silently collapses duplicates (last key wins), which can
+ * hide a document carrying both the previous and the next state under the
+ * same key; this scanner makes that a hard failure.
  */
-function expectCompleteAtomicDocument(file: string): unknown {
+function parseStrictJson(text: string): unknown {
+  let i = 0;
+  const fail = (message: string): never => {
+    throw new Error(`strict JSON: ${message} at offset ${i}`);
+  };
+  const skipWs = (): void => {
+    while (
+      i < text.length &&
+      (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")
+    ) {
+      i += 1;
+    }
+  };
+  function parseString(): string {
+    if (text[i] !== '"') fail("expected string");
+    const start = i;
+    i += 1;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        i += 1;
+        return JSON.parse(text.slice(start, i)) as string;
+      }
+      i += 1;
+    }
+    return fail("unterminated string");
+  }
+  function parseNumber(): number {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(i));
+    if (!match) return fail("expected number");
+    i += match[0].length;
+    return Number(match[0]);
+  }
+  function parseObject(): Record<string, unknown> {
+    i += 1; // {
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    skipWs();
+    if (text[i] === "}") {
+      i += 1;
+      return out;
+    }
+    for (;;) {
+      skipWs();
+      const key = parseString();
+      if (Object.prototype.hasOwnProperty.call(out, key)) {
+        return fail(`duplicate object key ${JSON.stringify(key)}`);
+      }
+      skipWs();
+      if (text[i] !== ":") fail("expected ':'");
+      i += 1;
+      out[key] = parseValue();
+      skipWs();
+      if (text[i] === ",") {
+        i += 1;
+        continue;
+      }
+      if (text[i] === "}") {
+        i += 1;
+        return out;
+      }
+      fail("expected ',' or '}'");
+    }
+  }
+  function parseArray(): unknown[] {
+    i += 1; // [
+    const out: unknown[] = [];
+    skipWs();
+    if (text[i] === "]") {
+      i += 1;
+      return out;
+    }
+    for (;;) {
+      out.push(parseValue());
+      skipWs();
+      if (text[i] === ",") {
+        i += 1;
+        continue;
+      }
+      if (text[i] === "]") {
+        i += 1;
+        return out;
+      }
+      fail("expected ',' or ']'");
+    }
+  }
+  function parseValue(): unknown {
+    skipWs();
+    const ch = text[i];
+    if (ch === "{") return parseObject();
+    if (ch === "[") return parseArray();
+    if (ch === '"') return parseString();
+    if (text.startsWith("true", i)) {
+      i += 4;
+      return true;
+    }
+    if (text.startsWith("false", i)) {
+      i += 5;
+      return false;
+    }
+    if (text.startsWith("null", i)) {
+      i += 4;
+      return null;
+    }
+    return parseNumber();
+  }
+  const value = parseValue();
+  skipWs();
+  if (i !== text.length) fail("trailing data after the document");
+  return value;
+}
+
+/**
+ * The file-level crash invariant, checked on the RAW bytes on disk. It proves
+ * three things (a real atomicity check, not a parse/re-serialize tautology):
+ *
+ * 1. COMPLETE + CANONICAL: the file is a strict JSON document (no truncation,
+ *    no trailing bytes, no duplicate keys anywhere) serialized exactly as
+ *    `writeAtomic` writes it (`JSON.stringify(value, null, 2) + "\n"`);
+ * 2. NO DUPLICATE-KEY MIX: the strict parse rejects a file holding the
+ *    previous and the next state under the same key (JSON.parse would keep
+ *    only the last);
+ * 3. EXACT EXPECTED STATE (when `expected` is passed): the raw bytes are
+ *    byte-for-byte the canonical serialization of the document the caller
+ *    built for the expected committed state — never a reordered/extra-key or
+ *    mixed-state variant.
+ */
+function expectCompleteAtomicDocument(file: string, expected?: unknown): unknown {
   const raw = readFileSync(file, "utf8");
   let parsed: unknown;
   expect(() => {
-    parsed = JSON.parse(raw);
-  }, `${file} must parse as complete JSON`).not.toThrow();
-  expect(raw, `${file} must be a complete atomic write, never a partial tail`).toBe(
+    parsed = parseStrictJson(raw);
+  }, `${file} must be complete strict JSON (no truncation, no duplicate keys)`).not.toThrow();
+  expect(raw, `${file} must be the canonical writeAtomic serialization`).toBe(
     `${JSON.stringify(parsed, null, 2)}\n`,
   );
+  if (expected !== undefined) {
+    expectCanonicalDocumentBytes(file, expected, "expected");
+  }
   return parsed;
+}
+
+/** The raw file bytes must equal the canonical serialization of `expected`. */
+function expectCanonicalDocumentBytes(file: string, expected: unknown, label: string): void {
+  expect(readFileSync(file, "utf8"), `${file} must be byte-for-byte the ${label} document`).toBe(
+    `${JSON.stringify(expected, null, 2)}\n`,
+  );
 }
 
 /**
@@ -430,6 +616,32 @@ function expireDeadLease(lock: string): void {
     JSON.stringify({ ...lease, expires: Date.now() - 1000 }),
     "utf8",
   );
+}
+
+/**
+ * Rebuild the expected board document INDEPENDENTLY of the file: the public
+ * `addAdapter` builder over `createBoard()` for the crashed prefix, plus the
+ * optional post-crash adapter. Used to assert the raw bytes are byte-for-byte
+ * one committed state (never a mixed previous/next document).
+ */
+function buildBoardState(count: number, postCrashTrial?: number) {
+  let board = createBoard();
+  for (let i = 1; i <= count; i++) {
+    board = addAdapter(board, {
+      adapter_id: `adp:crash-${i}`,
+      kind: "http",
+      endpoint: `https://example.invalid/crash-${i}`,
+      capabilities: ["read", "write"],
+    });
+  }
+  if (postCrashTrial !== undefined) {
+    board = addAdapter(board, {
+      adapter_id: `adp:post-crash-${postCrashTrial}`,
+      kind: "http",
+      endpoint: "https://example.invalid/post-crash",
+    });
+  }
+  return board;
 }
 
 describe("v0.31: crash-mid-atomic-write remnant — the stray temp file is inert", () => {
@@ -467,13 +679,18 @@ describe("v0.31: crash-mid-atomic-write remnant — the stray temp file is inert
  * pattern as the scene crash test above) that writes the document in a loop
  * through its PUBLIC write path — `updateBoard`, `recordCommand`,
  * `saveVersionSnapshot` — i.e. through the real lease lock and the real
- * atomic temp+rename `writeAtomic` (no mocks). The parent waits until the
- * child has committed progress AND holds the document's real lock (its
- * `owner.json` lease), then SIGKILLs it (no finally, no cleanup). The
- * invariant asserted after EVERY trial:
+ * atomic temp+rename `writeAtomic` (no mocks). The child loop is UNBOUNDED
+ * until the parent kills it, so the kill gate can never race a completed
+ * loop. The parent waits until the child has committed progress AND holds the
+ * document's real lock (a live `owner.json` lease — the only writer of the
+ * document is the child, so the gate is not coupled to a pid prefix), then
+ * SIGKILLs it (no finally, no cleanup). The invariant asserted after EVERY
+ * trial:
  *
- * - the raw on-disk bytes are a COMPLETE atomic document write (canonical
- *   serialization, never truncated/partial/unparseable);
+ * - the raw on-disk bytes are a COMPLETE atomic document write: strict JSON
+ *   (duplicate keys rejected), canonical 2-space serialization, never
+ *   truncated/partial/unparseable, and byte-for-byte the expected committed
+ *   state (never a reordered or mixed previous/next document);
  * - the public read path validates the whole document (schema + integrity);
  * - the document is either the previous or the next valid committed state: a
  *   contiguous prefix of the child's committed sequence, every entry complete
@@ -487,7 +704,6 @@ describe("v0.31: crash-mid-atomic-write remnant — the stray temp file is inert
 describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — board.json is previous or next valid state", () => {
   it("never leaves a truncated/partial/unparseable board.json and the dead holder's lock remnant is reclaimable", async () => {
     const TRIALS = 4;
-    const ITERATIONS = 400;
     for (let trial = 0; trial < TRIALS; trial++) {
       const dir = join(scenesDir, `v031-board-crash-${trial}`);
       mkdirSync(dir, { recursive: true });
@@ -500,7 +716,9 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — board.json is previous or 
         `import { updateBoard, addAdapter } from ${JSON.stringify(SRC_INDEX_URL)};`,
         `const [scenesDir] = process.argv.slice(1).filter((a) => a !== "[eval]");`,
         `async function main() {`,
-        `  for (let i = 1; i <= ${ITERATIONS}; i++) {`,
+        // Unbounded until the parent SIGKILLs: the kill can never race a
+        // completed loop.
+        `  for (let i = 1; ; i++) {`,
         `    await updateBoard(scenesDir, (b) =>`,
         `      addAdapter(b, {`,
         `        adapter_id: "adp:crash-" + i,`,
@@ -513,27 +731,24 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — board.json is previous or 
         `}`,
         `main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });`,
       ];
-      const { child, exited } = spawnKillableLoopChild(
-        dir,
-        "v031-board-crash-child.mts",
-        childScript,
-        [dir],
-      );
+      const handle = spawnKillableLoopChild(dir, "v031-board-crash-child.mts", childScript, [dir]);
       try {
         // The child has committed at least 20 real board writes.
-        await waitFor(
+        await waitForChildProgress(
+          handle,
           () => getBoard(dir).harness_adapters.length >= 20,
           30_000,
           "the board child to commit >= 20 adapters",
         );
       } catch (error) {
-        child.kill("SIGKILL");
-        await exited.catch(() => undefined);
+        handle.child.kill("SIGKILL");
+        await handle.exited.catch(() => undefined);
         throw error;
       }
-      await killChildHoldingLock(child, exited, lock, "board");
+      await killChildHoldingLock(handle, lock, "board");
 
-      // (1) RAW BYTES: a complete atomic board document, never truncated.
+      // (1) RAW BYTES: a complete strict board document (no duplicate keys,
+      // canonical writeAtomic serialization), never truncated.
       const parsed = expectCompleteAtomicDocument(boardFile) as { harness_adapters: unknown[] };
       expect(Array.isArray(parsed.harness_adapters)).toBe(true);
 
@@ -543,12 +758,15 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — board.json is previous or 
       const board = getBoard(dir);
       const ids = board.harness_adapters.map((a) => a.adapter_id);
       expect(ids.length).toBeGreaterThanOrEqual(20);
-      expect(ids.length).toBeLessThanOrEqual(ITERATIONS);
       expect(ids).toEqual(Array.from({ length: ids.length }, (_, i) => `adp:crash-${i + 1}`));
       board.harness_adapters.forEach((adapter, i) => {
         expect(adapter.endpoint).toBe(`https://example.invalid/crash-${i + 1}`);
         expect(adapter.capabilities).toEqual(["read", "write"]);
       });
+      // EXACT STATE: the raw bytes equal the board rebuilt independently from
+      // the public builder — byte-for-byte one committed state, never a mix of
+      // the previous and the next state.
+      expectCanonicalDocumentBytes(boardFile, buildBoardState(ids.length), "crashed board");
 
       // (3) Remnant reclamation: once the dead lease expires, the next REAL
       // board write lands on top of the crashed state and the document stays
@@ -564,7 +782,7 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — board.json is previous or 
       expect(next.harness_adapters).toHaveLength(ids.length + 1);
       expect(next.harness_adapters.at(-1)?.adapter_id).toBe(`adp:post-crash-${trial}`);
       expect(existsSync(lock)).toBe(false);
-      expectCompleteAtomicDocument(boardFile);
+      expectCompleteAtomicDocument(boardFile, buildBoardState(ids.length, trial));
     }
   }, 120_000);
 });
@@ -572,13 +790,12 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — board.json is previous or 
 describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previous or next valid state", () => {
   it("never leaves a truncated/partial/unparseable command-log.json and the dead holder's lock remnant is reclaimable", async () => {
     const TRIALS = 4;
-    const ITERATIONS = 400;
     const BLOB = "x".repeat(512);
     for (let trial = 0; trial < TRIALS; trial++) {
       const dir = join(scenesDir, `v031-cmdlog-crash-${trial}`);
       mkdirSync(dir, { recursive: true });
       // The previous committed state: one seed entry in an explicit id.
-      recordCommand(dir, {
+      const seedEntry = recordCommand(dir, {
         kind: "cmd:seed",
         actor: "operator:seed",
         payload: { seeded: true },
@@ -592,7 +809,9 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
         `const [scenesDir] = process.argv.slice(1).filter((a) => a !== "[eval]");`,
         `const BLOB = "x".repeat(${BLOB.length});`,
         `async function main() {`,
-        `  for (let i = 1; i <= ${ITERATIONS}; i++) {`,
+        // Unbounded until the parent SIGKILLs: the kill can never race a
+        // completed loop.
+        `  for (let i = 1; ; i++) {`,
         `    recordCommand(scenesDir, {`,
         `      kind: "cmd:crash-append",`,
         `      actor: "agent:crash-writer",`,
@@ -603,7 +822,7 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
         `}`,
         `main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });`,
       ];
-      const { child, exited } = spawnKillableLoopChild(
+      const handle = spawnKillableLoopChild(
         dir,
         "v031-cmdlog-crash-child.mts",
         childScript,
@@ -611,19 +830,21 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
       );
       try {
         // The child has committed at least 12 real appends.
-        await waitFor(
+        await waitForChildProgress(
+          handle,
           () => listCommands(dir, { limit: 500 }).total >= 12,
           30_000,
           "the command-log child to commit >= 12 appends",
         );
       } catch (error) {
-        child.kill("SIGKILL");
-        await exited.catch(() => undefined);
+        handle.child.kill("SIGKILL");
+        await handle.exited.catch(() => undefined);
         throw error;
       }
-      await killChildHoldingLock(child, exited, lock, "command log");
+      await killChildHoldingLock(handle, lock, "command log");
 
-      // (1) RAW BYTES: a complete atomic log document, never truncated.
+      // (1) RAW BYTES: a complete strict log document (no duplicate keys,
+      // canonical writeAtomic serialization), never truncated.
       const parsed = expectCompleteAtomicDocument(logFile) as { entries: unknown[] };
       expect(Array.isArray(parsed.entries)).toBe(true);
 
@@ -639,7 +860,6 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
       expect(entries[0].kind).toBe("cmd:seed");
       const appended = entries.slice(1);
       expect(appended.length).toBeGreaterThanOrEqual(12);
-      expect(appended.length).toBeLessThanOrEqual(ITERATIONS);
       expect(appended.map((e) => e.command_id)).toEqual(
         Array.from({ length: appended.length }, (_, i) => `clog:crash-${i + 1}`),
       );
@@ -650,6 +870,23 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
         expect(entry.payload).toEqual({ seq, blob: BLOB });
         expect(Number.isNaN(Date.parse(entry.recorded_at))).toBe(false);
       });
+      // EXACT STATE: rebuild the whole log document in the store's field
+      // order for the committed prefix and require byte-for-byte equality —
+      // one committed state, never a reordered/duplicate-key/mixed document.
+      const expectedLog = {
+        schema_version: "0.1.0",
+        entries: [
+          seedEntry,
+          ...appended.map((entry, i) => ({
+            command_id: `clog:crash-${i + 1}`,
+            kind: "cmd:crash-append",
+            actor: "agent:crash-writer",
+            payload: { seq: i + 1, blob: BLOB },
+            recorded_at: entry.recorded_at,
+          })),
+        ],
+      };
+      expectCanonicalDocumentBytes(logFile, expectedLog, "crashed command log");
 
       // (3) Remnant reclamation: once the dead lease expires, the next REAL
       // append lands on top of the crashed log and stays a complete valid log.
@@ -665,7 +902,10 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
       expect(after.total).toBe(entries.length + 1);
       expect(after.entries.at(-1)?.command_id).toBe(`clog:post-crash-${trial}`);
       expect(existsSync(lock)).toBe(false);
-      expectCompleteAtomicDocument(logFile);
+      expectCompleteAtomicDocument(logFile, {
+        schema_version: "0.1.0",
+        entries: [...expectedLog.entries, postCrash],
+      });
     }
   }, 120_000);
 });
@@ -673,7 +913,6 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
 describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — version-snapshots.json is previous or next valid state", () => {
   it("never leaves a truncated/partial/unparseable version-snapshots.json and the dead holder's lock remnant is reclaimable", async () => {
     const TRIALS = 4;
-    const ITERATIONS = 250;
     const space = "page:v031-snapshot-crash";
     const BASE_KEYS = ["B1", "B2", "B3", "B4", "B5"];
     for (let trial = 0; trial < TRIALS; trial++) {
@@ -699,7 +938,9 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — version-snapshots.json is 
         `}`,
         `async function main() {`,
         `  const base = baseScene();`,
-        `  for (let i = 1; i <= ${ITERATIONS}; i++) {`,
+        // Unbounded until the parent SIGKILLs: the kill can never race a
+        // completed loop.
+        `  for (let i = 1; ; i++) {`,
         `    const scene = addElement(base, "nodes", {`,
         `      semantic_type: "concept",`,
         `      title: "iteration-" + i,`,
@@ -711,7 +952,7 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — version-snapshots.json is 
         `}`,
         `main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });`,
       ];
-      const { child, exited } = spawnKillableLoopChild(
+      const handle = spawnKillableLoopChild(
         dir,
         "v031-snapshot-crash-child.mts",
         childScript,
@@ -719,32 +960,54 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — version-snapshots.json is 
       );
       try {
         // The child has committed at least 6 real snapshot writes.
-        await waitFor(
+        await waitForChildProgress(
+          handle,
           () => getVersionSnapshot(dir, "ver:crash-6") !== undefined,
           30_000,
           "the snapshot child to commit >= 6 snapshots",
         );
       } catch (error) {
-        child.kill("SIGKILL");
-        await exited.catch(() => undefined);
+        handle.child.kill("SIGKILL");
+        await handle.exited.catch(() => undefined);
         throw error;
       }
-      await killChildHoldingLock(child, exited, lock, "version snapshot");
+      await killChildHoldingLock(handle, lock, "version snapshot");
 
-      // (1) RAW BYTES: a complete atomic snapshot document, never truncated.
+      // (1) RAW BYTES: a complete strict snapshot document (no duplicate
+      // keys, canonical writeAtomic serialization), never truncated.
       const parsed = expectCompleteAtomicDocument(snapFile) as { snapshots: unknown[] };
       expect(Array.isArray(parsed.snapshots)).toBe(true);
 
       // (2) The document is exactly ONE committed state — the seed plus a
       // contiguous prefix of the child's snapshot ids.
-      const stored = parsed.snapshots as { version_id: string }[];
+      interface RawSnapshotEntry {
+        version_id: string;
+        space_id: string;
+        scene?: unknown;
+        scene_ref?: { version_id: string };
+        captured_at: string;
+      }
+      const stored = parsed.snapshots as RawSnapshotEntry[];
       const storedIds = stored.map((s) => s.version_id);
       expect(storedIds[0]).toBe("ver:seed");
       const appendedIds = storedIds.slice(1);
       expect(appendedIds.length).toBeGreaterThanOrEqual(6);
-      expect(appendedIds.length).toBeLessThanOrEqual(ITERATIONS);
       expect(appendedIds).toEqual(
         Array.from({ length: appendedIds.length }, (_, i) => `ver:crash-${i + 1}`),
+      );
+      // EXACT ENVELOPE: rebuild the document in the store's field order (the
+      // strict parse already rejected duplicate keys; byte equality rejects
+      // reordered/extra-key/mixed documents).
+      const expectedSnapshots = stored.map((entry) => ({
+        version_id: entry.version_id,
+        space_id: entry.space_id,
+        ...(entry.scene !== undefined ? { scene: entry.scene } : { scene_ref: entry.scene_ref }),
+        captured_at: entry.captured_at,
+      }));
+      expectCanonicalDocumentBytes(
+        snapFile,
+        { schema_version: "0.1.0", snapshots: expectedSnapshots },
+        "crashed snapshot store",
       );
 
       // (3) EVERY stored entry resolves through the public read path to a
@@ -767,7 +1030,7 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — version-snapshots.json is 
       // snapshot write lands on top of the crashed store and the document is
       // still a complete valid snapshot store.
       expireDeadLease(lock);
-      saveVersionSnapshot(dir, {
+      const postSaved = saveVersionSnapshot(dir, {
         version_id: `ver:post-crash-${trial}`,
         space_id: space,
         scene: base,
@@ -775,7 +1038,10 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — version-snapshots.json is 
       expect(getVersionSnapshot(dir, `ver:post-crash-${trial}`)?.scene?.semantic_layer.nodes.map((n) => n.key)).toEqual(
         BASE_KEYS,
       );
-      const finalDoc = expectCompleteAtomicDocument(snapFile) as { snapshots: unknown[] };
+      const finalDoc = expectCompleteAtomicDocument(snapFile, {
+        schema_version: "0.1.0",
+        snapshots: [...expectedSnapshots, postSaved],
+      }) as { snapshots: unknown[] };
       expect(finalDoc.snapshots).toHaveLength(storedIds.length + 1);
       expect(existsSync(lock)).toBe(false);
     }

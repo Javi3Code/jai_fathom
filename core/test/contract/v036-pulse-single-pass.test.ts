@@ -13,7 +13,7 @@
  * the public `boardPulse` interface, never internal storage.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,6 +35,7 @@ vi.mock("../../src/store.js", async (importOriginal) => {
 });
 
 import {
+  FathomStoreError,
   addAdapter,
   boardPulse,
   createBoard,
@@ -43,6 +44,7 @@ import {
   proposeAction,
   saveBoard,
   saveScene,
+  sceneFilePath,
   type Board,
 } from "../../src/index.js";
 import { addNode, makeScene } from "./helpers.js";
@@ -190,6 +192,51 @@ describe("boardPulse single-scan scene reads (v0.36, S4)", () => {
     // Scheduling stays board-wide under the filter, seeing all four pending proposals.
     expect(pulse.scheduling.classes.soft.pending_proposals).toBe(4);
     expect(pulse.scheduling.totals.pending).toBe(4);
+  });
+
+  it("a corrupt scene file that is not on the board still surfaces its typed error, reading each scene at most once (baseline behavior)", () => {
+    seedFixture();
+    const corruptSpace = "page:pulse-corrupt-orphan";
+    writeFileSync(sceneFilePath(scenesDir, corruptSpace), "{ not valid json", "utf8");
+    resetSceneReads();
+
+    // Baseline (ffc2b53): boardPulse scanned every scene file for the
+    // inbox-aligned totals, so a corrupt scene that is NOT on the board still
+    // surfaces as the typed `invalid_json` store error — never a silent empty
+    // pulse (the inbox discipline: scene files are the proposal source). The
+    // v0.36 shared scan must keep that behavior AND read each scene at most
+    // once (no re-read of the already-scanned files while failing).
+    let error: unknown;
+    try {
+      boardPulse(scenesDir);
+      expect.unreachable();
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(FathomStoreError);
+    expect((error as FathomStoreError).code).toBe("invalid_json");
+    expect(sceneReads.bySpace.get(corruptSpace)).toBe(1);
+    for (const count of sceneReads.bySpace.values()) expect(count).toBeLessThanOrEqual(1);
+    expect(sceneReads.total).toBeLessThanOrEqual(4);
+
+    // Under a space_id filter the same shared scan still surfaces the corrupt
+    // non-board scene (never silently skipped) and still reads each scene at
+    // most once: baseline grew the decided counts per board space read and its
+    // unfiltered scheduling scan read every scene again, so this also pins
+    // that the failure path cannot fall back to a second full scan.
+    resetSceneReads();
+    let filteredError: unknown;
+    try {
+      boardPulse(scenesDir, { space_id: "page:pulse-a" });
+      expect.unreachable();
+    } catch (e) {
+      filteredError = e;
+    }
+    expect(filteredError).toBeInstanceOf(FathomStoreError);
+    expect((filteredError as FathomStoreError).code).toBe("invalid_json");
+    expect(sceneReads.bySpace.get(corruptSpace)).toBe(1);
+    for (const count of sceneReads.bySpace.values()) expect(count).toBeLessThanOrEqual(1);
+    expect(sceneReads.total).toBeLessThanOrEqual(4);
   });
 
   it("keeps the filtered listInbox scan bounded to the matching space (O(1) scene reads)", () => {
