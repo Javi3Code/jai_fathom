@@ -43,7 +43,7 @@
  */
 import { getBoard } from "./board.js";
 import { buildEventBatch, type PulseEvents } from "./events.js";
-import { INBOX_LIMIT_MAX, listInboxFromScan, scanAndListInbox } from "./inbox.js";
+import { INBOX_LIMIT_MAX, listInboxFromScan, scanSceneProposals } from "./inbox.js";
 import { buildOrgChart, type OrgChart } from "./org-chart.js";
 import { buildSchedulingState, type SchedulingState } from "./scheduler.js";
 import type { SessionState, WorkSession } from "./types.js";
@@ -197,7 +197,8 @@ export function boardPulse(scenesDir: string, input: BoardPulseInput = {}): Boar
   // maximum page (500) so the derived per-space counts cover the full queue
   // up to that bound (beyond it, rows reflect the page while totals stay
   // full — the same page/totals semantics as _inbox_list).
-  const { inbox, scan } = scanAndListInbox(scenesDir, {
+  const scan = scanSceneProposals(scenesDir);
+  const inbox = listInboxFromScan(scan, board, {
     ...(input.space_id !== undefined ? { space_id: input.space_id } : {}),
     limit: INBOX_LIMIT_MAX,
   });

@@ -39,6 +39,7 @@ import {
   boardPulse,
   createBoard,
   decideProposal,
+  listInbox,
   proposeAction,
   saveBoard,
   saveScene,
@@ -189,5 +190,20 @@ describe("boardPulse single-scan scene reads (v0.36, S4)", () => {
     // Scheduling stays board-wide under the filter, seeing all four pending proposals.
     expect(pulse.scheduling.classes.soft.pending_proposals).toBe(4);
     expect(pulse.scheduling.totals.pending).toBe(4);
+  });
+
+  it("keeps the filtered listInbox scan bounded to the matching space (O(1) scene reads)", () => {
+    seedFixture();
+    resetSceneReads();
+
+    const inbox = listInbox(scenesDir, { space_id: "page:pulse-a" });
+
+    // Only the matching space's scene is read/validated: unrelated spaces
+    // (board or orphan) are never touched under the filter.
+    expect(sceneReads.bySpace.get("page:pulse-a")).toBe(1);
+    expect(sceneReads.bySpace.get("page:pulse-b")).toBeUndefined();
+    expect(sceneReads.bySpace.get("page:orphan")).toBeUndefined();
+    expect(sceneReads.total).toBe(1);
+    expect(inbox.totals).toEqual({ proposals: 2, questions: 0, results: 0, events: 0, total: 2 });
   });
 });

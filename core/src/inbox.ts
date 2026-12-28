@@ -197,14 +197,19 @@ function validateLimit(input: InboxListInput): number {
 /**
  * Read and validate every scene file ONCE (scene files are the proposal
  * source; a space the board does not list still contributes its proposals).
- * Returns per-space pending proposal records and decided-proposal counts from
- * the same scan, so consumers never re-read/validate a scene per derived view
- * (v0.36 S4: `_board_pulse` reads each scene at most once per call).
+ * With a `space_id` filter, only the matching space's scene is read/validated:
+ * non-matching spaces are skipped BEFORE getScene, so an unrelated corrupt
+ * scene file is never touched (the baseline listInbox filter semantics —
+ * O(1) scene reads under a filter). Returns per-space pending proposal
+ * records and decided-proposal counts from the same scan, so consumers never
+ * re-read/validate a scene per derived view (v0.36 S4: `_board_pulse` reads
+ * each scene at most once per call).
  */
-export function scanSceneProposals(scenesDir: string): SceneScan {
+export function scanSceneProposals(scenesDir: string, spaceId?: string): SceneScan {
   const scenes: ScannedSceneProposals[] = [];
-  for (const spaceId of listSceneSpaceIds(scenesDir)) {
-    const scene = getScene(scenesDir, spaceId);
+  for (const scannedSpaceId of listSceneSpaceIds(scenesDir)) {
+    if (spaceId !== undefined && scannedSpaceId !== spaceId) continue;
+    const scene = getScene(scenesDir, scannedSpaceId);
     const pending: ScannedProposal[] = [];
     let decided = 0;
     for (const action of scene.semantic_layer.agent_actions) {
@@ -213,14 +218,14 @@ export function scanSceneProposals(scenesDir: string): SceneScan {
         continue;
       }
       pending.push({
-        space_id: spaceId,
+        space_id: scannedSpaceId,
         proposal_id: action.proposal_id,
         preview: action.preview,
         origin: action.origin,
         ...(action.created_at !== undefined ? { created_at: action.created_at } : {}),
       });
     }
-    scenes.push({ space_id: spaceId, pending, decided_proposals: decided });
+    scenes.push({ space_id: scannedSpaceId, pending, decided_proposals: decided });
   }
   return { scenes };
 }
@@ -348,14 +353,20 @@ export function listInbox(
   input: InboxListInput = {},
   nowMs: number = Date.now(),
 ): InboxListResult {
-  return scanAndListInbox(scenesDir, input, nowMs).inbox;
+  const limit = validateLimit(input);
+  const board = getBoard(scenesDir);
+  // The space filter skips non-matching spaces before getScene (baseline
+  // semantics: unrelated scenes are never read/validated, O(1) reads).
+  const scan = scanSceneProposals(scenesDir, input.space_id);
+  return buildInboxResult(board, scan, input, limit, nowMs);
 }
 
 /**
- * Scan every scene file ONCE and aggregate the inbox in the same pass (v0.36
+ * Scan the scene files ONCE and aggregate the inbox in the same pass (v0.36
  * additive export): returns both the inbox result and the scene scan, so the
  * pulse derives decided counts and the unfiltered scheduling snapshot without
- * re-reading any scene file.
+ * re-reading any scene file. Under a space_id filter only the matching
+ * space's scene is scanned (baseline listInbox semantics).
  */
 export function scanAndListInbox(
   scenesDir: string,
@@ -364,7 +375,7 @@ export function scanAndListInbox(
 ): InboxScanResult {
   const limit = validateLimit(input);
   const board = getBoard(scenesDir);
-  const scan = scanSceneProposals(scenesDir);
+  const scan = scanSceneProposals(scenesDir, input.space_id);
   return { inbox: buildInboxResult(board, scan, input, limit, nowMs), scan };
 }
 
