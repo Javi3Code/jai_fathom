@@ -47,7 +47,7 @@ scale story rests on:
 | store round-trip (`saveScene` + `getScene`) | write + read-back with the schema/integrity gates on both sides |
 | `updateScene` (patch 100 titles) | lock → load → mutate → validate → integrity → atomic write |
 | `listInbox` | the board-wide decision queue (v0.6): board read + scene scan with the schema/integrity gates |
-| `boardPulse` | the live control surface (v0.6): one inbox aggregation + applied-side scene scan + board dimensions |
+| `boardPulse` | the live control surface (v0.6): ONE unfiltered scene scan feeding the inbox aggregation, the applied-side decided counts and the unfiltered scheduling snapshot + board dimensions |
 | `recordCommand` append (log 600) | one append to the 600-entry log: read + validate + rewrite the WHOLE log |
 | `buildSceneHistory` | the navigable version chain (v0.9 T1): collect + chronological sort over every scene record, spine-linked against the command window |
 | `compactCommandLog` | the REM compaction (v0.9 T4): anchor-preserving retention over the log |
@@ -80,10 +80,15 @@ operation:
   than the second: JIT warm-up and ajv schema compilation land on the first
   build.)
 - **`listInbox` / `boardPulse` (linear per call):** both read and validate
-  the whole scene through the same `getScene` gate; `boardPulse` runs the
-  inbox aggregation plus the applied-side scan and the board dimensions, so
-  it costs roughly twice `listInbox`. At 10k elements `listInbox` is tens of
-  ms and `boardPulse` ~100 ms.
+  every scene file through the same `getScene` gate, once per call
+  (`listInbox` narrows the scan to the filtered space when `space_id` is
+  given). `boardPulse` runs ONE unfiltered scene scan and derives from that
+  same scan the inbox aggregation (whichever `space_id` filter the caller
+  passed), the applied-side decided-proposal counts and — under a space
+  filter — the unfiltered scheduling snapshot; no scene is read twice. On top
+  of that scan it builds the board dimensions (org chart, events, scheduling),
+  and in the measured run it costs roughly twice `listInbox`. At 10k elements
+  `listInbox` is tens of ms and `boardPulse` ~100 ms.
 - **`recordCommand` append (linear per append):** ~1 ms for one append to the
   600-entry log; the cost grows with the log size (O(n) per append, O(n²)
   over n appends) — `_command_log_compact` is the documented remedy.
