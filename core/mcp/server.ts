@@ -4146,6 +4146,14 @@ export function createFathomMcpServer(
         // pre-check precedent). The grammar is checked BEFORE the scan (a
         // malformed id never triggers it).
         if (args.entity_id.startsWith("prp:")) {
+          // Preserve the baseline error precedence: updateBoard loaded the
+          // board (and surfaced board_not_found / invalid board) BEFORE the
+          // mutate callback checked the prp: grammar or scanned scenes. This
+          // lockless pre-read keeps that ordering (the same documented TOCTOU
+          // class as the scan below) without holding the board lock during
+          // the scene scan. On a nonexistent scenesDir it surfaces the typed
+          // board_not_found rather than a raw readdir ENOENT.
+          getBoard(scenesDir);
           if (!PROPOSAL_ID_PATTERN.test(args.entity_id)) {
             throw new FathomValidationError(
               `invalid entity_id '${args.entity_id}' (expected the proposal id grammar ${PROPOSAL_ID_PATTERN.source})`,

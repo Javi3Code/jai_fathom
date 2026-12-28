@@ -17,7 +17,7 @@
  * -> domain), the successful prp: priority set and the surgical inverse.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -103,6 +103,27 @@ let client: Client;
 
 async function call(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
   return (await client.callTool({ name, arguments: args })) as CallToolResult;
+}
+
+/** Run one tool call on a fresh server bound to `dir` (its own client/server pair). */
+async function callOn(
+  dir: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<CallToolResult> {
+  const extraServer = createFathomMcpServer({ scenesDir: dir });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const extraClient = new Client({ name: "fathom-v036-priority-lock-extra", version: "0.0.0" });
+  await Promise.all([
+    extraClient.connect(clientTransport),
+    extraServer.connect(serverTransport),
+  ]);
+  try {
+    return (await extraClient.callTool({ name, arguments: args })) as CallToolResult;
+  } finally {
+    await extraClient.close();
+    await extraServer.close();
+  }
 }
 
 function textOf(result: CallToolResult): string {
@@ -333,5 +354,54 @@ describe("_priority_set prp: scan outside the board lock (v0.36, S5)", () => {
 
     const board = getBoard(scenesDir);
     expect(board.proposal_priorities ?? []).toEqual([]);
+  });
+
+  it("PRESERVE: a nonexistent scenesDir errors typed board_not_found for valid and malformed prp: ids", async () => {
+    const missingDir = join(scenesDir, "does-not-exist");
+
+    const valid = await callOn(missingDir, "_priority_set", {
+      entity_id: "prp:ghost",
+      priority: "soft",
+      actor: "operator",
+    });
+    expect(valid.isError).toBe(true);
+    const validText = textOf(valid);
+    expect(validText).toMatch(/^board_not_found: /);
+    expect(validText).not.toContain("internal");
+    expect(validText).not.toContain("ENOENT");
+
+    const malformed = await callOn(missingDir, "_priority_set", {
+      entity_id: "prp:",
+      priority: "soft",
+      actor: "operator",
+    });
+    expect(malformed.isError).toBe(true);
+    const malformedText = textOf(malformed);
+    expect(malformedText).toMatch(/^board_not_found: /);
+    expect(malformedText).not.toContain("invalid_input");
+    expect(malformedText).not.toContain("ENOENT");
+  });
+
+  it("PRESERVE: an empty dir with no board.json errors board_not_found before the prp: grammar", async () => {
+    const emptyDir = join(scenesDir, "empty");
+    mkdirSync(emptyDir, { recursive: true });
+
+    const malformed = await callOn(emptyDir, "_priority_set", {
+      entity_id: "prp:",
+      priority: "soft",
+      actor: "operator",
+    });
+    expect(malformed.isError).toBe(true);
+    const malformedText = textOf(malformed);
+    expect(malformedText).toMatch(/^board_not_found: /);
+    expect(malformedText).not.toContain("invalid_input");
+
+    const valid = await callOn(emptyDir, "_priority_set", {
+      entity_id: "prp:ghost",
+      priority: "soft",
+      actor: "operator",
+    });
+    expect(valid.isError).toBe(true);
+    expect(textOf(valid)).toMatch(/^board_not_found: /);
   });
 });
