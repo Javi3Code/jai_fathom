@@ -344,19 +344,32 @@ export function assertUiSurfaceTree(surface: UiSurface): void {
       );
     }
   }
+  // Acyclicity in ONE bounded pass (R4-002): `state` marks each box as
+  // unvisited (absent), visiting (1, on the chain currently being walked) or
+  // done (2, proven acyclic). Each box is walked at most once — a deep valid
+  // chain validates in O(N), never the old per-box O(N^2) ancestor walk. The
+  // walk order and the reported box are identical to the per-box walk: the
+  // first box (in box order) whose chain reaches a node already on its own
+  // chain errors on that node; a chain that reaches a done node is acyclic.
+  const state = new Map<string, 1 | 2>();
   for (const box of surface.boxes) {
-    const seen = new Set<string>();
     let current: string | null = box.box_id;
+    const path: string[] = [];
     while (current !== null) {
-      if (seen.has(current)) {
+      const mark = state.get(current);
+      if (mark === 1) {
         throw new FathomIntegrityError(
           `parent cycle in UI surface '${surface.surface_id}' involving box '${current}'`,
           "ui_parent_cycle",
         );
       }
-      seen.add(current);
-      current = boxById.get(current)?.parent ?? null;
+      if (mark === 2) break;
+      state.set(current, 1);
+      path.push(current);
+      const node = boxById.get(current);
+      current = node !== undefined && node.parent !== null ? node.parent : null;
     }
+    for (const visited of path) state.set(visited, 2);
   }
 }
 

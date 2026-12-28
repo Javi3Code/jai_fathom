@@ -451,6 +451,36 @@ function validateVariants(variants: unknown): AgentActionVariant[] {
  * change_kind. Shared by the top-level payload and every candidate payload of
  * a variant set (one implementation for all).
  */
+/**
+ * 0.7.0 (ADR 0016 / spec §2.1, §2.4, §4.3): scene-wide box_id ownership at
+ * propose time — a payload box_id already owned by a DIFFERENT surface of the
+ * stored scene is `duplicate_id` (the same code and class the write gate /
+ * decision-time integrity enforces), so no pending proposal is accepted for a
+ * surface that would be unappliable. `ownSurfaceId` is the surface being
+ * replaced (reusing its OWN box ids is allowed). Called AFTER the payload
+ * shape, existence/target checks and the tree checks (precedence preserved).
+ */
+function assertSceneWideBoxOwnership(
+  clone: Scene,
+  surface: UiSurface,
+  ownSurfaceId?: string,
+): void {
+  const ownedByOthers = new Map<string, string>();
+  for (const other of clone.semantic_layer.ui_surfaces) {
+    if (other.surface_id === ownSurfaceId) continue;
+    for (const box of other.boxes) ownedByOthers.set(box.box_id, other.surface_id);
+  }
+  for (const box of surface.boxes) {
+    const owner = ownedByOthers.get(box.box_id);
+    if (owner !== undefined) {
+      throw new FathomIntegrityError(
+        `duplicate box_id '${box.box_id}' in scene: already owned by UI surface '${owner}'`,
+        "duplicate_id",
+      );
+    }
+  }
+}
+
 function validatePayloadForKind(
   clone: Scene,
   changeKind: ChangeKind,
@@ -538,6 +568,8 @@ function validatePayloadForKind(
         );
       }
       assertUiSurfaceTree(add.surface);
+      // Scene-wide box ownership runs after the tree checks (R3 advisory).
+      assertSceneWideBoxOwnership(clone, add.surface);
       break;
     }
     case "ui_surface_replace": {
@@ -561,6 +593,9 @@ function validatePayloadForKind(
         );
       }
       assertUiSurfaceTree(replace.surface);
+      // Scene-wide box ownership runs after the tree checks; reusing the
+      // replaced surface's own box ids is allowed (R3 advisory).
+      assertSceneWideBoxOwnership(clone, replace.surface, replace.surface_id);
       break;
     }
     case "ui_surface_discard": {
