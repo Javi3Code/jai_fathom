@@ -4097,7 +4097,7 @@ export function createFathomMcpServer(
     {
       title: "Set a work item's priority class",
       description:
-        "Assign or replace the priority class of a live work item (v0.9 T2 scheduler — the AOS kernel pattern absorbed: work carries declared speed classes, arXiv 2607.25076 / 2608.03214): realtime | soft | deferred (the domain owns the enum — invalid_input otherwise; the default when a record carries no class is soft, PRIORITY_DEFAULT). The entity is dispatched by id prefix: a PENDING handoff (hnd:<slug> — the record's additive priority field; unknown_handoff for an unknown id, already_decided for a decided handoff — a decided handoff is a historical record), an awaiting-action event (evt:<slug> — open/batched events carry the class; unknown_event for an unknown id, invalid_event_state for an expired/actioned event — terminal records; the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched — a high event stays open whatever its class), or a PENDING proposal (prp:<slug> — the board-side registry proposal_priorities[] upserts one entry { proposal_id, priority, set_at }, latest wins keyed by proposal_id; the scene schema is frozen at 0.6.0 with additionalProperties: false and the _scene_propose input shape is frozen, so the proposal record itself cannot carry the class; unknown_proposal for an unknown id, already_decided for a decided proposal). The proposal's existence and pending state are pre-checked by a scene scan at this layer (the board store holds no scene data — the _event_action pre-check precedent) BEFORE the board write; a malformed prp: id errors invalid_input before the scan. Validation precedence: the actor (invalid_input on a blank actor), the prp: grammar, the scene scan, then the domain (the entity grammar per prefix, the priority enum, the existence/state guards). The lifecycle is recorded in the command log (cmd:priority-set, actor = the actor) as part of the committed unit — success always reports command_id; a command-log failure fails the operation and leaves the board unchanged (v0.10 T1 A2). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). v0.10 T2: the prp: pre-check scan skips-and-reports unreadable scene files (additive `skipped_scenes` output when a scene was skipped; one corrupt file never aborts the scan), and the evt: path runs the lazy expiry sweep like the other event mutations (a batched event past its bounded lifetime expires first — expiry wins — and each transition is recorded as cmd:event-expired). Never writes scene content; the class is scheduling metadata, never a gate (S4) — the proposal→decision discipline (ADR 0005) stays the only approval point.",
+        "Assign or replace the priority class of a live work item (v0.9 T2 scheduler — the AOS kernel pattern absorbed: work carries declared speed classes, arXiv 2607.25076 / 2608.03214): realtime | soft | deferred (the domain owns the enum — invalid_input otherwise; the default when a record carries no class is soft, PRIORITY_DEFAULT). The entity is dispatched by id prefix: a PENDING handoff (hnd:<slug> — the record's additive priority field; unknown_handoff for an unknown id, already_decided for a decided handoff — a decided handoff is a historical record), an awaiting-action event (evt:<slug> — open/batched events carry the class; unknown_event for an unknown id, invalid_event_state for an expired/actioned event — terminal records; the class NEVER changes the routing tier: severity gates the interruption, v0.8 T4 untouched — a high event stays open whatever its class), or a PENDING proposal (prp:<slug> — the board-side registry proposal_priorities[] upserts one entry { proposal_id, priority, set_at }, latest wins keyed by proposal_id; the scene schema is frozen at 0.6.0 with additionalProperties: false and the _scene_propose input shape is frozen, so the proposal record itself cannot carry the class; unknown_proposal for an unknown id, already_decided for a decided proposal). The proposal's existence and pending state are pre-checked by a scene scan at this layer (the board store holds no scene data — the _event_action pre-check precedent) BEFORE the board lock is acquired (v0.36 T3: no scene read under the board lock — the documented TOCTOU is accepted, the batchVersionPreconditions class); a malformed prp: id errors invalid_input before the scan. Validation precedence: the actor (invalid_input on a blank actor), the prp: grammar, the scene scan, then the domain (the entity grammar per prefix, the priority enum, the existence/state guards). The lifecycle is recorded in the command log (cmd:priority-set, actor = the actor) as part of the committed unit — success always reports command_id; a command-log failure fails the operation and leaves the board unchanged (v0.10 T1 A2). `actor` must be a non-empty string; the runtime cannot verify human vs agent identity (the documented limitation). v0.10 T2: the prp: pre-check scan skips-and-reports unreadable scene files (additive `skipped_scenes` output when a scene was skipped; one corrupt file never aborts the scan), and the evt: path runs the lazy expiry sweep like the other event mutations (a batched event past its bounded lifetime expires first — expiry wins — and each transition is recorded as cmd:event-expired). Never writes scene content; the class is scheduling metadata, never a gate (S4) — the proposal→decision discipline (ADR 0005) stays the only approval point.",
       inputSchema: {
         entity_id: z
           .string()
@@ -4137,68 +4137,72 @@ export function createFathomMcpServer(
         // setPriority may have expired batched events (the transitions are
         // recorded as cmd:event-expired, the _event_publish discipline).
         let nextBoard: Board | undefined;
-        await updateBoard(scenesDir, (current) => {
-          previousBoard = current;
-          // The prp: pre-check: the board store holds no scene data, so the
-          // scene scan that proves the proposal exists and is pending runs at
-          // this layer (the _event_action pre-check precedent). The grammar
-          // is checked BEFORE the scan (a malformed id never triggers it).
-          if (args.entity_id.startsWith("prp:")) {
-            if (!PROPOSAL_ID_PATTERN.test(args.entity_id)) {
-              throw new FathomValidationError(
-                `invalid entity_id '${args.entity_id}' (expected the proposal id grammar ${PROPOSAL_ID_PATTERN.source})`,
-                "invalid_input",
-              );
+        // v0.36 T3 (S5): the prp: pre-check runs BEFORE the board lock is
+        // acquired, so no board writer is blocked for O(S) validated scene
+        // reads (Risk: item 4 — board lock scope). The documented TOCTOU is
+        // accepted (the batchVersionPreconditions class): the board store
+        // holds no scene data, so the scene scan that proves the proposal
+        // exists and is pending runs at this layer (the _event_action
+        // pre-check precedent). The grammar is checked BEFORE the scan (a
+        // malformed id never triggers it).
+        if (args.entity_id.startsWith("prp:")) {
+          if (!PROPOSAL_ID_PATTERN.test(args.entity_id)) {
+            throw new FathomValidationError(
+              `invalid entity_id '${args.entity_id}' (expected the proposal id grammar ${PROPOSAL_ID_PATTERN.source})`,
+              "invalid_input",
+            );
+          }
+          let found: "pending" | "decided" | undefined;
+          for (const name of readdirSync(scenesDir)) {
+            if (!name.endsWith(".json")) continue;
+            let spaceId: string;
+            try {
+              // decodeURIComponent throws on a malformed percent-escaped
+              // filename; a single bad entry must never fail the scan.
+              spaceId = decodeURIComponent(basename(name, ".json"));
+            } catch {
+              continue;
             }
-            let found: "pending" | "decided" | undefined;
-            for (const name of readdirSync(scenesDir)) {
-              if (!name.endsWith(".json")) continue;
-              let spaceId: string;
-              try {
-                // decodeURIComponent throws on a malformed percent-escaped
-                // filename; a single bad entry must never fail the scan.
-                spaceId = decodeURIComponent(basename(name, ".json"));
-              } catch {
-                continue;
-              }
-              if (!SPACE_ID_PATTERN.test(spaceId)) continue;
-              let scene: Scene;
-              try {
-                scene = getScene(scenesDir, spaceId);
-              } catch {
-                // v0.10 T2 (B2): skip-and-report — one corrupt scene file
-                // must not abort the whole pre-check scan (the listing
-                // convention: a single bad entry never fails the scan). The
-                // skipped scenes are reported: the additive `skipped_scenes`
-                // output on success, the unknown_proposal message when the
-                // proposal is not found among the readable scenes.
-                skippedScenes.push(spaceId);
-                continue;
-              }
-              const action = scene.semantic_layer.agent_actions.find(
-                (candidate) => candidate.proposal_id === args.entity_id,
-              );
-              if (action) {
-                found = action.state === "pending" ? "pending" : "decided";
-                break;
-              }
+            if (!SPACE_ID_PATTERN.test(spaceId)) continue;
+            let scene: Scene;
+            try {
+              scene = getScene(scenesDir, spaceId);
+            } catch {
+              // v0.10 T2 (B2): skip-and-report — one corrupt scene file
+              // must not abort the whole pre-check scan (the listing
+              // convention: a single bad entry never fails the scan). The
+              // skipped scenes are reported: the additive `skipped_scenes`
+              // output on success, the unknown_proposal message when the
+              // proposal is not found among the readable scenes.
+              skippedScenes.push(spaceId);
+              continue;
             }
-            if (found === undefined) {
-              throw new FathomProposalError(
-                `unknown proposal_id: '${args.entity_id}'` +
-                  (skippedScenes.length > 0
-                    ? ` (the scene scan skipped ${skippedScenes.length} unreadable scene(s): ${skippedScenes.join(", ")})`
-                    : ""),
-                "unknown_proposal",
-              );
-            }
-            if (found === "decided") {
-              throw new FathomProposalError(
-                `proposal '${args.entity_id}' is already decided (only pending proposals carry a scheduling class)`,
-                "already_decided",
-              );
+            const action = scene.semantic_layer.agent_actions.find(
+              (candidate) => candidate.proposal_id === args.entity_id,
+            );
+            if (action) {
+              found = action.state === "pending" ? "pending" : "decided";
+              break;
             }
           }
+          if (found === undefined) {
+            throw new FathomProposalError(
+              `unknown proposal_id: '${args.entity_id}'` +
+                (skippedScenes.length > 0
+                  ? ` (the scene scan skipped ${skippedScenes.length} unreadable scene(s): ${skippedScenes.join(", ")})`
+                  : ""),
+              "unknown_proposal",
+            );
+          }
+          if (found === "decided") {
+            throw new FathomProposalError(
+              `proposal '${args.entity_id}' is already decided (only pending proposals carry a scheduling class)`,
+              "already_decided",
+            );
+          }
+        }
+        await updateBoard(scenesDir, (current) => {
+          previousBoard = current;
           // The domain owns the dispatch (the entity grammar per prefix, the
           // priority enum, the existence/state guards) and the write. v0.10
           // T2 (B5): the lazy expiry sweep runs inside setPriority on the
