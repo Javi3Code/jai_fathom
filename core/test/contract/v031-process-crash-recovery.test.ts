@@ -803,6 +803,11 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
       });
       const logFile = commandLogFilePath(dir);
       const lock = documentLockPath(logFile);
+      // Self-proving gate (R3-v031-seed-threshold-unpinned): assert the seed
+      // is the only committed entry BEFORE spawning the child, then derive
+      // the wait threshold from that seed count plus 12 appends.
+      const seeded = listCommands(dir, { limit: 500 }).total;
+      expect(seeded).toBe(1);
 
       const childScript = [
         `import { recordCommand } from ${JSON.stringify(SRC_INDEX_URL)};`,
@@ -832,7 +837,7 @@ describe.runIf(HAS_TSX)("v0.36: SIGKILL mid-write — command-log.json is previo
         // The child has committed at least 12 real appends (total includes seed).
         await waitForChildProgress(
           handle,
-          () => listCommands(dir, { limit: 500 }).total >= 13,
+          () => listCommands(dir, { limit: 500 }).total >= seeded + 12,
           30_000,
           "the command-log child to commit seed + at least 12 appends",
         );
