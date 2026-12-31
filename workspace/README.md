@@ -109,10 +109,16 @@ change.
   observably to the toggle through a **minimal element interface**
   (`disabled`, `textContent`, `setAttribute` — no DOM in `ui-view.mjs`):
   disabled when the scene is not ready or has no `ui_surfaces`, the mode
-  label as text, and `aria-pressed` from `pressed`. `app.js` only calls this
-  helper (and reads `status` from `uiViewControls`); the wiring is pinned
-  behaviorally in `workspace/test/ui-view.test.mjs` by booting the real
-  `app.js` over a fake DOM — not by substring proofs of its source.
+  label as text, and `aria-pressed` from `pressed`. It is the one function
+  that mutates: it **mutates the received button's** minimal interface
+  (`disabled`, `textContent`, `aria-pressed`) and never mutates the scene.
+  The button must carry `setAttribute` — a missing button or one without
+  `setAttribute` fails loudly with an explicit `TypeError` **before any
+  mutation** (all-or-nothing: no silent no-op, no partial state). `app.js`
+  only calls this helper (and reads `status` from `uiViewControls`); the
+  wiring is pinned behaviorally in `workspace/test/ui-view.test.mjs` by
+  booting the real `app.js` over a fake DOM — not by substring proofs of its
+  source.
 - **Global-only load contract**: `ui-view.mjs` is a classic script that
   exposes **only** `globalThis.FathomUiView` — no CommonJS (`module.exports`)
   and no ES module export syntax. `index.html` loads it with a plain

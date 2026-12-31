@@ -6,7 +6,10 @@
  * builds the view through the renderer's pure model (FathomRender.layoutUiSkeleton).
  * The view mode is a VIEW-ONLY state: nothing here mutates the scene or its
  * stored visual_layer.ui_boxes style map — toggling back and forth preserves
- * the stored styles, because the scene is only ever read.
+ * the stored styles, because the scene is only ever read. The one function
+ * that mutates anything is applyUiViewControls, and it mutates only the
+ * received button's minimal interface (disabled, textContent, aria-pressed)
+ * — never the scene.
  *
  * Classic browser script exposing the global `FathomUiView`: no CommonJS or
  * ES module export syntax, so index.html can load it with a plain <script>
@@ -107,21 +110,31 @@
   }
 
   /**
-   * applyUiViewControls — PURE: applies the observable view-control state to
-   * the toolbar toggle through a MINIMAL element interface (`disabled`,
+   * applyUiViewControls — applies the observable view-control state to the
+   * toolbar toggle through a MINIMAL element interface (`disabled`,
    * `textContent`, `setAttribute` — no DOM here: the browser passes the real
    * button, the tests pass a fake object). `sceneReady` is false until a
    * scene is loaded. Returns the controls state applied (uiViewControls), so
-   * callers can read `status` without recomputing. The scene is only read —
-   * never mutated.
+   * callers can read `status` without recomputing.
+   *
+   * NOT pure: this function MUTATES the received button's minimal interface
+   * (`disabled`, `textContent`, `aria-pressed`) — that is its only job. The
+   * scene argument is only read — never mutated. The button must carry
+   * `setAttribute`: a missing button or one without a `setAttribute` method
+   * fails loudly with an explicit TypeError BEFORE any mutation — no silent
+   * no-op, no partial state (all-or-nothing).
    */
   function applyUiViewControls(button, scene, mode, sceneReady) {
-    var controls = uiViewControls(scene, mode);
-    if (button && typeof button.setAttribute === "function") {
-      button.disabled = !sceneReady || !controls.enabled;
-      button.textContent = controls.label;
-      button.setAttribute("aria-pressed", controls.pressed);
+    if (!button || typeof button.setAttribute !== "function") {
+      throw new TypeError(
+        "applyUiViewControls requires a button with a setAttribute method " +
+        "(got " + (button === null ? "null" : typeof button) + ")"
+      );
     }
+    var controls = uiViewControls(scene, mode);
+    button.disabled = !sceneReady || !controls.enabled;
+    button.textContent = controls.label;
+    button.setAttribute("aria-pressed", controls.pressed);
     return controls;
   }
 
