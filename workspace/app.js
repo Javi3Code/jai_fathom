@@ -138,6 +138,20 @@
   // state owned by the pure helpers in ui-view.mjs (createSessionDraft /
   // promoteSessionDraft). Nothing here writes the scene or the store.
   var sessionDrafts = [];
+  // S4 (R4-unbounded-session-drafts): the session drafts are BOUNDED — an
+  // explicit cap with deterministic eviction (the oldest drafts go first), so
+  // a long keyboard session grows neither the array nor the harness panel
+  // without bound. After an eviction the ids are re-indexed by position so
+  // they stay unique and deterministic (createSessionDraft derives them by
+  // position; a stale position would collide with a surviving draft's id).
+  var SESSION_DRAFTS_MAX = 20;
+
+  function boundedSessionDrafts(drafts) {
+    if (drafts.length <= SESSION_DRAFTS_MAX) return drafts;
+    return drafts.slice(drafts.length - SESSION_DRAFTS_MAX).map(function (d, i) {
+      return Object.assign({}, d, { draft_id: "sdraft:" + (i + 1) });
+    });
+  }
 
   function state() { return history.state; }
   function setStatus(text) { statusEl.textContent = text; }
@@ -1333,11 +1347,11 @@
         // ADR 0015: the submitted prompt lands as an INLINE draft (the quick
         // draft above the prompt bar); P (or the ⌘K palette) promotes it to
         // the harness session panel. View-only — nothing is written.
-        sessionDrafts = UI.createSessionDraft(sessionDrafts, {
+        sessionDrafts = boundedSessionDrafts(UI.createSessionDraft(sessionDrafts, {
           scope: scopeTitle(),
           prompt: text,
           source: "prompt",
-        }, UI.SESSION_STATE_INLINE);
+        }, UI.SESSION_STATE_INLINE));
         renderDrafts();
         // UX increment 1: the new pending proposal appears as a ghost on the
         // canvas (the ledger listing is read-only; nothing is written). The
@@ -1421,12 +1435,14 @@
   }
 
   // The prompt scope title (the hand-anchored node, the live selection, or
-  // "sin alcance") — the single source shared by the scope chip and the
-  // ADR 0015 session drafts.
+  // null when there is no scope) — the single source shared by the scope
+  // chip and the ADR 0015 session drafts. The no-scope case is STRUCTURAL
+  // (null), never the literal "sin alcance": a node titled exactly
+  // "sin alcance" is valid scene input and must render as a selected scope.
   function scopeTitle() {
     if (scopePinned) return scopePinned.title;
     var s = state();
-    if (!model || s.selection.length === 0) return "sin alcance";
+    if (!model || s.selection.length === 0) return null;
     return s.selection.length === 1
       ? byIdSafe(s.selection[s.selection.length - 1]).title
       : s.selection.length + " nodos";
@@ -1437,7 +1453,7 @@
   function updateScopeChip() {
     pbHand.setAttribute("aria-pressed", scopePinned ? "true" : "false");
     var title = scopeTitle();
-    if (title === "sin alcance") {
+    if (title === null) {
       pbScope.textContent = "sin alcance";
       pbScope.className = "chip";
     } else {
@@ -1581,10 +1597,10 @@
   // operation, never a scene/store write (the only write path stays the
   // proposal flow, ADR 0005).
   function launchSessionDraft(node) {
-    sessionDrafts = UI.createSessionDraft(sessionDrafts, {
+    sessionDrafts = boundedSessionDrafts(UI.createSessionDraft(sessionDrafts, {
       scope: describe(node),
       source: "enter",
-    }, UI.SESSION_STATE_SESSION);
+    }, UI.SESSION_STATE_SESSION));
     renderDrafts();
     setStatus("Sesión de harness (borrador) lanzada sobre «" + describe(node) +
       "» — prototipo de interacción (ADR 0015): nada se escribe en la escena.");
@@ -1695,6 +1711,20 @@
     csClose.addEventListener("click", function () { closeCheatsheet(); });
   }
 
+  // Escape closes the modal cheatsheet from ANY focus while it is open (the
+  // search input is not the only focusable surface: clicking a listed row,
+  // or the palette's opener-restore after running the cheatsheet command,
+  // leaves the input). Capture phase so the close wins over the canvas's
+  // Escape (clear selection) while the modal owns the key; closeCheatsheet
+  // restores focus to the opener (design gate).
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    if (!cheatsheetOpen()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeCheatsheet();
+  }, true);
+
   // `?` toggles the searchable cheatsheet (outside text fields and while the
   // palette owns the keyboard).
   document.addEventListener("keydown", function (e) {
@@ -1771,6 +1801,15 @@
         break;
       case "cheatsheet":
         openCheatsheet();
+        // The fg-palette component refocuses its opener right after running
+        // a command (close() restores focus — ui/components.js), which would
+        // steal focus from the cheatsheet's search input; re-focus it once
+        // the palette has closed (deferred past the synchronous close).
+        if (csInput) {
+          Promise.resolve().then(function () {
+            if (cheatsheetOpen()) csInput.focus();
+          });
+        }
         break;
     }
   }

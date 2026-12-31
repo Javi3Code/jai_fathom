@@ -1214,3 +1214,229 @@ test("app.js inline→session promotion: a submitted prompt lands as an inline d
   assert.equal(JSON.stringify(fixture), snapshot);
   assert.equal(JSON.stringify(servedSceneRef()), snapshot);
 });
+
+// --- S2 (R3-scope-title-sentinel-collision): the no-scope case is structural --
+//
+// A node titled exactly «sin alcance» is valid baseline scene input: the
+// scope chip must distinguish the no-scope placeholder from a selected scope
+// STRUCTURALLY (the sentinel is null, never a title-colliding string), so a
+// sentinel-titled node keeps the "→ " prefix and the "chip scope" accent.
+
+/** A scene whose first node is titled exactly «sin alcance» (the sentinel). */
+function scopeSentinelSceneFixture() {
+  return {
+    scene_id: "scn:scope-sentinel",
+    schema_version: "0.7.0",
+    space_id: "page:fathom",
+    visual_layer: { elements: {} },
+    semantic_layer: {
+      nodes: [
+        { id: "el:1", category: "nodes", semantic_type: "concept", title: "sin alcance", key: "S1" },
+        { id: "el:2", category: "nodes", semantic_type: "concept", title: "Normal", key: "N1" },
+      ],
+      edges: [],
+      relations: [],
+    },
+  };
+}
+
+test("app.js scope chip: a node titled «sin alcance» keeps the → prefix and the scope accent (structural no-scope)", async () => {
+  const fixture = scopeSentinelSceneFixture();
+  const snapshot = JSON.stringify(fixture);
+  const { elements, servedSceneRef } = bootViewerApp(fixture);
+  await settle();
+
+  const pbScope = elements["pb-scope"];
+  const pbHand = elements["pb-hand"];
+  const canvas = elements["stage"];
+  assert.ok(pbScope, "index.html must carry the prompt scope chip");
+  const key = (k, opts) => canvas.listeners.keydown[0](Object.assign({
+    key: k, target: canvas, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+    preventDefault() {},
+  }, opts || {}));
+
+  // No scope: the placeholder branch — plain «sin alcance», no prefix, no accent.
+  assert.equal(pbScope.textContent, "sin alcance");
+  assert.equal(pbScope.className, "chip");
+  assert.equal(pbHand.getAttribute("aria-pressed"), "false");
+
+  // Select the node titled «sin alcance»: a VALID selected scope — the chip
+  // must keep the "→ " prefix and the "chip scope" accent (the collision fix).
+  key("ArrowRight");
+  key("Enter");
+  assert.equal(pbScope.textContent, "→ sin alcance",
+    "a node titled «sin alcance» renders as a selected scope, not the placeholder");
+  assert.equal(pbScope.className, "chip scope");
+
+  // A normal title keeps the same selected-scope rendering (previous behavior).
+  key("ArrowRight");
+  key("Enter");
+  assert.equal(pbScope.textContent, "→ Normal");
+  assert.equal(pbScope.className, "chip scope");
+
+  // The hand-anchored (pinned) branch over the sentinel title: the pinned
+  // scope keeps the prefix + accent too, and unpinning falls back to the
+  // live selection (still the sentinel-titled node -> still a selected scope).
+  key("ArrowRight"); // focus wraps to the sentinel node again
+  key("Enter");      // select it (replaces the previous selection)
+  pbHand.listeners.click[0]({ target: pbHand });
+  assert.equal(pbHand.getAttribute("aria-pressed"), "true");
+  assert.equal(pbScope.textContent, "→ sin alcance");
+  assert.equal(pbScope.className, "chip scope");
+  pbHand.listeners.click[0]({ target: pbHand });
+  assert.equal(pbHand.getAttribute("aria-pressed"), "false");
+  assert.equal(pbScope.textContent, "→ sin alcance", "unpinning keeps the live selection scope");
+  assert.equal(pbScope.className, "chip scope");
+
+  // View-only: the scene is never written.
+  assert.equal(JSON.stringify(fixture), snapshot);
+  assert.equal(JSON.stringify(servedSceneRef()), snapshot);
+});
+
+// --- S3 (R4-cheatsheet-escape-scope): Escape from any focus + palette focus --
+//
+// The modal cheatsheet must be dismissable with Escape from ANY focus while
+// it is open (the search input is not the only focusable surface), and
+// opening it from the ⌘K palette command runner must leave the search input
+// focused — surviving the palette component's opener-restore after run().
+
+test("app.js cheatsheet: Escape closes the modal from ANY focus while open, and opening from the palette focuses the search input", async () => {
+  const fixture = elementSceneFixture();
+  const { elements, doc } = bootViewerApp(fixture);
+  await settle();
+
+  const cheatsheet = elements["cheatsheet"];
+  const stage = elements["stage"];
+  const status = elements["status"];
+
+  // Open via `?` with the canvas as the opener.
+  doc.activeElement = stage;
+  focusLog.length = 0;
+  fireDocumentKey(doc, "?");
+  assert.equal(cheatsheet.hidden, false, "`?` opens the cheatsheet");
+  assert.ok(focusLog.includes("cs-input"), "opening focuses the search input");
+
+  // Focus leaves the input (clicking a listed row leaves focus off the
+  // input): Escape from ANY other focus must still close the modal and
+  // restore focus to the opener (design gate).
+  doc.activeElement = stage;
+  focusLog.length = 0;
+  const esc = fireDocumentKey(doc, "Escape", { target: stage });
+  assert.equal(esc.defaultPrevented, true, "Escape is consumed while the cheatsheet is open");
+  assert.equal(cheatsheet.hidden, true, "Escape closes the cheatsheet from any focus");
+  assert.ok(focusLog.includes("stage"), "focus is restored to the opener on close");
+
+  // While closed, Escape is NOT owned by the cheatsheet: the canvas keeps
+  // its previous behavior (clear selection).
+  fireDocumentKey(doc, "Escape", { target: stage });
+  stage.listeners.keydown[0]({ key: "Escape", target: stage, preventDefault() {} });
+  assert.equal(status.textContent, "Selection cleared.");
+  assert.equal(cheatsheet.hidden, true, "Escape on the closed cheatsheet changes nothing");
+
+  // Opening from the ⌘K palette command runner focuses the search input —
+  // and survives the palette component's opener-restore: fg-palette._runActive
+  // calls run() and then close(), and close() refocuses the opener
+  // (ui/components.js contract). The deferred re-focus must win over that steal.
+  const cmd = elements["palette"].commands.find((c) => c.id === "cheatsheet");
+  assert.ok(cmd, "the palette must carry the cheatsheet command");
+  doc.activeElement = stage;
+  focusLog.length = 0;
+  cmd.run();
+  assert.equal(cheatsheet.hidden, false, "the palette command opens the cheatsheet");
+  // Simulate the component's synchronous close() opener-restore (the steal).
+  stage.focus();
+  await settle();
+  assert.equal(focusLog[focusLog.length - 1], "cs-input",
+    "the search input keeps focus even after the palette restores its opener");
+
+  // And the modal closes from that focus too (Escape from any focus).
+  focusLog.length = 0;
+  fireDocumentKey(doc, "Escape", { target: stage });
+  assert.equal(cheatsheet.hidden, true, "Escape closes the cheatsheet opened from the palette");
+  assert.ok(focusLog.includes("stage"), "focus is restored to the opener");
+});
+
+// --- S4 (R4-unbounded-session-drafts): bounded session drafts ---------------
+//
+// The session drafts are bounded by an explicit cap with deterministic
+// eviction (the oldest drafts go first), so a long keyboard session grows
+// neither the array nor the harness panel without bound; the ids stay unique
+// and deterministic (createSessionDraft derives them by position).
+
+/**
+ * A plain element scene with `count` nodes (titles N01..Ncount, keys K01..).
+ * The renderer orders nodes by element id (render.js placeables.sort), so the
+ * ids are zero-padded: the model/focus order then matches the fixture order
+ * deterministically (lexicographic on unpadded ids would interleave N1, N10…).
+ */
+function multiNodeSceneFixture(count) {
+  const nodes = [];
+  for (let i = 1; i <= count; i += 1) {
+    const n = String(i).padStart(2, "0");
+    nodes.push({
+      id: "el:" + n, category: "nodes", semantic_type: "concept",
+      title: "N" + n, key: "K" + n,
+    });
+  }
+  return {
+    scene_id: "scn:multi-node",
+    schema_version: "0.7.0",
+    space_id: "page:fathom",
+    visual_layer: { elements: {} },
+    semantic_layer: { nodes, edges: [], relations: [] },
+  };
+}
+
+test("app.js session drafts are bounded: explicit cap, oldest-first eviction, unique deterministic ids", async () => {
+  const CAP = 20; // the explicit bound pinned by app.js (SESSION_DRAFTS_MAX)
+  const fixture = multiNodeSceneFixture(CAP + 1);
+  const snapshot = JSON.stringify(fixture);
+  const { elements, servedSceneRef } = bootViewerApp(fixture);
+  await settle();
+
+  const canvas = elements["stage"];
+  const harness = elements["harness-body"];
+  const sessionEntries = () => harness.children.filter((c) => c.className === "rel");
+  const key = (k, opts) => canvas.listeners.keydown[0](Object.assign({
+    key: k, target: canvas, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+    preventDefault() {},
+  }, opts || {}));
+  // A session row is [span.kind "sdraft:N · …", textNode scope]; the scope
+  // text carries the launched node's description ("K2 — N2 (concept)").
+  const rowScopes = () => sessionEntries().map((row) =>
+    (row.children[1] && row.children[1].text) || "");
+  const rowIds = () => sessionEntries().map((row) => row.children[0].textContent.split(" · ")[0]);
+  const launch = () => { key("ArrowRight"); key("Enter"); key("Enter"); };
+
+  // Launch one session draft per node (focus -> select -> Enter launches).
+  for (let i = 0; i < CAP + 1; i += 1) launch();
+
+  // The panel is bounded: exactly CAP sessions, never CAP + 1.
+  assert.equal(sessionEntries().length, CAP,
+    "the harness panel is bounded to the explicit cap");
+  // Deterministic eviction — the oldest drafts go first: the first launch
+  // (N01) is gone while the newest (N21) survives.
+  const scopes = rowScopes();
+  assert.ok(!scopes.some((s) => s.includes("N01 (")),
+    "the oldest draft (N01) is evicted first");
+  assert.ok(scopes.some((s) => s.includes("N21 (")), "the newest draft survives");
+  // The ids stay unique and deterministic (position-based, re-indexed after
+  // eviction — promoteSessionDraft keys on them).
+  assert.deepEqual(rowIds(),
+    Array.from({ length: CAP }, (_, i) => "sdraft:" + (i + 1)));
+
+  // One more launch past the cap: the ids never collide (a stale position
+  // would duplicate a surviving draft's id) and the eviction stays oldest-first.
+  launch(); // focus wraps to N01: select + launch again
+  assert.equal(sessionEntries().length, CAP, "the cap holds past the bound");
+  const scopes2 = rowScopes();
+  assert.ok(!scopes2.some((s) => s.includes("N02 (")),
+    "the second-oldest draft (N02) is evicted next");
+  assert.ok(scopes2.some((s) => s.includes("N01 (")),
+    "the re-launched draft (N01) is kept");
+  assert.equal(new Set(rowIds()).size, CAP, "ids stay unique past the bound");
+
+  // View-only: the scene is never written by any of these launches.
+  assert.equal(JSON.stringify(fixture), snapshot);
+  assert.equal(JSON.stringify(servedSceneRef()), snapshot);
+});
