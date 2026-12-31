@@ -232,7 +232,11 @@ describe("detectRhizomaProvider (binary presence, never crashes)", () => {
     expect(detection.reason).toBeTruthy();
   });
 
-  it("an existing binary path reports available", () => {
+  // Windows gate: the fake CLI fixtures in this file are POSIX /bin/sh
+  // scripts and the adapter spawns them with shell:false, so win32 cannot
+  // execute them (detection also assumes POSIX path separators). The rest of
+  // the suite (lock/store and friends) is platform-neutral and keeps running.
+  it.skipIf(process.platform === "win32")("an existing binary path reports available", () => {
     const detection = detectRhizomaProvider(
       { ...base, cliBinaryPath: process.execPath },
       { PATH: "" },
@@ -427,7 +431,7 @@ describe("RhizomaMcpAdapter (stub tool client — delegation and error mapping)"
  * All deterministic: fake child scripts in a temp dir, no live rhiz needed.
  */
 describe("RhizomaCliAdapter child-process hardening (increment 5)", () => {
-  it("kills the child and raises a typed error when its output exceeds the cap (R3-unbounded-child-output)", async () => {
+  it.skipIf(process.platform === "win32")("kills the child and raises a typed error when its output exceeds the cap (R3-unbounded-child-output)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fathom-v032-cap-"));
     try {
       const script = join(dir, "chatty.sh");
@@ -446,7 +450,7 @@ describe("RhizomaCliAdapter child-process hardening (increment 5)", () => {
     }
   });
 
-  it("parses a well-formed child document under the cap (the normal path is preserved)", async () => {
+  it.skipIf(process.platform === "win32")("parses a well-formed child document under the cap (the normal path is preserved)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fathom-v032-ok-"));
     try {
       const script = join(dir, "quiet.sh");
@@ -464,7 +468,7 @@ describe("RhizomaCliAdapter child-process hardening (increment 5)", () => {
     }
   });
 
-  it("forwards only a bounded env to the child — credential-shaped vars stay out (R1-full-env-forwarded-to-child)", async () => {
+  it.skipIf(process.platform === "win32")("forwards only a bounded env to the child — credential-shaped vars stay out (R1-full-env-forwarded-to-child)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fathom-v032-env-"));
     const envFile = join(dir, "child-env.json");
     try {
@@ -504,7 +508,7 @@ describe("RhizomaCliAdapter child-process hardening (increment 5)", () => {
     }
   });
 
-  it("the provider built from a detection spawns the RESOLVED binary path (R2-RESOLVED-BINARY-PATH-IGNORED)", async () => {
+  it.skipIf(process.platform === "win32")("the provider built from a detection spawns the RESOLVED binary path (R2-RESOLVED-BINARY-PATH-IGNORED)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fathom-v032-resolved-"));
     try {
       const binName = "rhiz-fake-resolved-test";

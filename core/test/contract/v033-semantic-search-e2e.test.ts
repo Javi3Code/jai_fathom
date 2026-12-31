@@ -300,7 +300,10 @@ describe("provider close/ownership rule (the env-resolution seam)", () => {
 });
 
 describe("env-resolution seam (unmocked — the FATHOM_RHIZOMA_* family for real)", () => {
-  it("resolves the provider from FATHOM_RHIZOMA_* env against a fake rhiz binary (no mocks; runs even without Rhizoma installed)", async () => {
+  // Windows gate: the fake `rhiz` fixture is a POSIX /bin/sh script and the
+  // adapter spawns it with shell:false, so win32 cannot execute it; the rest
+  // of the suite (lock/store and friends) is platform-neutral and keeps running.
+  it.skipIf(process.platform === "win32")("resolves the provider from FATHOM_RHIZOMA_* env against a fake rhiz binary (no mocks; runs even without Rhizoma installed)", async () => {
     // R2-e2e-env-seam-unproven: the ownership tests above stub the resolver,
     // and the gated e2e above is the only test that sets the env family for
     // real — but it needs the real `rhiz`. This test closes the gap WITHOUT
