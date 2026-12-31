@@ -357,6 +357,101 @@ test("styled mode accepts valid CSS color tokens in both model and SVG", () => {
   }
 });
 
+test("paint-token probe: in-range tokens pass through byte-identical (verbatim path), boundaries clamp, malformed tokens reject — in model and SVG", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+  const skeleton = layoutUiSkeleton(uiSceneFixture(), "skeleton");
+  const skHeader = skeleton.boxes.find((b) => b.box_id === "uib:header");
+  const defaults = [skHeader.fill, skHeader.stroke, skHeader.textColor];
+
+  const layoutWith = (token) => {
+    const fixture = uiSceneFixture();
+    fixture.visual_layer.ui_boxes["uib:header"] = { fill: token, stroke: token, textColor: token };
+    const model = layoutUiSkeleton(fixture, "styled");
+    return { header: model.boxes.find((b) => b.box_id === "uib:header"), svg: uiSkeletonToSvg(model) };
+  };
+
+  // Verbatim path: in-range tokens reach the model and the SVG byte-identical.
+  // Uppercase function names, decimals, hue units and modular hue are all
+  // preserved exactly as written (the README promises this pass-through).
+  const verbatimTokens = [
+    "RGB(255, 0, 0)", // uppercase function name at the 255 boundary
+    "rgb(0, 0, 0)", // lower boundary
+    "rgb(12.5, 200.25, 30)", // decimal components
+    "HSLA(120, 50%, 50%, 0.3)", // uppercase hsla with decimal alpha
+    "hsl(120deg, 100%, 50%)", // hue in deg
+    "hsl(2.0944rad, 50%, 50%)", // hue in rad
+    "hsl(133.3333grad, 50%, 50%)", // hue in grad
+    "hsl(0.3333turn, 50%, 50%)", // hue in turn
+    "hsl(400, 100%, 50%)", // modular hue beyond 360
+    "hsl(-120, 50%, 50%)", // modular negative hue
+  ];
+  for (const token of verbatimTokens) {
+    const { header, svg } = layoutWith(token);
+    assert.deepEqual(
+      [header.fill, header.stroke, header.textColor],
+      [token, token, token],
+      `in-range token ${JSON.stringify(token)} must pass through byte-identical in the model`,
+    );
+    assert.ok(
+      svg.includes(`fill="${token}" stroke="${token}"`),
+      `in-range token ${JSON.stringify(token)} must reach the SVG rect byte-identical`,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${token}">Top &lt;nav&gt;`),
+      `in-range token ${JSON.stringify(token)} must reach the SVG label text fill byte-identical`,
+    );
+  }
+
+  // Boundary clamps: one step outside the valid range clamps to the boundary
+  // and re-serialises in canonical comma form (CSS Color 4).
+  const boundaryClamps = [
+    ["rgb(256, 0, 0)", "rgb(255, 0, 0)"],
+    ["rgb(-0.5, 0, 0)", "rgb(0, 0, 0)"],
+    ["rgba(10, 20, 30, 1.001)", "rgba(10, 20, 30, 1)"],
+    ["hsl(120, 100.5%, 50%)", "hsl(120, 100%, 50%)"],
+  ];
+  for (const [token, expected] of boundaryClamps) {
+    const { header, svg } = layoutWith(token);
+    assert.deepEqual(
+      [header.fill, header.stroke, header.textColor],
+      [expected, expected, expected],
+      `boundary token ${JSON.stringify(token)} must clamp to ${JSON.stringify(expected)} in the model`,
+    );
+    assert.ok(
+      svg.includes(`fill="${expected}" stroke="${expected}"`),
+      `boundary token ${JSON.stringify(token)} must reach the SVG rect as ${JSON.stringify(expected)}`,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${expected}">Top &lt;nav&gt;`),
+      `boundary token ${JSON.stringify(token)} must reach the SVG label text fill as ${JSON.stringify(expected)}`,
+    );
+  }
+
+  // Malformed rejection: unusable tokens (including uppercase function names
+  // with bad args) fall back to the skeleton defaults everywhere.
+  const malformedTokens = [
+    "RGB(foo, 0, 0)",
+    "rgb(255, 0)",
+    "hsla(120, 50%, 50%, xyz)",
+  ];
+  for (const token of malformedTokens) {
+    const { header, svg } = layoutWith(token);
+    assert.deepEqual(
+      [header.fill, header.stroke, header.textColor],
+      defaults,
+      `malformed token ${JSON.stringify(token)} must fall back to skeleton defaults in the model`,
+    );
+    assert.ok(
+      svg.includes(`fill="${defaults[0]}" stroke="${defaults[1]}"`),
+      `malformed token ${JSON.stringify(token)} must fall back in the SVG rect`,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${defaults[2]}">Top &lt;nav&gt;`),
+      `malformed token ${JSON.stringify(token)} must fall back for label text`,
+    );
+  }
+});
+
 test("styled mode accepts out-of-range CSS numeric args and clamps them in model and SVG (CSS Color 4)", () => {
   const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
   // CSS Color 4 clamps out-of-range numeric args instead of rejecting them:
