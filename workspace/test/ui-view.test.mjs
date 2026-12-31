@@ -456,8 +456,9 @@ function makeFakeElement(id) {
     appendChild(child) { this.children.push(child); return child; },
     focus() {},
     // One stable fake context per element (app.js grabs it once at boot);
-    // its recorded operations are readable via ctx.__calls.
-    getContext() { if (!this.__ctx) this.__ctx = makeFakeCtx(); return this.__ctx; },
+    // its recorded operations are readable via the element's ctx recorder
+    // (this.__ctx.recorder).
+    getContext() { if (!this.__ctx) this.__ctx = makeFakeCtx(); return this.__ctx.ctx; },
     classList: { add() {}, remove() {} },
   };
 }
@@ -466,27 +467,66 @@ function makeFakeElement(id) {
  * Fake 2D context: every method is a no-op, style properties are stored —
  * and every operation is RECORDED (property sets + method calls with their
  * arguments) so tests can assert what was actually drawn (S4 R3-002: the
- * drawn output, not source substrings). The recording is reachable through
- * the `__calls` property.
+ * drawn output, not source substrings). Recording goes through an explicit
+ * named recorder (`record`/`reads`) returned alongside the context instead
+ * of a reserved key on the proxy target (S2: R2-fake-ctx-dual-role /
+ * R3-TEST-HARNESS), so the get/set traps stay symmetric — any property
+ * assignment is recorded and stored alike — and the drawn-output proof is
+ * auditable.
  */
 function makeFakeCtx() {
   const calls = [];
-  const target = { __calls: calls };
-  return new Proxy(target, {
+  const recorder = {
+    record(op) { calls.push(op); },
+    reads() { return calls; },
+  };
+  const target = {};
+  const ctx = new Proxy(target, {
     get(t, prop) {
-      if (prop === "__calls") return calls;
       if (!(prop in t)) {
-        t[prop] = function (...args) { calls.push({ op: "call", method: String(prop), args }); };
+        t[prop] = function (...args) { recorder.record({ op: "call", method: String(prop), args }); };
       }
       return t[prop];
     },
     set(t, prop, value) {
-      if (prop !== "__calls") calls.push({ op: "set", prop: String(prop), value });
+      recorder.record({ op: "set", prop: String(prop), value });
       t[prop] = value;
       return true;
     },
   });
+  return { ctx, recorder };
 }
+
+test("fake ctx recorder: explicit record/reads, symmetric get/set traps, no reserved key on the target", () => {
+  const { ctx, recorder } = makeFakeCtx();
+
+  // reads() starts empty and exposes the recorded operations.
+  assert.deepEqual(recorder.reads(), []);
+
+  // Property sets are recorded AND stored symmetrically: a later read of the
+  // same property returns the stored value.
+  ctx.fillStyle = "#123456";
+  assert.deepEqual(recorder.reads(), [{ op: "set", prop: "fillStyle", value: "#123456" }]);
+  assert.equal(ctx.fillStyle, "#123456");
+
+  // Method calls are recorded with their arguments (and stay no-ops).
+  ctx.fillRect(1, 2, 3, 4);
+  assert.deepEqual(recorder.reads()[1], { op: "call", method: "fillRect", args: [1, 2, 3, 4] });
+
+  // No reserved key: assigning the former dual-role name `__calls` is treated
+  // like any other property — recorded AND readable back. The old proxy was
+  // asymmetric here: the set wrote the target while reads kept returning the
+  // closure array, so target and reads diverged. Symmetry is the contract.
+  ctx.__calls = ["sentinel"];
+  const reads = recorder.reads();
+  assert.deepEqual(reads[2], { op: "set", prop: "__calls", value: ["sentinel"] });
+  assert.deepEqual(ctx.__calls, ["sentinel"]);
+
+  // The proxy target carries no seeded reserved key: own keys only appear
+  // when the code under test stores or lazily creates them.
+  const fresh = makeFakeCtx();
+  assert.deepEqual(Object.keys(fresh.ctx), []);
+});
 
 /**
  * Boot the real app.js over a fake DOM + fake bridge fetch serving `scene`.
@@ -604,8 +644,9 @@ test("app.js draws through the layoutUiSkeleton model: styled mode changes what 
   const { elements } = bootViewerApp(fixture);
   await settle();
 
-  const ctx = elements["stage"].getContext("2d");
-  const calls = ctx.__calls;
+  const stage = elements["stage"];
+  stage.getContext("2d"); // the stable fake context app.js draws through
+  const calls = stage.__ctx.recorder.reads();
   assert.ok(Array.isArray(calls) && calls.length > 0,
     "the stage canvas must record drawing calls");
 
