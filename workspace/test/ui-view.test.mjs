@@ -1,13 +1,16 @@
 /**
  * FATHOM workspace — UI skeleton view tests (odd/tasks/fathom-ui-skeleton-view.md T2, S3).
  *
- * node:test suite for the PURE view-state helper (workspace/ui-view.mjs)
- * extracted from the browser shell so the skeleton-only <-> styled toggle is
- * testable without a browser or DOM: default mode, toggle transition, no
- * scene mutation, styled scenes yielding skeleton geometry, element scenes
- * staying on the element canvas, the user-facing view controls helper — plus
- * the observable control wiring (the real app.js booted over a fake DOM, S3
- * R3-003: no more substring proofs of app.js), the global-only load contract
+ * node:test suite for the view-state helper (workspace/ui-view.mjs) extracted
+ * from the browser shell so the skeleton-only <-> styled toggle is testable
+ * without a browser or DOM: default mode, toggle transition, no scene
+ * mutation, styled scenes yielding skeleton geometry, element scenes staying
+ * on the element canvas, the user-facing view controls helper (including
+ * applyUiViewControls' loud TypeError guard and its button-mutation
+ * contract), plus the observable control wiring (the real app.js booted over
+ * a fake DOM, S3 R3-003: no more substring proofs of app.js), the drawn
+ * rendering path (S4 R3-002: recorded fake-DOM canvas operations prove the
+ * styled mode changes what is drawn), the global-only load contract
  * (S4 R3-004) and the static surface the viewer needs (`/ui-view.mjs` served
  * by the bridge, the classic-script load path, index.html wiring).
  *
@@ -367,6 +370,54 @@ test("applyUiViewControls applies the observable control state to a minimal elem
   assert.equal(JSON.stringify(fixture), snapshot);
 });
 
+test("applyUiViewControls fails loudly (TypeError) on a missing or setAttribute-less button, with no partial mutation", () => {
+  const UI = loadUiView();
+  const fixture = uiSceneFixture();
+
+  // A missing / non-object button fails with an explicit TypeError — the
+  // baseline's loud failure, never a silent no-op.
+  for (const bad of [null, undefined, 0, "button", true]) {
+    assert.throws(
+      () => UI.applyUiViewControls(bad, fixture, "skeleton", true),
+      TypeError,
+      "a " + String(bad) + " button must fail with TypeError",
+    );
+  }
+
+  // A button object WITHOUT setAttribute (or with a non-function one):
+  // TypeError BEFORE any mutation — disabled/textContent stay untouched
+  // (no partial state, no stale-but-returned controls).
+  const noSetAttr = { disabled: true, textContent: "stale" };
+  assert.throws(() => UI.applyUiViewControls(noSetAttr, fixture, "styled", true), TypeError);
+  assert.equal(noSetAttr.disabled, true, "no partial mutation: disabled untouched");
+  assert.equal(noSetAttr.textContent, "stale", "no partial mutation: textContent untouched");
+
+  const badSetAttr = { disabled: false, textContent: "stale", setAttribute: "nope" };
+  assert.throws(() => UI.applyUiViewControls(badSetAttr, fixture, "skeleton", true), TypeError);
+  assert.equal(badSetAttr.disabled, false, "no partial mutation: disabled untouched");
+  assert.equal(badSetAttr.textContent, "stale", "no partial mutation: textContent untouched");
+
+  // The valid path applies the state COMPLETELY (all-or-nothing): one call
+  // sets all three observable fields and returns the applied controls.
+  function minimalButton() {
+    const attrs = {};
+    return {
+      disabled: true,
+      textContent: "stale",
+      setAttribute(name, value) { attrs[name] = String(value); },
+      getAttribute(name) {
+        return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      },
+    };
+  }
+  const b = minimalButton();
+  const controls = UI.applyUiViewControls(b, fixture, "styled", true);
+  assert.equal(b.disabled, false);
+  assert.equal(b.textContent, "Vista UI: Estilo");
+  assert.equal(b.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(controls, UI.uiViewControls(fixture, "styled"));
+});
+
 // --- S3 (R3-003): the observable wiring, proved with a fake DOM ---------------
 //
 // The real app.js is booted in a vm sandbox over a minimal fake DOM and a
@@ -404,20 +455,36 @@ function makeFakeElement(id) {
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     appendChild(child) { this.children.push(child); return child; },
     focus() {},
-    getContext() { return makeFakeCtx(); },
+    // One stable fake context per element (app.js grabs it once at boot);
+    // its recorded operations are readable via ctx.__calls.
+    getContext() { if (!this.__ctx) this.__ctx = makeFakeCtx(); return this.__ctx; },
     classList: { add() {}, remove() {} },
   };
 }
 
-/** Fake 2D context: every method is a no-op, style properties are stored. */
+/**
+ * Fake 2D context: every method is a no-op, style properties are stored —
+ * and every operation is RECORDED (property sets + method calls with their
+ * arguments) so tests can assert what was actually drawn (S4 R3-002: the
+ * drawn output, not source substrings). The recording is reachable through
+ * the `__calls` property.
+ */
 function makeFakeCtx() {
-  const target = {};
+  const calls = [];
+  const target = { __calls: calls };
   return new Proxy(target, {
     get(t, prop) {
-      if (!(prop in t)) t[prop] = function () {};
+      if (prop === "__calls") return calls;
+      if (!(prop in t)) {
+        t[prop] = function (...args) { calls.push({ op: "call", method: String(prop), args }); };
+      }
       return t[prop];
     },
-    set(t, prop, value) { t[prop] = value; return true; },
+    set(t, prop, value) {
+      if (prop !== "__calls") calls.push({ op: "set", prop: String(prop), value });
+      t[prop] = value;
+      return true;
+    },
   });
 }
 
@@ -513,6 +580,79 @@ test("app.js wires the view toggle observably: enabled + Esqueleto/Estilo label 
   // View-only: neither the stored scene nor the served scene JSON is written.
   assert.equal(JSON.stringify(fixture), snapshot);
   assert.equal(JSON.stringify(servedSceneRef()), snapshot);
+});
+
+// --- S4 (R3-002): the rendering path — styled mode changes what is DRAWN ------
+//
+// The fake-DOM boot harness records every canvas 2D operation (property sets
+// + method calls). These assertions prove the styled mode actually changes
+// the drawn output and that the painted visuals come from the pure
+// layoutUiSkeleton model of each mode — closing the rendering-path proof
+// without substring assertions over app.js source text.
+
+function drawnFills(calls) {
+  return calls.filter((c) => c.op === "set" && c.prop === "fillStyle").map((c) => c.value);
+}
+
+function drawnTexts(calls) {
+  return calls.filter((c) => c.op === "call" && c.method === "fillText").map((c) => c.args[0]);
+}
+
+test("app.js draws through the layoutUiSkeleton model: styled mode changes what is drawn vs skeleton (recorded fake-DOM ctx)", async () => {
+  const UI = loadUiView();
+  const fixture = uiSceneFixture();
+  const { elements } = bootViewerApp(fixture);
+  await settle();
+
+  const ctx = elements["stage"].getContext("2d");
+  const calls = ctx.__calls;
+  assert.ok(Array.isArray(calls) && calls.length > 0,
+    "the stage canvas must record drawing calls");
+
+  // Boot draw (skeleton mode): everything recorded up to here.
+  const skeletonCalls = calls.slice();
+  const skeletonFills = drawnFills(skeletonCalls);
+  const skeletonTexts = drawnTexts(skeletonCalls);
+
+  // Toggle to styled: capture the new draw segment produced by the click.
+  const btn = elements["btn-ui-mode"];
+  const before = calls.length;
+  btn.listeners.click[0]();
+  const styledCalls = calls.slice(before);
+  const styledFills = drawnFills(styledCalls);
+  const styledTexts = drawnTexts(styledCalls);
+
+  // The drawn output actually changes between the two modes.
+  assert.notDeepEqual(skeletonCalls, styledCalls,
+    "styled mode must change what is drawn, not only the control state");
+
+  // The painted visuals come from the pure layoutUiSkeleton model of each
+  // mode: every box fill of the model appears as a recorded fillStyle.
+  const skeletonModel = UI.uiSkeletonView(fixture, "skeleton", layoutUiSkeleton).model;
+  const styledModel = UI.uiSkeletonView(fixture, "styled", layoutUiSkeleton).model;
+  assert.ok(skeletonModel.boxes.length > 0 && styledModel.boxes.length > 0);
+  for (const box of skeletonModel.boxes) {
+    assert.ok(skeletonFills.includes(box.fill),
+      "skeleton draw must paint the skeleton model's box fill " + box.fill);
+  }
+  for (const box of styledModel.boxes) {
+    assert.ok(styledFills.includes(box.fill),
+      "styled draw must paint the styled model's box fill " + box.fill);
+  }
+
+  // The styled header override (#ABCDEF) is painted ONLY in styled mode;
+  // the skeleton wireframe default (#0D1B2E) is painted in skeleton mode
+  // (boxes without a stored ui_boxes entry keep the wireframe default in
+  // styled mode too — the model-driven assertions above cover that).
+  assert.ok(styledFills.includes("#ABCDEF"), "styled draw must paint the ui_boxes override");
+  assert.ok(!skeletonFills.includes("#ABCDEF"), "skeleton draw must ignore the ui_boxes override");
+  assert.ok(skeletonFills.includes("#0D1B2E"), "skeleton draw must paint the wireframe default");
+
+  // The drawn legend announces the active mode (view state in the output).
+  assert.ok(skeletonTexts.includes("FATHOM · UI skeleton — esqueleto"),
+    "the skeleton draw must announce the skeleton mode");
+  assert.ok(styledTexts.includes("FATHOM · UI skeleton — estilo"),
+    "the styled draw must announce the styled mode");
 });
 
 test("app.js keeps the view toggle disabled for scenes without ui_surfaces (click is a no-op)", async () => {
