@@ -36,11 +36,17 @@ there).
     overrides with `w,h > 0` plus `fill`/`stroke`/`textColor` validated as
     real CSS colors: hex `#rgb`/`#rrggbb`/`#rrggbbaa`, `rgb()`/`rgba()` and
     `hsl()`/`hsla()` with syntactically valid numeric args, or a standard CSS
-    named color (case-insensitive, CSS Color 4 table + `transparent`); missing
-    or non-conforming values (`none`, misspelled hex/names, empty/overlong or
-    arbitrary strings) fall back to skeleton geometry/defaults in both the
-    model and the SVG without throwing). The scene and its stored style map
-    are never mutated by either mode; unknown modes fall back to skeleton-only.
+    named color (case-insensitive, CSS Color 4 table + `transparent`). Per
+    CSS Color 4, out-of-range numeric args are CLAMPED, not rejected: rgb
+    components 0–255 (or 0–100%), saturation/lightness 0–100%, alpha 0–1 (or
+    0–100%); the hue is modular, so any finite angle is valid. The clamped
+    color lands in the model and the SVG (e.g. `rgb(300, 0, 0)` →
+    `rgb(255, 0, 0)`); in-range tokens pass through byte-identical. Malformed
+    tokens (`none`, misspelled hex/names, non-numeric or wrongly-counted
+    args, empty/overlong or arbitrary strings) fall back to skeleton
+    geometry/defaults in both the model and the SVG without throwing). The
+    scene and its stored style map are never mutated by either mode; unknown
+    modes fall back to skeleton-only.
   - `uiSkeletonToSvg(model) -> string` — PURE serialisation of a UI skeleton
     model (both modes) to a deterministic standalone SVG: surfaces emitted as
     `<g class="ui-surface">` groups with their box `<g class="ui-box">`
@@ -182,12 +188,18 @@ alters `layoutScene`/`drawScene`/`modelToSvg` for element scenes:
   fields it knows (`x`, `y`, `w`, `h` finite numeric; `w`/`h` > 0; `fill`,
   `stroke`, `textColor` real CSS color tokens ≤ 64 chars — hex
   `#rgb`/`#rrggbb`/`#rrggbbaa`, `rgb()`/`rgba()`, `hsl()`/`hsla()` with valid
-  numeric args, or a standard CSS named color). Missing or invalid values
-  (`none`, `#zzz`, misspelled names, empty/overlong, arbitrary strings) fall
-  back to skeleton geometry/defaults in the model and the SVG and never
-  throw; an invalid `textColor` falls back to the default text color, never
-  leaving text invisible. The stored style map is never modified (toggling
-  view mode never writes the scene).
+  numeric args, or a standard CSS named color). Per CSS Color 4, out-of-range
+  numeric args are CLAMPED, not rejected (rgb components 0–255 or 0–100%,
+  saturation/lightness 0–100%, alpha 0–1 or 0–100%; the hue is modular, so
+  any finite angle is valid): the clamped color lands in the model and the
+  SVG (`rgb(300, 0, 0)` → `rgb(255, 0, 0)`, `hsl(120, 150%, 50%)` →
+  `hsl(120, 100%, 50%)`), while in-range tokens pass through byte-identical.
+  Malformed values (`none`, `#zzz`, misspelled names, non-numeric or
+  wrongly-counted args, empty/overlong, arbitrary strings) fall back to
+  skeleton geometry/defaults in the model and the SVG and never throw; an
+  invalid `textColor` falls back to the default text color, never leaving
+  text invisible. The stored style map is never modified (toggling view mode
+  never writes the scene).
 - Malformed inputs (non-array `ui_surfaces`, junk box entries, multiple roots,
   unknown parents, cycles) are handled defensively and deterministically; a
   scene without surfaces produces an empty model (`boxes: []`, `surfaces: []`).

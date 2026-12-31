@@ -357,6 +357,53 @@ test("styled mode accepts valid CSS color tokens in both model and SVG", () => {
   }
 });
 
+test("styled mode accepts out-of-range CSS numeric args and clamps them in model and SVG (CSS Color 4)", () => {
+  const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
+  // CSS Color 4 clamps out-of-range numeric args instead of rejecting them:
+  // rgb components 0-255 (or 0-100%), saturation/lightness 0-100%, alpha
+  // 0-1 (or 0-100%); the hue is modular, so any finite angle stays valid.
+  const clampCases = [
+    ["rgb(300, 0, 0)", "rgb(255, 0, 0)"],
+    ["rgb(-20, 0, 0)", "rgb(0, 0, 0)"],
+    ["rgb(150%, 0%, 0%)", "rgb(100%, 0%, 0%)"],
+    ["rgb(-5%, 0, 0)", "rgb(0%, 0, 0)"],
+    ["rgba(10, 20, 30, 2)", "rgba(10, 20, 30, 1)"],
+    ["rgba(10, 20, 30, -0.5)", "rgba(10, 20, 30, 0)"],
+    ["rgba(10, 20, 30, 150%)", "rgba(10, 20, 30, 100%)"],
+    ["hsl(120, 150%, 50%)", "hsl(120, 100%, 50%)"],
+    ["hsl(120, -10%, 50%)", "hsl(120, 0%, 50%)"],
+    ["hsl(120, 50%, 200%)", "hsl(120, 50%, 100%)"],
+    ["hsla(120, 50%, 50%, 1.5)", "hsla(120, 50%, 50%, 1)"],
+    ["hsl(400, 100%, 50%)", "hsl(400, 100%, 50%)"], // modular hue: valid, kept as written
+    // mixed space syntax: only the clamped components are rewritten
+    ["rgb(300 12.5 0 / 200%)", "rgb(255, 12.5, 0, 100%)"],
+  ];
+  for (const [token, expected] of clampCases) {
+    const fixture = uiSceneFixture();
+    fixture.visual_layer.ui_boxes["uib:header"] = {
+      fill: token,
+      stroke: token,
+      textColor: token,
+    };
+    const model = layoutUiSkeleton(fixture, "styled");
+    const header = model.boxes.find((b) => b.box_id === "uib:header");
+    assert.deepEqual(
+      [header.fill, header.stroke, header.textColor],
+      [expected, expected, expected],
+      `out-of-range token ${JSON.stringify(token)} must clamp to ${JSON.stringify(expected)} in the model`,
+    );
+    const svg = uiSkeletonToSvg(model);
+    assert.ok(
+      svg.includes(`fill="${expected}" stroke="${expected}"`),
+      `clamped token ${JSON.stringify(token)} must reach the SVG rect as ${JSON.stringify(expected)}`,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${expected}">Top &lt;nav&gt;`),
+      `clamped token ${JSON.stringify(token)} must reach the SVG label text fill`,
+    );
+  }
+});
+
 test("styled mode rejects malformed paint tokens and falls back to skeleton defaults in model and SVG", () => {
   const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
   const skeleton = layoutUiSkeleton(uiSceneFixture(), "skeleton");
@@ -376,8 +423,9 @@ test("styled mode rejects malformed paint tokens and falls back to skeleton defa
     "#".repeat(65),
     "rgb(foo, bar, baz)",
     "rgb(10, 20)",
-    "rgb(999, 0, 0)",
+    "rgb(10, 20, 30, 40, 50)",
     "hsl(120, 50, 50%)",
+    "hsla(120, 50%, 50%, abc)",
     "url(#x)",
     "javascript:alert(1)",
   ];

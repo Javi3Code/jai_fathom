@@ -674,33 +674,29 @@ function parseCssNumber(token) {
   return Number.isFinite(number) ? number : null;
 }
 
-function isRgbComponent(token) {
-  if (token.endsWith("%")) {
-    const number = parseCssNumber(token.slice(0, -1));
-    return number !== null && number >= 0 && number <= 100;
-  }
-  const number = parseCssNumber(token);
-  return number !== null && number >= 0 && number <= 255;
+/**
+ * Parse one CSS numeric component and clamp it into its valid range — CSS
+ * Color 4 clamps out-of-range values, it never rejects them. Percent-form
+ * tokens clamp against 100; plain tokens against `max` (255 for rgb,
+ * 1 for alpha). Returns null when the token is not a finite number, or
+ * lacks the `%` suffix when `requirePercent` (saturation/lightness).
+ * In-range tokens are kept verbatim; clamped ones re-serialise as the
+ * clamped number with its original `%` form.
+ */
+function clampCssComponent(token, max, requirePercent) {
+  const isPercent = token.endsWith("%");
+  if (requirePercent && !isPercent) return null;
+  const number = parseCssNumber(isPercent ? token.slice(0, -1) : token);
+  if (number === null) return null;
+  const clamped = clamp(number, 0, isPercent ? 100 : max);
+  const text = clamped === number ? token : `${clamped}${isPercent ? "%" : ""}`;
+  return { text, changed: clamped !== number };
 }
 
-function isAlphaComponent(token) {
-  if (token.endsWith("%")) {
-    const number = parseCssNumber(token.slice(0, -1));
-    return number !== null && number >= 0 && number <= 100;
-  }
-  const number = parseCssNumber(token);
-  return number !== null && number >= 0 && number <= 1;
-}
-
-function isHueComponent(token) {
+/** Hue is an angle and modular (360°): any finite angle is valid, kept as written. */
+function hueTokenOrNull(token) {
   const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:deg|rad|grad|turn)?$/i.exec(token);
-  return match !== null && Number.isFinite(Number(match[1]));
-}
-
-function isPercentComponent(token) {
-  if (!token.endsWith("%")) return false;
-  const number = parseCssNumber(token.slice(0, -1));
-  return number !== null && number >= 0 && number <= 100;
+  return match !== null && Number.isFinite(Number(match[1])) ? token : null;
 }
 
 /** Split CSS function arguments into 3 color components + optional alpha. */
@@ -724,33 +720,77 @@ function splitColorArgs(args) {
   return { components, alpha };
 }
 
-function isValidRgbArgs(args) {
+/**
+ * Normalise the numeric arguments of an `rgb()`/`rgba()`/`hsl()`/`hsla()`
+ * token per CSS Color 4: out-of-range components are CLAMPED (rgb 0–255 or
+ * 0–100%, saturation/lightness 0–100%, alpha 0–1 or 0–100%); the hue is
+ * modular, so any finite angle stays valid. Returns null for malformed
+ * arguments (non-numeric, wrong count, missing `%` on saturation/lightness).
+ * When nothing needs clamping the verbatim token is returned unchanged
+ * (space syntax, case and decimals preserved); otherwise the components are
+ * re-serialised in canonical comma form under the original function name.
+ *
+ * @param {string} name  the matched function name (rgb|rgba|hsl|hsla)
+ * @param {string} args  the raw argument text inside the parentheses
+ * @param {string} verbatim  the trimmed full token, returned when nothing clamps
+ * @returns {string|null}
+ */
+function normalizeColorFunction(name, args, verbatim) {
   const parsed = splitColorArgs(args);
-  if (!parsed || !parsed.components.every(isRgbComponent)) return false;
-  return parsed.alpha === null || isAlphaComponent(parsed.alpha);
+  if (!parsed) return null;
+  const isRgb = name.toLowerCase() === "rgb" || name.toLowerCase() === "rgba";
+  /** @type {Array<{text: string, changed: boolean}>} */
+  const components = [];
+  if (isRgb) {
+    for (const component of parsed.components) {
+      const clamped = clampCssComponent(component, 255, false);
+      if (!clamped) return null;
+      components.push(clamped);
+    }
+  } else {
+    const hue = hueTokenOrNull(parsed.components[0]);
+    if (hue === null) return null;
+    components.push({ text: hue, changed: false });
+    for (const component of parsed.components.slice(1)) {
+      const clamped = clampCssComponent(component, 100, true);
+      if (!clamped) return null;
+      components.push(clamped);
+    }
+  }
+  /** @type {{text: string, changed: boolean}|null} */
+  let alpha = null;
+  if (parsed.alpha !== null) {
+    alpha = clampCssComponent(parsed.alpha, 1, false);
+    if (!alpha) return null;
+  }
+  const changed =
+    components.some((component) => component.changed) ||
+    (alpha !== null && alpha.changed);
+  if (!changed) return verbatim;
+  const parts = components.map((component) => component.text);
+  if (alpha !== null) parts.push(alpha.text);
+  return `${name}(${parts.join(", ")})`;
 }
 
-function isValidHslArgs(args) {
-  const parsed = splitColorArgs(args);
-  if (!parsed) return false;
-  if (!isHueComponent(parsed.components[0])) return false;
-  if (!isPercentComponent(parsed.components[1]) || !isPercentComponent(parsed.components[2])) return false;
-  return parsed.alpha === null || isAlphaComponent(parsed.alpha);
-}
-
-/** Real CSS color grammar accepted as renderer paint values (≤ 64 chars). */
-function isUsableColor(value) {
-  if (typeof value !== "string") return false;
+/**
+ * Real CSS color grammar accepted as renderer paint values (≤ 64 chars),
+ * normalised per CSS Color 4: out-of-range numeric args of `rgb()`/`rgba()`/
+ * `hsl()`/`hsla()` are clamped (never rejected); malformed tokens (non-
+ * numeric args, wrong argument count, misspelled names/hex, empty/overlong
+ * strings) return null so the caller falls back to the skeleton defaults.
+ *
+ * @param {unknown} value
+ * @returns {string|null} the normalised token, or null when unusable
+ */
+function normalizeColor(value) {
+  if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > 64) return false;
-  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return true;
-  if (CSS_NAMED_COLORS.has(trimmed.toLowerCase())) return true;
+  if (trimmed.length === 0 || trimmed.length > 64) return null;
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return trimmed;
+  if (CSS_NAMED_COLORS.has(trimmed.toLowerCase())) return trimmed;
   const fn = /^(rgb|rgba|hsl|hsla)\(([^()]*)\)$/i.exec(trimmed);
-  if (!fn) return false;
-  const name = fn[1].toLowerCase();
-  return name === "rgb" || name === "rgba"
-    ? isValidRgbArgs(fn[2])
-    : isValidHslArgs(fn[2]);
+  if (!fn) return null;
+  return normalizeColorFunction(fn[1], fn[2], trimmed);
 }
 
 /** Deterministic grid split of a rect into `count` cells (deterministic order). */
@@ -814,9 +854,9 @@ function resolveBoxGeometry(base, style) {
 /** Apply validated styled visual props on top of the wireframe defaults. */
 function resolveBoxVisuals(style) {
   return {
-    fill: style && isUsableColor(style.fill) ? style.fill.trim() : UI_DEFAULTS.fill,
-    stroke: style && isUsableColor(style.stroke) ? style.stroke.trim() : UI_DEFAULTS.stroke,
-    textColor: style && isUsableColor(style.textColor) ? style.textColor.trim() : UI_DEFAULTS.textColor,
+    fill: (style && normalizeColor(style.fill)) || UI_DEFAULTS.fill,
+    stroke: (style && normalizeColor(style.stroke)) || UI_DEFAULTS.stroke,
+    textColor: (style && normalizeColor(style.textColor)) || UI_DEFAULTS.textColor,
   };
 }
 
@@ -848,9 +888,14 @@ function collectReachable(rootIds, childrenByParent) {
  *     optional finite numeric `x,y,w,h` overrides (w,h must be > 0) and
  *     visual props (`fill`, `stroke`, `textColor`) validated against real
  *     CSS color grammar (hex `#rgb`/`#rrggbb`/`#rrggbbaa`, `rgb()`/`rgba()`,
- *     `hsl()`/`hsla()`, standard CSS named colors); missing or non-conforming
- *     values fall back to the skeleton geometry/defaults in both model and
- *     SVG, never throw.
+ *     `hsl()`/`hsla()`, standard CSS named colors). Per CSS Color 4,
+ *     out-of-range numeric args are CLAMPED, not rejected (rgb components
+ *     0–255 or 0–100%, saturation/lightness 0–100%, alpha 0–1 or 0–100%;
+ *     the hue is modular, so any finite angle is valid) and the clamped
+ *     color lands in the model and the SVG; malformed tokens (`none`,
+ *     misspelled hex/names, non-numeric or wrongly-counted args, >64 chars)
+ *     fall back to the skeleton geometry/defaults in both model and SVG,
+ *     never throw.
  *
  * Deterministic tree layout: surfaces are sorted by id/title, each surface's
  * root box spans the surface slot, and children are laid out as sorted
@@ -1059,9 +1104,9 @@ function uiSkeletonToSvg(model) {
       const y = isFiniteNumber(box.y) ? box.y : 0;
       const w = isFiniteNumber(box.w) ? Math.max(0, box.w) : 0;
       const h = isFiniteNumber(box.h) ? Math.max(0, box.h) : 0;
-      const fill = isUsableColor(box.fill) ? box.fill.trim() : UI_DEFAULTS.fill;
-      const stroke = isUsableColor(box.stroke) ? box.stroke.trim() : UI_DEFAULTS.stroke;
-      const textColor = isUsableColor(box.textColor) ? box.textColor.trim() : UI_DEFAULTS.textColor;
+      const fill = normalizeColor(box.fill) || UI_DEFAULTS.fill;
+      const stroke = normalizeColor(box.stroke) || UI_DEFAULTS.stroke;
+      const textColor = normalizeColor(box.textColor) || UI_DEFAULTS.textColor;
       L.push(
         `<g class="${cls}" data-box-id="${escapeXml(boxId)}" data-surface-id="${escapeXml(surfaceId)}" data-parent="${escapeXml(parent)}" data-role="${escapeXml(role)}" data-styled="${box.styled === true ? "true" : "false"}">`,
       );
