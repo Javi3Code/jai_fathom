@@ -128,13 +128,62 @@ change.
   the file in a fresh sandbox (no `module`/`exports` in scope) attaches the
   global with the full pure API.
 
+### Command palette + two-keystroke model (ADR 0015)
+
+The viewer's keyboard-first interaction contract
+(`docs/ai/adr/0015-command-palette-and-two-keystroke-model.md`, S5):
+
+- **⌘K palette = the front door.** The `fg-palette` component (`ui/components.js`)
+  is the single keyboard door; its command list comes from the pure
+  `commandCatalog(context)` in `ui-view.mjs`, refreshed on every state change.
+  The catalog is ordered **primary → secondary → view**: the primary action
+  leads (the front door), the secondary group is the ⌘K secondary-actions
+  panel, then the read-only view commands. `enabled` tracks the context
+  (scene/selection/pending-candidate/inline-draft); the runners guard the
+  disabled ones with a guiding status.
+- **Two-keystroke model** (`resolveEnterAction`): on the canvas, **Enter =
+  the primary action on the selected element** — launching a harness session
+  (a client-side draft in the *Sesiones de harness* panel; view-only, never a
+  scene/store write). Enter on an *unselected* focused node still selects it,
+  and shift+Enter keeps the additive toggle (the previous behavior); Escape /
+  Clear still clear the selection. **⌘K = the secondary-actions panel.**
+  Behavior note: Enter on an already-selected node used to be a no-op
+  (`selectNode` is idempotent); it now launches the primary action.
+- **Searchable `?` cheatsheet** (`cheatsheetEntries` + `searchCheatsheet`):
+  `?` opens the cheatsheet, the search input filters the listing
+  (case-insensitive substring over keys + label + group; empty/invalid
+  queries are total), Escape / ✕ close it.
+- **Inline→session promotion** (`createSessionDraft` / `promoteSessionDraft`):
+  a submitted prompt lands as an **inline draft** (the chip above the prompt
+  bar); **P** (or the palette's *promote* command) promotes it to the harness
+  session panel. The session drafts are immutable pure state — deterministic
+  `sdraft:N` ids, new arrays on every transition.
+- **Design gates**: contrast — existing `--fg-*` tokens only (no new colors);
+  visible focus — the shell's `:focus-visible` accent ring;
+  focus restored on close — the cheatsheet records its opener and restores
+  focus on Escape/✕ (the palette component does the same for ⌘K);
+  `prefers-reduced-motion` — the cheatsheet appearance animation lives inside
+  `@media (prefers-reduced-motion: no-preference)` and simply appears under
+  `reduce`.
+
+The pure ADR 0015 state lives in `workspace/ui-view.mjs` alongside the view
+helpers: `resolveEnterAction(ctx)`, `commandCatalog(ctx)`,
+`cheatsheetEntries()`, `searchCheatsheet(query)`,
+`createSessionDraft(drafts, entry, state)`, `promoteSessionDraft(drafts, id)`
+plus the `ENTER_ACTION_*` / `GROUP_*` / `SESSION_STATE_*` constants. All DOM-free
+and total, so the whole contract is testable in Node; the observable wiring is
+pinned in `workspace/test/ui-view.test.mjs` by booting the real `app.js` over
+a fake DOM (palette front door, Enter two-keystroke, `?` cheatsheet with focus
+restored, inline→session promotion).
+
 ## Tests
 
 ```sh
 # from the repo root (bridge endpoint tests, node:test under tsx)
 core/node_modules/.bin/tsx --test workspace/test/server.test.mjs
 
-# UI skeleton view + toggle tests (pure helper + static surface)
+# UI skeleton view + toggle + ADR 0015 interaction contract tests
+# (pure helper + fake-DOM boot + static surface)
 core/node_modules/.bin/tsx --test workspace/test/ui-view.test.mjs
 ```
 
