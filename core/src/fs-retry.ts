@@ -63,13 +63,26 @@ export function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * The explicit outcome of a bounded retry loop (R1-fs-retry-null-sentinel):
+ * `{ ok: true }` on success, or `{ ok: false, error }` carrying the LAST
+ * error when the operation ultimately failed (budget exhausted or a
+ * non-retryable error). The success sentinel is the object shape itself,
+ * NEVER `null`: an operation that throws exactly `null` must not be
+ * reported as success (the data-integrity trap the `null` sentinel had —
+ * a caller's `if (error !== null) throw error` would silently treat a
+ * failed atomic rename as a successful write).
+ */
+export type RetryOutcome = { ok: true } | { ok: false; error: unknown };
+
+/**
  * The ONE bounded retry loop (sync): run `operation` until it succeeds,
  * `retryOn(error)` rejects the error, or the attempt budget
- * (TRANSIENT_FS_RETRY_ATTEMPTS) is exhausted. Returns null on success, or
- * the LAST error when the operation ultimately failed (budget exhausted or
- * a non-retryable error): callers treat a non-null result as "the operation
- * failed" and NEVER surface the raw fs error implicitly. The first-attempt
- * success path performs no sleep, so POSIX behavior is unchanged.
+ * (TRANSIENT_FS_RETRY_ATTEMPTS) is exhausted. Returns `{ ok: true }` on
+ * success, or `{ ok: false, error }` with the LAST error when the operation
+ * ultimately failed (budget exhausted or a non-retryable error): callers
+ * treat a failed outcome as "the operation failed" and NEVER surface the
+ * raw fs error implicitly. The first-attempt success path performs no
+ * sleep, so POSIX behavior is unchanged.
  *
  * `retryOn` carries the caller's policy: the transient-only wrappers below
  * pass isTransientFsError; the lock release path passes its own predicate
@@ -78,12 +91,12 @@ export function sleep(ms: number): Promise<void> {
 export function retryBoundedSync(
   operation: () => void,
   retryOn: (error: unknown) => boolean,
-): unknown {
+): RetryOutcome {
   let lastError: unknown = null;
   for (let attempt = 0; ; attempt++) {
     try {
       operation();
-      return null;
+      return { ok: true };
     } catch (error) {
       lastError = error;
       if (!retryOn(error) || attempt >= TRANSIENT_FS_RETRY_ATTEMPTS) {
@@ -92,19 +105,19 @@ export function retryBoundedSync(
       sleepSync(TRANSIENT_FS_RETRY_DELAY_MS);
     }
   }
-  return lastError;
+  return { ok: false, error: lastError };
 }
 
 /** Async mirror of retryBoundedSync (same bounded retry, awaitable op). */
 export async function retryBounded(
   operation: () => Promise<void>,
   retryOn: (error: unknown) => boolean,
-): Promise<unknown> {
+): Promise<RetryOutcome> {
   let lastError: unknown = null;
   for (let attempt = 0; ; attempt++) {
     try {
       await operation();
-      return null;
+      return { ok: true };
     } catch (error) {
       lastError = error;
       if (!retryOn(error) || attempt >= TRANSIENT_FS_RETRY_ATTEMPTS) {
@@ -113,20 +126,20 @@ export async function retryBounded(
       await sleep(TRANSIENT_FS_RETRY_DELAY_MS);
     }
   }
-  return lastError;
+  return { ok: false, error: lastError };
 }
 
 /**
  * Transient-only convenience wrapper (the common policy): retry ONLY on the
- * transient EPERM/EBUSY/EACCES. Returns null on success, or the LAST error
- * when the operation ultimately failed (transient retries exhausted, or a
- * non-transient error).
+ * transient EPERM/EBUSY/EACCES. Returns `{ ok: true }` on success, or
+ * `{ ok: false, error }` with the LAST error when the operation ultimately
+ * failed (transient retries exhausted, or a non-transient error).
  */
-export function retryTransientSync(operation: () => void): unknown {
+export function retryTransientSync(operation: () => void): RetryOutcome {
   return retryBoundedSync(operation, isTransientFsError);
 }
 
 /** Async mirror of retryTransientSync (same bounded retry, awaitable op). */
-export async function retryTransient(operation: () => Promise<void>): Promise<unknown> {
+export async function retryTransient(operation: () => Promise<void>): Promise<RetryOutcome> {
   return retryBounded(operation, isTransientFsError);
 }

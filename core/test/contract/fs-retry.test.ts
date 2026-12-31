@@ -9,10 +9,13 @@
  * (a) the transient code set — EPERM/EBUSY/EACCES are transient; ENOENT and
  *     every other code (and non-Error throws) are NOT (a vanished path is a
  *     real state, never a retryable condition);
- * (b) retryTransientSync/retryTransient — success returns null; a transient
- *     failure is retried up to TRANSIENT_FS_RETRY_ATTEMPTS times and a
- *     persistent one returns the LAST error; a non-transient error ends the
- *     loop immediately with that error (no retry, no sleep);
+ * (b) retryTransientSync/retryTransient — success returns `{ ok: true }`;
+ *     a transient failure is retried up to TRANSIENT_FS_RETRY_ATTEMPTS times
+ *     and a persistent one returns `{ ok: false, error }` with the LAST
+ *     error; a non-transient error ends the loop immediately with that error
+ *     (no retry, no sleep); the explicit outcome shape (R1-fs-retry-null-
+ *     sentinel) means an operation that throws exactly `null` is NEVER
+ *     reported as success;
  * (c) retryBoundedSync/retryBounded — the generic loop honors a custom
  *     retryOn predicate (the lock release path retries every non-ENOENT
  *     failure, which is a different policy than the transient-only set);
@@ -65,22 +68,22 @@ describe("isTransientFsError (R2-003: one transient code set)", () => {
 });
 
 describe("retryTransientSync (bounded, transient-only)", () => {
-  it("returns null on first-attempt success without retrying", () => {
+  it("returns the ok outcome on first-attempt success without retrying", () => {
     let calls = 0;
     const result = retryTransientSync(() => {
       calls += 1;
     });
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: true });
     expect(calls).toBe(1);
   });
 
-  it("retries a transient failure and returns null on later success", () => {
+  it("retries a transient failure and returns the ok outcome on later success", () => {
     let calls = 0;
     const result = retryTransientSync(() => {
       calls += 1;
       if (calls < 2) throw fsError("EPERM");
     });
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: true });
     expect(calls).toBe(2);
   });
 
@@ -91,7 +94,7 @@ describe("retryTransientSync (bounded, transient-only)", () => {
       calls += 1;
       throw error;
     });
-    expect(result).toBe(error);
+    expect(result).toEqual({ ok: false, error });
     expect(calls).toBe(1);
   });
 
@@ -106,27 +109,27 @@ describe("retryTransientSync (bounded, transient-only)", () => {
     });
     // One initial attempt plus TRANSIENT_FS_RETRY_ATTEMPTS retries.
     expect(calls).toBe(TRANSIENT_FS_RETRY_ATTEMPTS + 1);
-    expect(result).toBe(errors[errors.length - 1]);
+    expect(result).toEqual({ ok: false, error: errors[errors.length - 1] });
   });
 });
 
 describe("retryTransient (async mirror)", () => {
-  it("returns null on first-attempt success without retrying", async () => {
+  it("returns the ok outcome on first-attempt success without retrying", async () => {
     let calls = 0;
     const result = await retryTransient(async () => {
       calls += 1;
     });
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: true });
     expect(calls).toBe(1);
   });
 
-  it("retries a transient failure and returns null on later success", async () => {
+  it("retries a transient failure and returns the ok outcome on later success", async () => {
     let calls = 0;
     const result = await retryTransient(async () => {
       calls += 1;
       if (calls < 2) throw fsError("EACCES");
     });
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: true });
     expect(calls).toBe(2);
   });
 
@@ -137,7 +140,7 @@ describe("retryTransient (async mirror)", () => {
       calls += 1;
       throw error;
     });
-    expect(result).toBe(error);
+    expect(result).toEqual({ ok: false, error });
     expect(calls).toBe(1);
   });
 
@@ -151,7 +154,7 @@ describe("retryTransient (async mirror)", () => {
       throw error;
     });
     expect(calls).toBe(TRANSIENT_FS_RETRY_ATTEMPTS + 1);
-    expect(result).toBe(errors[errors.length - 1]);
+    expect(result).toEqual({ ok: false, error: errors[errors.length - 1] });
   });
 });
 
@@ -166,7 +169,8 @@ describe("retryBoundedSync/retryBounded (custom retryOn predicate)", () => {
       () => true,
     );
     expect(calls).toBe(TRANSIENT_FS_RETRY_ATTEMPTS + 1);
-    expect(result).toBeInstanceOf(Error);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBeInstanceOf(Error);
   });
 
   it("stops on the first error the predicate rejects and returns it", () => {
@@ -179,13 +183,13 @@ describe("retryBoundedSync/retryBounded (custom retryOn predicate)", () => {
       },
       (error) => error !== stop,
     );
-    expect(result).toBe(stop);
+    expect(result).toEqual({ ok: false, error: stop });
     expect(calls).toBe(1);
   });
 
-  it("returns null on success", () => {
+  it("returns the ok outcome on success", () => {
     const result = retryBoundedSync(() => {}, () => true);
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: true });
   });
 
   it("async mirror honors the predicate the same way", async () => {
@@ -197,8 +201,52 @@ describe("retryBoundedSync/retryBounded (custom retryOn predicate)", () => {
       },
       () => true,
     );
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: true });
     expect(calls).toBe(2);
+  });
+});
+
+describe("explicit success sentinel (R1-fs-retry-null-sentinel)", () => {
+  it("retryTransientSync never treats a thrown null as success", () => {
+    const result = retryTransientSync(() => {
+      throw null;
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(null);
+  });
+
+  it("retryTransient never treats a thrown null as success", async () => {
+    const result = await retryTransient(async () => {
+      throw null;
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(null);
+  });
+
+  it("retryBoundedSync never treats a thrown null as success", () => {
+    const result = retryBoundedSync(
+      () => {
+        throw null;
+      },
+      () => true,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(null);
+  });
+
+  it("retryBounded never treats a thrown null as success", async () => {
+    const result = await retryBounded(
+      async () => {
+        throw null;
+      },
+      () => true,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe(null);
+  });
+
+  it("success returns the explicit ok outcome, never null", () => {
+    expect(retryTransientSync(() => {})).toEqual({ ok: true });
   });
 });
 

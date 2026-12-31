@@ -58,8 +58,8 @@ export function documentLockPath(documentFile: string): string {
  * unchanged.
  */
 function renameWithTransientRetry(from: string, to: string): void {
-  const error = retryTransientSync(() => renameSync(from, to));
-  if (error !== null) throw error;
+  const outcome = retryTransientSync(() => renameSync(from, to));
+  if (!outcome.ok) throw outcome.error;
 }
 
 function writeAtomic(sceneFile: string, value: unknown): void {

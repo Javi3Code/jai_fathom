@@ -187,8 +187,32 @@ tests and design records can cite the iteration that introduced a change.
   O(1) reads on a space filter), while `boardPulse` still runs one unfiltered
   scan.
 
+### Removed
+
+- **`scanAndListInbox` / `InboxScanResult` dead inbox exports** (`core/src/inbox.ts`):
+  the v0.36 additive single-pass export and its result interface are removed —
+  they had no consumers in the repository (`_board_pulse` derives its counts and
+  scheduling snapshot from `scanSceneProposals` + `listInboxFromScan` directly).
+  Migration: use `listInbox` for the inbox result, or compose
+  `scanSceneProposals` + `listInboxFromScan` when the scene scan is needed
+  alongside the aggregation. The Windows CI gate is unaffected by this removal:
+  it relies on the already-hardened lease lock (bounded EPERM/EBUSY/EACCES
+  retries, delete-pending `mkdir` handling, trash-gated release), not on the
+  removed export.
+
 ### Fixed
 
+- **Explicit retry success sentinel — a thrown `null` is never success**
+  (`core/src/fs-retry.ts`, `core/src/lock.ts`, `core/src/store.ts`): the shared
+  bounded retry loops returned `null` as the success sentinel, so an operation
+  that threw exactly `null` was reported as success — in `store.ts` the caller's
+  `if (error !== null) throw error` would silently treat a failed atomic rename
+  as a successful write (a data-integrity trap). The loops now return an
+  explicit `RetryOutcome` (`{ ok: true }` / `{ ok: false, error }`); every
+  caller (`lock.ts` acquire/renew/release paths, `store.ts` rename retry) is
+  updated and the sentinel is pinned in
+  `core/test/contract/fs-retry.test.ts`. Behavior is otherwise unchanged
+  (same transient code set, bounded budget, typed errors).
 - **Rhizoma memory adapter advisory-review hardening (increment 5)**
   (`core/mcp/discovery-server.ts`, `core/src/integrations/`,
   `core/test/contract/v035-hardening.test.ts`): the advisory-review hardening pass
