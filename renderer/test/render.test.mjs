@@ -357,7 +357,13 @@ test("styled mode accepts valid CSS color tokens in both model and SVG", () => {
   }
 });
 
-test("paint-token probe: in-range tokens pass through byte-identical (verbatim path), boundaries clamp, malformed tokens reject — in model and SVG", () => {
+// Shared probe harness for the paint-token contract: lays out the header box
+// with `token` in all three style slots and asserts one token's outcome in
+// the model and the SVG. `expected` is the [fill, stroke, textColor] triple
+// the token must resolve to; `kind` attributes the failure messages to the
+// behavior under test (verbatim pass-through, boundary clamping, malformed
+// rejection) so each sub-test stays independently readable.
+function paintTokenProbe() {
   const { layoutUiSkeleton, uiSkeletonToSvg } = loadUi();
   const skeleton = layoutUiSkeleton(uiSceneFixture(), "skeleton");
   const skHeader = skeleton.boxes.find((b) => b.box_id === "uib:header");
@@ -369,6 +375,44 @@ test("paint-token probe: in-range tokens pass through byte-identical (verbatim p
     const model = layoutUiSkeleton(fixture, "styled");
     return { header: model.boxes.find((b) => b.box_id === "uib:header"), svg: uiSkeletonToSvg(model) };
   };
+
+  const assertToken = (token, expected, kind) => {
+    const { header, svg } = layoutWith(token);
+    const t = JSON.stringify(token);
+    const e = JSON.stringify(expected[0]);
+    const [modelMsg, rectMsg, labelMsg] = {
+      verbatim: [
+        `in-range token ${t} must pass through byte-identical in the model`,
+        `in-range token ${t} must reach the SVG rect byte-identical`,
+        `in-range token ${t} must reach the SVG label text fill byte-identical`,
+      ],
+      clamp: [
+        `boundary token ${t} must clamp to ${e} in the model`,
+        `boundary token ${t} must reach the SVG rect as ${e}`,
+        `boundary token ${t} must reach the SVG label text fill as ${e}`,
+      ],
+      reject: [
+        `malformed token ${t} must fall back to skeleton defaults in the model`,
+        `malformed token ${t} must fall back in the SVG rect`,
+        `malformed token ${t} must fall back for label text`,
+      ],
+    }[kind];
+    assert.deepEqual([header.fill, header.stroke, header.textColor], expected, modelMsg);
+    assert.ok(
+      svg.includes(`fill="${expected[0]}" stroke="${expected[1]}"`),
+      rectMsg,
+    );
+    assert.ok(
+      svg.includes(`font-size="12" fill="${expected[2]}">Top &lt;nav&gt;`),
+      labelMsg,
+    );
+  };
+
+  return { defaults, assertToken };
+}
+
+test("paint-token probe: in-range tokens pass through byte-identical (verbatim path)", () => {
+  const { assertToken } = paintTokenProbe();
 
   // Verbatim path: in-range tokens reach the model and the SVG byte-identical.
   // Uppercase function names, decimals, hue units and modular hue are all
@@ -386,21 +430,12 @@ test("paint-token probe: in-range tokens pass through byte-identical (verbatim p
     "hsl(-120, 50%, 50%)", // modular negative hue
   ];
   for (const token of verbatimTokens) {
-    const { header, svg } = layoutWith(token);
-    assert.deepEqual(
-      [header.fill, header.stroke, header.textColor],
-      [token, token, token],
-      `in-range token ${JSON.stringify(token)} must pass through byte-identical in the model`,
-    );
-    assert.ok(
-      svg.includes(`fill="${token}" stroke="${token}"`),
-      `in-range token ${JSON.stringify(token)} must reach the SVG rect byte-identical`,
-    );
-    assert.ok(
-      svg.includes(`font-size="12" fill="${token}">Top &lt;nav&gt;`),
-      `in-range token ${JSON.stringify(token)} must reach the SVG label text fill byte-identical`,
-    );
+    assertToken(token, [token, token, token], "verbatim");
   }
+});
+
+test("paint-token probe: boundary tokens clamp to the valid range (CSS Color 4)", () => {
+  const { assertToken } = paintTokenProbe();
 
   // Boundary clamps: one step outside the valid range clamps to the boundary
   // and re-serialises in canonical comma form (CSS Color 4).
@@ -411,21 +446,12 @@ test("paint-token probe: in-range tokens pass through byte-identical (verbatim p
     ["hsl(120, 100.5%, 50%)", "hsl(120, 100%, 50%)"],
   ];
   for (const [token, expected] of boundaryClamps) {
-    const { header, svg } = layoutWith(token);
-    assert.deepEqual(
-      [header.fill, header.stroke, header.textColor],
-      [expected, expected, expected],
-      `boundary token ${JSON.stringify(token)} must clamp to ${JSON.stringify(expected)} in the model`,
-    );
-    assert.ok(
-      svg.includes(`fill="${expected}" stroke="${expected}"`),
-      `boundary token ${JSON.stringify(token)} must reach the SVG rect as ${JSON.stringify(expected)}`,
-    );
-    assert.ok(
-      svg.includes(`font-size="12" fill="${expected}">Top &lt;nav&gt;`),
-      `boundary token ${JSON.stringify(token)} must reach the SVG label text fill as ${JSON.stringify(expected)}`,
-    );
+    assertToken(token, [expected, expected, expected], "clamp");
   }
+});
+
+test("paint-token probe: malformed tokens reject and fall back to skeleton defaults", () => {
+  const { defaults, assertToken } = paintTokenProbe();
 
   // Malformed rejection: unusable tokens (including uppercase function names
   // with bad args) fall back to the skeleton defaults everywhere.
@@ -435,20 +461,7 @@ test("paint-token probe: in-range tokens pass through byte-identical (verbatim p
     "hsla(120, 50%, 50%, xyz)",
   ];
   for (const token of malformedTokens) {
-    const { header, svg } = layoutWith(token);
-    assert.deepEqual(
-      [header.fill, header.stroke, header.textColor],
-      defaults,
-      `malformed token ${JSON.stringify(token)} must fall back to skeleton defaults in the model`,
-    );
-    assert.ok(
-      svg.includes(`fill="${defaults[0]}" stroke="${defaults[1]}"`),
-      `malformed token ${JSON.stringify(token)} must fall back in the SVG rect`,
-    );
-    assert.ok(
-      svg.includes(`font-size="12" fill="${defaults[2]}">Top &lt;nav&gt;`),
-      `malformed token ${JSON.stringify(token)} must fall back for label text`,
-    );
+    assertToken(token, defaults, "reject");
   }
 });
 
