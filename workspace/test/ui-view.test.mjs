@@ -6,8 +6,10 @@
  * testable without a browser or DOM: default mode, toggle transition, no
  * scene mutation, styled scenes yielding skeleton geometry, element scenes
  * staying on the element canvas, the user-facing view controls helper — plus
- * the static surface the viewer needs (`/ui-view.mjs` served by the bridge,
- * the classic-script load path, index.html/app.js wiring).
+ * the observable control wiring (the real app.js booted over a fake DOM, S3
+ * R3-003: no more substring proofs of app.js), the global-only load contract
+ * (S4 R3-004) and the static surface the viewer needs (`/ui-view.mjs` served
+ * by the bridge, the classic-script load path, index.html wiring).
  *
  * Run under tsx (the bridge loads core/src through tsx, no build step):
  *
@@ -304,6 +306,263 @@ test("toggleUiViewMode feeds uiViewControls the expected next control state", ()
   });
 });
 
+test("applyUiViewControls applies the observable control state to a minimal element interface", () => {
+  const UI = loadUiView();
+  const fixture = uiSceneFixture();
+  const snapshot = JSON.stringify(fixture);
+
+  // The minimal element interface the helper operates on (no DOM): the
+  // button carries `disabled`, `textContent` and `setAttribute`.
+  function fakeButton() {
+    const attrs = {};
+    return {
+      disabled: true,
+      textContent: "stale",
+      attrs,
+      setAttribute(name, value) { attrs[name] = String(value); },
+      getAttribute(name) {
+        return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+      },
+    };
+  }
+
+  // Scene with surfaces + scene ready + skeleton mode: enabled, Esqueleto.
+  const b1 = fakeButton();
+  const c1 = UI.applyUiViewControls(b1, fixture, "skeleton", true);
+  assert.equal(b1.disabled, false);
+  assert.equal(b1.textContent, "Vista UI: Esqueleto");
+  assert.equal(b1.getAttribute("aria-pressed"), "false");
+  assert.deepEqual(c1, UI.uiViewControls(fixture, "skeleton"));
+
+  // Styled mode: Estilo label + pressed true.
+  const b2 = fakeButton();
+  const c2 = UI.applyUiViewControls(b2, fixture, "styled", true);
+  assert.equal(b2.disabled, false);
+  assert.equal(b2.textContent, "Vista UI: Estilo");
+  assert.equal(b2.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(c2, UI.uiViewControls(fixture, "styled"));
+
+  // Scene without surfaces: disabled even when the scene is ready.
+  const b3 = fakeButton();
+  UI.applyUiViewControls(b3, elementSceneFixture(), "skeleton", true);
+  assert.equal(b3.disabled, true);
+  assert.equal(b3.textContent, "Vista UI: Esqueleto");
+  assert.equal(b3.getAttribute("aria-pressed"), "false");
+
+  // Scene not ready (no model loaded): disabled even with surfaces.
+  const b4 = fakeButton();
+  UI.applyUiViewControls(b4, fixture, "styled", false);
+  assert.equal(b4.disabled, true);
+  assert.equal(b4.textContent, "Vista UI: Estilo");
+  assert.equal(b4.getAttribute("aria-pressed"), "true");
+
+  // Unknown modes normalise deterministically (skeleton-only controls).
+  const b5 = fakeButton();
+  UI.applyUiViewControls(b5, fixture, "bogus", true);
+  assert.equal(b5.disabled, false);
+  assert.equal(b5.textContent, "Vista UI: Esqueleto");
+  assert.equal(b5.getAttribute("aria-pressed"), "false");
+
+  // The helper is pure: the scene is never mutated.
+  assert.equal(JSON.stringify(fixture), snapshot);
+});
+
+// --- S3 (R3-003): the observable wiring, proved with a fake DOM ---------------
+//
+// The real app.js is booted in a vm sandbox over a minimal fake DOM and a
+// fake bridge fetch. The view-control wiring (toggle disabled/label/
+// aria-pressed/status, scene never written) is asserted through the fake
+// elements — no substring-presence proofs of app.js source text.
+
+/** Minimal fake element: the interface the view controls operate on. */
+function makeFakeElement(id) {
+  const attrs = {};
+  return {
+    id,
+    tagName: "DIV",
+    disabled: false,
+    textContent: "",
+    value: "",
+    hidden: false,
+    className: "",
+    type: "",
+    rows: 0,
+    style: {},
+    clientWidth: 800,
+    clientHeight: 600,
+    width: 0,
+    height: 0,
+    attrs,
+    listeners: {},
+    children: [],
+    setAttribute(name, value) { attrs[name] = String(value); },
+    getAttribute(name) {
+      return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null;
+    },
+    hasAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name); },
+    removeAttribute(name) { delete attrs[name]; },
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    appendChild(child) { this.children.push(child); return child; },
+    focus() {},
+    getContext() { return makeFakeCtx(); },
+    classList: { add() {}, remove() {} },
+  };
+}
+
+/** Fake 2D context: every method is a no-op, style properties are stored. */
+function makeFakeCtx() {
+  const target = {};
+  return new Proxy(target, {
+    get(t, prop) {
+      if (!(prop in t)) t[prop] = function () {};
+      return t[prop];
+    },
+    set(t, prop, value) { t[prop] = value; return true; },
+  });
+}
+
+/**
+ * Boot the real app.js over a fake DOM + fake bridge fetch serving `scene`.
+ * Returns the element registry and the last scene body served (to prove the
+ * viewer never writes the scene).
+ */
+function bootViewerApp(scene) {
+  const elements = {};
+  const document = {
+    getElementById(id) {
+      if (!elements[id]) elements[id] = makeFakeElement(id);
+      return elements[id];
+    },
+    createElement(tag) { return makeFakeElement(tag); },
+    createTextNode(text) { return { nodeType: 3, text }; },
+    addEventListener() {},
+  };
+  let servedScene = null;
+  function fakeFetch(url) {
+    let body;
+    if (url === "/api/spaces") {
+      body = { spaces: [{ space_id: scene.scene_id, title: "Fixture" }] };
+    } else if (url === "/api/scenes/" + encodeURIComponent(scene.scene_id)) {
+      servedScene = structuredClone(scene);
+      body = servedScene;
+    } else if (url.startsWith("/api/proposals")) {
+      body = { proposals: [] };
+    } else if (url.startsWith("/api/sessions")) {
+      body = { sessions: [] };
+    } else if (url.startsWith("/api/inbox")) {
+      body = { items: [], totals: null };
+    } else {
+      return Promise.reject(new Error("unexpected fetch: " + url));
+    }
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+  }
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    fetch: fakeFetch,
+    document,
+    devicePixelRatio: 1,
+    prompt: () => null,
+    addEventListener() {},
+    FathomRender: require(join(repoRoot, "renderer", "render.js")),
+    FathomInteract: require(join(repoRoot, "renderer", "interact.js")),
+    FathomUiView: loadUiView(),
+  };
+  sandbox.window = sandbox;
+  runInNewContext(readFileSync(join(workspaceDir, "app.js"), "utf8"), sandbox);
+  return { elements, servedSceneRef: () => servedScene };
+}
+
+/** Let the boot fetch/promise chains settle (microtasks drain before the timer). */
+async function settle() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+test("app.js wires the view toggle observably: enabled + Esqueleto/Estilo label + aria-pressed + status, scene never written", async () => {
+  const UI = loadUiView();
+  const fixture = uiSceneFixture();
+  const snapshot = JSON.stringify(fixture);
+  const { elements, servedSceneRef } = bootViewerApp(fixture);
+  await settle();
+
+  const btn = elements["btn-ui-mode"];
+  const status = elements["status"];
+  assert.ok(btn, "app.js must query the btn-ui-mode toggle");
+
+  // Boot state: scene with surfaces loaded -> toggle enabled, skeleton mode.
+  assert.equal(btn.disabled, false, "the toggle must be enabled for a scene with ui_surfaces");
+  assert.equal(btn.textContent, "Vista UI: Esqueleto");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+
+  // Click: skeleton -> styled (label, aria-pressed and status all follow).
+  assert.ok(btn.listeners.click && btn.listeners.click.length === 1, "the toggle must carry one click handler");
+  btn.listeners.click[0]();
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, "Vista UI: Estilo");
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+  assert.equal(status.textContent, UI.uiViewControls(fixture, "styled").status);
+
+  // Click again: styled -> skeleton (round trip restores the exact state).
+  btn.listeners.click[0]();
+  assert.equal(btn.textContent, "Vista UI: Esqueleto");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(status.textContent, UI.uiViewControls(fixture, "skeleton").status);
+
+  // View-only: neither the stored scene nor the served scene JSON is written.
+  assert.equal(JSON.stringify(fixture), snapshot);
+  assert.equal(JSON.stringify(servedSceneRef()), snapshot);
+});
+
+test("app.js keeps the view toggle disabled for scenes without ui_surfaces (click is a no-op)", async () => {
+  const elementScene = elementSceneFixture();
+  const snapshot = JSON.stringify(elementScene);
+  const { elements, servedSceneRef } = bootViewerApp(elementScene);
+  await settle();
+
+  const btn = elements["btn-ui-mode"];
+  const status = elements["status"];
+  assert.equal(btn.disabled, true, "the toggle must stay disabled without ui_surfaces");
+  assert.equal(btn.textContent, "Vista UI: Esqueleto");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+
+  // A click on the disabled toggle changes nothing (no mode switch, no status).
+  const statusBefore = status.textContent;
+  btn.listeners.click[0]();
+  assert.equal(btn.textContent, "Vista UI: Esqueleto");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(status.textContent, statusBefore);
+  assert.equal(JSON.stringify(elementScene), snapshot);
+  assert.equal(JSON.stringify(servedSceneRef()), snapshot);
+});
+
+// --- S4 (R3-004): the global-only load contract, pinned ----------------------
+
+test("ui-view.mjs is a global-only classic script: no named exports, sandbox load attaches the global", async () => {
+  // Dynamic ESM import of the same file produces NO named exports — the
+  // module surface is the global alone.
+  const ns = await import(new URL("../ui-view.mjs", import.meta.url).href);
+  assert.deepEqual(Object.keys(ns), [], "dynamic import must not produce named exports");
+  assert.equal(Object.getOwnPropertyNames(ns).length, 0, "the module namespace must stay empty");
+
+  // Loaded as a classic script in a fresh sandbox (no module/exports in
+  // scope), it attaches globalThis.FathomUiView with the full pure API.
+  const text = readFileSync(join(workspaceDir, "ui-view.mjs"), "utf8");
+  const sandbox = {};
+  runInNewContext(text, sandbox);
+  assert.ok(sandbox.FathomUiView, "the classic script must attach globalThis.FathomUiView");
+  assert.equal(sandbox.module, undefined, "the sandbox must not need a CommonJS module");
+  assert.equal(sandbox.exports, undefined, "the sandbox must not need a CommonJS exports");
+  for (const name of [
+    "hasUiSurfaces", "normalizeUiViewMode", "toggleUiViewMode",
+    "uiSkeletonView", "uiViewModeLabel", "uiViewControls", "applyUiViewControls",
+  ]) {
+    assert.equal(typeof sandbox.FathomUiView[name], "function",
+      "FathomUiView." + name + " must be exposed on the global");
+  }
+});
+
 // --- static viewer surface: the helper must be loadable by the browser shell ---
 
 test("the bridge serves the pure UI-view helper (/ui-view.mjs) as a classic script", async () => {
@@ -342,11 +601,9 @@ test("index.html loads ui-view.mjs before app.js and carries the UI view-mode to
   assert.ok(helperAt >= 0, "index.html must load ./ui-view.mjs");
   assert.ok(appAt > helperAt, "./ui-view.mjs must load before ./app.js");
   assert.ok(html.includes('id="btn-ui-mode"'), "index.html must carry the UI view-mode toggle button");
-  const app = readFileSync(join(workspaceDir, "app.js"), "utf8");
+  // S3 (R3-003): the app.js wiring is no longer substring-proved — the
+  // observable control wiring is pinned behaviorally by the fake-DOM tests
+  // above (bootViewerApp), not by source-text presence checks.
   const helper = readFileSync(join(workspaceDir, "ui-view.mjs"), "utf8");
-  assert.ok(app.includes("FathomUiView"), "app.js must consume the FathomUiView helper");
-  assert.ok(app.includes("btn-ui-mode"), "app.js must wire the UI view-mode toggle");
-  assert.ok(app.includes("layoutUiSkeleton"), "app.js must render through the pure layoutUiSkeleton model");
-  assert.ok(app.includes("UI.uiViewControls"), "app.js must assign the view controls from the pure helper");
   assert.ok(helper.includes("Esqueleto") && helper.includes("Estilo"), "the helper must label both view modes");
 });

@@ -106,6 +106,25 @@
     };
   }
 
+  /**
+   * applyUiViewControls — PURE: applies the observable view-control state to
+   * the toolbar toggle through a MINIMAL element interface (`disabled`,
+   * `textContent`, `setAttribute` — no DOM here: the browser passes the real
+   * button, the tests pass a fake object). `sceneReady` is false until a
+   * scene is loaded. Returns the controls state applied (uiViewControls), so
+   * callers can read `status` without recomputing. The scene is only read —
+   * never mutated.
+   */
+  function applyUiViewControls(button, scene, mode, sceneReady) {
+    var controls = uiViewControls(scene, mode);
+    if (button && typeof button.setAttribute === "function") {
+      button.disabled = !sceneReady || !controls.enabled;
+      button.textContent = controls.label;
+      button.setAttribute("aria-pressed", controls.pressed);
+    }
+    return controls;
+  }
+
   var api = {
     MODE_SKELETON: MODE_SKELETON,
     MODE_STYLED: MODE_STYLED,
@@ -116,6 +135,7 @@
     uiSkeletonView: uiSkeletonView,
     uiViewModeLabel: uiViewModeLabel,
     uiViewControls: uiViewControls,
+    applyUiViewControls: applyUiViewControls,
   };
 
   globalThis.FathomUiView = api;

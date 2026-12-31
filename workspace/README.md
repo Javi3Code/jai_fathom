@@ -95,17 +95,32 @@ change.
   script exposing `globalThis.FathomUiView`, no CommonJS/ES module export
   branch, served read-only by the bridge): `hasUiSurfaces(scene)`,
   `normalizeUiViewMode(mode)`, `toggleUiViewMode(mode)`,
-  `uiSkeletonView(scene, mode, layoutUiSkeleton)`, `uiViewModeLabel(mode)`
-  and `uiViewControls(scene, mode)`. It is DOM-free, so the whole toggle
-  behaviour is testable in Node.
+  `uiSkeletonView(scene, mode, layoutUiSkeleton)`, `uiViewModeLabel(mode)`,
+  `uiViewControls(scene, mode)` and
+  `applyUiViewControls(button, scene, mode, sceneReady)`. It is DOM-free, so
+  the whole toggle behaviour is testable in Node.
 - `uiViewControls(scene, mode)` is the single source of the user-facing
   view-control state: `{ enabled, mode, label, pressed, status }` — the
   toggle button is disabled when `enabled` is false (scenes without
   `ui_surfaces`), `label` is `Vista UI: Esqueleto` / `Vista UI: Estilo`,
   `pressed` is the `aria-pressed` value (`"true"` for styled, `"false"` for
-  skeleton) and `status` is the toggle status line. `app.js` only assigns
-  these values to the DOM; the toggle keeps the default skeleton mode and
-  never writes the scene.
+  skeleton) and `status` is the toggle status line.
+- `applyUiViewControls(button, scene, mode, sceneReady)` applies that state
+  observably to the toggle through a **minimal element interface**
+  (`disabled`, `textContent`, `setAttribute` — no DOM in `ui-view.mjs`):
+  disabled when the scene is not ready or has no `ui_surfaces`, the mode
+  label as text, and `aria-pressed` from `pressed`. `app.js` only calls this
+  helper (and reads `status` from `uiViewControls`); the wiring is pinned
+  behaviorally in `workspace/test/ui-view.test.mjs` by booting the real
+  `app.js` over a fake DOM — not by substring proofs of its source.
+- **Global-only load contract**: `ui-view.mjs` is a classic script that
+  exposes **only** `globalThis.FathomUiView` — no CommonJS (`module.exports`)
+  and no ES module export syntax. `index.html` loads it with a plain
+  `<script>` tag before `app.js`; Node tests execute the same classic script
+  via a side-effect import and read the global. Pinned by tests: a dynamic
+  import produces an empty module namespace (no named exports), and loading
+  the file in a fresh sandbox (no `module`/`exports` in scope) attaches the
+  global with the full pure API.
 
 ## Tests
 

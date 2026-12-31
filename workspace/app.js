@@ -142,8 +142,9 @@
   function setControlsEnabled(enabled) {
     filterInput.disabled = !enabled;
     btnSemantic.disabled = !enabled;
-    // The UI view toggle only applies to scenes with ui_surfaces.
-    btnUiMode.disabled = !enabled || !UI.uiViewControls(uiScene, uiViewMode).enabled;
+    // The UI view toggle only applies to scenes with ui_surfaces; the pure
+    // helper applies the observable state (disabled, label, aria-pressed).
+    UI.applyUiViewControls(btnUiMode, uiScene, uiViewMode, enabled);
     btnZoomIn.disabled = !enabled;
     btnZoomOut.disabled = !enabled;
     btnFit.disabled = !enabled;
@@ -814,13 +815,10 @@
 
   function renderButtons() {
     btnSemantic.setAttribute("aria-pressed", state().showSemantic ? "true" : "false");
-    // The UI skeleton view toggle: only for scenes with surfaces; disabled,
-    // aria-pressed and label come from the pure view-controls helper (view
-    // mode only, never scene state).
-    var viewControls = UI.uiViewControls(uiScene, uiViewMode);
-    btnUiMode.disabled = !model || !viewControls.enabled;
-    btnUiMode.setAttribute("aria-pressed", viewControls.pressed);
-    btnUiMode.textContent = viewControls.label;
+    // The UI skeleton view toggle: the pure helper applies the observable
+    // control state (disabled, label, aria-pressed) from the view mode —
+    // view-only state, never scene state.
+    UI.applyUiViewControls(btnUiMode, uiScene, uiViewMode, !!model);
     var enabled = !!model;
     btnUndo.disabled = !enabled || !I.canUndo(history);
     btnRedo.disabled = !enabled || !I.canRedo(history);
