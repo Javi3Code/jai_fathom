@@ -1293,6 +1293,58 @@ test("app.js scope chip: a node titled «sin alcance» keeps the → prefix and 
   assert.equal(JSON.stringify(servedSceneRef()), snapshot);
 });
 
+// --- S8 (R3-scope-null-draft-side-effect): the draft scope keeps the baseline --
+//
+// scopeTitle() returns the structural null for the no-scope case (S2) — that
+// null is strictly for the scope chip. The ADR 0015 session drafts keep the
+// BASELINE scope text («sin alcance» when there is no selection): the null
+// must not leak into the draft's `scope` field (createSessionDraft would
+// normalize it to ""), and the harness row renders the draft scope field
+// directly — the single source of truth, no masking fallback.
+
+test("app.js prompt submission with no selection: the draft scope keeps the baseline «sin alcance» (the structural null stays chip-only)", async () => {
+  const fixture = elementSceneFixture();
+  const snapshot = JSON.stringify(fixture);
+  const { elements, servedSceneRef, doc } = bootViewerApp(fixture);
+  await settle();
+
+  const pbInput = elements["pb-input"];
+  const pbScope = elements["pb-scope"];
+  const harness = elements["harness-body"];
+  const sessionEntries = () => harness.children.filter((c) => c.className === "rel");
+
+  // No selection: the chip shows the structural no-scope placeholder.
+  assert.equal(pbScope.textContent, "sin alcance");
+  assert.equal(pbScope.className, "chip");
+
+  // Submit a prompt with NOTHING selected (the no-scope prompt path).
+  pbInput.value = "idea: sin selección";
+  pbInput.listeners.keydown[0]({
+    key: "Enter", target: pbInput, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
+    preventDefault() {},
+  });
+  await settle();
+
+  // Promote the inline draft to the harness session panel.
+  fireDocumentKey(doc, "p", { target: elements["stage"] });
+  assert.equal(sessionEntries().length, 1, "the promoted draft lands in the harness panel");
+
+  // Pin the draft scope: the harness row renders the draft's scope field
+  // directly — the baseline «sin alcance» text, never the empty string the
+  // structural null would normalize to.
+  const row = sessionEntries()[0];
+  assert.equal(row.children[1].text, "sin alcance — «idea: sin selección»",
+    "the no-selection prompt draft keeps the baseline scope text");
+
+  // The chip is untouched by the draft flow: still the structural placeholder.
+  assert.equal(pbScope.textContent, "sin alcance");
+  assert.equal(pbScope.className, "chip");
+
+  // View-only: the scene is never written.
+  assert.equal(JSON.stringify(fixture), snapshot);
+  assert.equal(JSON.stringify(servedSceneRef()), snapshot);
+});
+
 // --- S3 (R4-cheatsheet-escape-scope): Escape from any focus + palette focus --
 //
 // The modal cheatsheet must be dismissable with Escape from ANY focus while
@@ -1408,8 +1460,20 @@ test("app.js session drafts are bounded: explicit cap, oldest-first eviction, un
   const rowIds = () => sessionEntries().map((row) => row.children[0].textContent.split(" · ")[0]);
   const launch = () => { key("ArrowRight"); key("Enter"); key("Enter"); };
 
+  const status = elements["status"];
   // Launch one session draft per node (focus -> select -> Enter launches).
-  for (let i = 0; i < CAP + 1; i += 1) launch();
+  // Below the cap: no eviction is announced.
+  for (let i = 0; i < CAP; i += 1) launch();
+  assert.ok(!status.textContent.includes("evictado"),
+    "no eviction note while the listing stays within the cap");
+
+  // The (CAP+1)-th launch evicts the oldest draft: the status SURFACES it
+  // (S9 R4-silent-draft-eviction — the eviction is never silent).
+  launch();
+  assert.ok(status.textContent.includes("1 borrador más antiguo evictado"),
+    "the first eviction is announced in the status line");
+  assert.ok(status.textContent.includes("límite de " + CAP + " drafts"),
+    "the eviction note names the explicit cap");
 
   // The panel is bounded: exactly CAP sessions, never CAP + 1.
   assert.equal(sessionEntries().length, CAP,
@@ -1429,6 +1493,8 @@ test("app.js session drafts are bounded: explicit cap, oldest-first eviction, un
   // would duplicate a surviving draft's id) and the eviction stays oldest-first.
   launch(); // focus wraps to N01: select + launch again
   assert.equal(sessionEntries().length, CAP, "the cap holds past the bound");
+  assert.ok(status.textContent.includes("1 borrador más antiguo evictado"),
+    "every evicting launch announces the eviction");
   const scopes2 = rowScopes();
   assert.ok(!scopes2.some((s) => s.includes("N02 (")),
     "the second-oldest draft (N02) is evicted next");

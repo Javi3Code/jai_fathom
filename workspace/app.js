@@ -144,13 +144,26 @@
   // without bound. After an eviction the ids are re-indexed by position so
   // they stay unique and deterministic (createSessionDraft derives them by
   // position; a stale position would collide with a surviving draft's id).
+  // S9 (R4-silent-draft-eviction): the eviction is NEVER silent —
+  // boundedSessionDrafts reports how many oldest drafts it dropped and both
+  // call sites surface it in the status line (draftEvictionNote).
   var SESSION_DRAFTS_MAX = 20;
 
   function boundedSessionDrafts(drafts) {
-    if (drafts.length <= SESSION_DRAFTS_MAX) return drafts;
-    return drafts.slice(drafts.length - SESSION_DRAFTS_MAX).map(function (d, i) {
-      return Object.assign({}, d, { draft_id: "sdraft:" + (i + 1) });
-    });
+    if (drafts.length <= SESSION_DRAFTS_MAX) return { drafts: drafts, evicted: 0 };
+    return {
+      drafts: drafts.slice(drafts.length - SESSION_DRAFTS_MAX).map(function (d, i) {
+        return Object.assign({}, d, { draft_id: "sdraft:" + (i + 1) });
+      }),
+      evicted: drafts.length - SESSION_DRAFTS_MAX,
+    };
+  }
+
+  // The eviction note appended to the status line when drafts are dropped.
+  function draftEvictionNote(evicted) {
+    return evicted === 1
+      ? "1 borrador más antiguo evictado (límite de " + SESSION_DRAFTS_MAX + " drafts)."
+      : evicted + " borradores más antiguos evictados (límite de " + SESSION_DRAFTS_MAX + " drafts).";
   }
 
   function state() { return history.state; }
@@ -1347,11 +1360,15 @@
         // ADR 0015: the submitted prompt lands as an INLINE draft (the quick
         // draft above the prompt bar); P (or the ⌘K palette) promotes it to
         // the harness session panel. View-only — nothing is written.
-        sessionDrafts = boundedSessionDrafts(UI.createSessionDraft(sessionDrafts, {
-          scope: scopeTitle(),
+        // S8 (R3-scope-null-draft-side-effect): draftScope() keeps the
+        // baseline «sin alcance» text for the no-scope case — the structural
+        // null of scopeTitle() stays strictly for the scope chip.
+        var bounded = boundedSessionDrafts(UI.createSessionDraft(sessionDrafts, {
+          scope: draftScope(),
           prompt: text,
           source: "prompt",
         }, UI.SESSION_STATE_INLINE));
+        sessionDrafts = bounded.drafts;
         renderDrafts();
         // UX increment 1: the new pending proposal appears as a ghost on the
         // canvas (the ledger listing is read-only; nothing is written). The
@@ -1361,8 +1378,11 @@
         // Two-keystroke accept: the Aceptar button takes focus, so the next ⏎
         // (or ⌘⏎ from anywhere) records the decision. Nothing is written to
         // the scene — the decision goes through the bridge write path only.
-        setStatus("Candidatas pendientes " + result.body.proposal_id +
-          " — elige una variante en la barra y ⏎ o ⌘⏎ registra la decisión; nada se escribe en la escena (ADR 0005).");
+        var submitStatus = "Candidatas pendientes " + result.body.proposal_id +
+          " — elige una variante en la barra y ⏎ o ⌘⏎ registra la decisión; nada se escribe en la escena (ADR 0005).";
+        // S9 (R4-silent-draft-eviction): the eviction is surfaced, never silent.
+        if (bounded.evicted > 0) submitStatus += " " + draftEvictionNote(bounded.evicted);
+        setStatus(submitStatus);
         rbAccept.focus();
       })
       .catch(function (e) {
@@ -1435,10 +1455,12 @@
   }
 
   // The prompt scope title (the hand-anchored node, the live selection, or
-  // null when there is no scope) — the single source shared by the scope
-  // chip and the ADR 0015 session drafts. The no-scope case is STRUCTURAL
-  // (null), never the literal "sin alcance": a node titled exactly
-  // "sin alcance" is valid scene input and must render as a selected scope.
+  // null when there is no scope) — the structural source for the scope chip;
+  // the ADR 0015 session drafts consume it through draftScope() (S8), which
+  // maps the null back to the baseline «sin alcance» text. The no-scope case
+  // is STRUCTURAL (null), never the literal "sin alcance": a node titled
+  // exactly "sin alcance" is valid scene input and must render as a selected
+  // scope.
   function scopeTitle() {
     if (scopePinned) return scopePinned.title;
     var s = state();
@@ -1446,6 +1468,17 @@
     return s.selection.length === 1
       ? byIdSafe(s.selection[s.selection.length - 1]).title
       : s.selection.length + " nodos";
+  }
+
+  // S8 (R3-scope-null-draft-side-effect): the ADR 0015 session drafts keep
+  // the BASELINE scope text — «sin alcance» when there is no scope. The
+  // structural null of scopeTitle() is strictly for the scope chip
+  // (updateScopeChip): it must not leak into the draft's `scope` field
+  // (createSessionDraft would normalize the null to "", losing the baseline
+  // text the harness row renders directly).
+  function draftScope() {
+    var title = scopeTitle();
+    return title === null ? "sin alcance" : title;
   }
 
   // The prompt scope chip: the hand-anchored node when pinned, otherwise the
@@ -1583,7 +1616,11 @@
             d.draft_id + " · " + (d.source === "enter" ? "⏎ acción primaria"
               : d.source === "prompt" ? "prompt promovible" : d.source)));
           div.appendChild(document.createTextNode(
-            (d.scope || "sin alcance") + (d.prompt ? " — «" + d.prompt + "»" : "")));
+            // S8 (R3-scope-null-draft-side-effect): the draft scope field is
+            // the single source of truth — rendered directly, no masking
+            // fallback (the fallback hid the structural-null leak: an empty
+            // scope rendered as «sin alcance» while the field held "").
+            d.scope + (d.prompt ? " — «" + d.prompt + "»" : "")));
           harnessBody.appendChild(div);
         }
       }
@@ -1597,13 +1634,17 @@
   // operation, never a scene/store write (the only write path stays the
   // proposal flow, ADR 0005).
   function launchSessionDraft(node) {
-    sessionDrafts = boundedSessionDrafts(UI.createSessionDraft(sessionDrafts, {
+    var bounded = boundedSessionDrafts(UI.createSessionDraft(sessionDrafts, {
       scope: describe(node),
       source: "enter",
     }, UI.SESSION_STATE_SESSION));
+    sessionDrafts = bounded.drafts;
     renderDrafts();
-    setStatus("Sesión de harness (borrador) lanzada sobre «" + describe(node) +
-      "» — prototipo de interacción (ADR 0015): nada se escribe en la escena.");
+    var launchStatus = "Sesión de harness (borrador) lanzada sobre «" + describe(node) +
+      "» — prototipo de interacción (ADR 0015): nada se escribe en la escena.";
+    // S9 (R4-silent-draft-eviction): the eviction is surfaced, never silent.
+    if (bounded.evicted > 0) launchStatus += " " + draftEvictionNote(bounded.evicted);
+    setStatus(launchStatus);
   }
 
   // The inline→session promotion (ADR 0015): P (or the palette) flips the
