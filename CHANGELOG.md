@@ -191,7 +191,10 @@ tests and design records can cite the iteration that introduced a change.
 
 - **`scanAndListInbox` / `InboxScanResult` dead inbox exports** (`core/src/inbox.ts`):
   the v0.36 additive single-pass export and its result interface are removed —
-  they had no consumers in the repository (`_board_pulse` derives its counts and
+  the deletion landed in commit `049953f` (`refactor(core): dedupe transient
+  retry and drop dead inbox export`), which predates this candidate base, so
+  the entry documents the removal for readers of the Unreleased section rather
+  than announcing a new change. They had no consumers in the repository (`_board_pulse` derives its counts and
   scheduling snapshot from `scanSceneProposals` + `listInboxFromScan` directly).
   Migration: use `listInbox` for the inbox result, or compose
   `scanSceneProposals` + `listInboxFromScan` when the scene scan is needed

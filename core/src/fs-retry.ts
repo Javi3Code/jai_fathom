@@ -92,20 +92,17 @@ export function retryBoundedSync(
   operation: () => void,
   retryOn: (error: unknown) => boolean,
 ): RetryOutcome {
-  let lastError: unknown = null;
   for (let attempt = 0; ; attempt++) {
     try {
       operation();
       return { ok: true };
     } catch (error) {
-      lastError = error;
       if (!retryOn(error) || attempt >= TRANSIENT_FS_RETRY_ATTEMPTS) {
-        break;
+        return { ok: false, error };
       }
       sleepSync(TRANSIENT_FS_RETRY_DELAY_MS);
     }
   }
-  return { ok: false, error: lastError };
 }
 
 /** Async mirror of retryBoundedSync (same bounded retry, awaitable op). */
@@ -113,20 +110,17 @@ export async function retryBounded(
   operation: () => Promise<void>,
   retryOn: (error: unknown) => boolean,
 ): Promise<RetryOutcome> {
-  let lastError: unknown = null;
   for (let attempt = 0; ; attempt++) {
     try {
       await operation();
       return { ok: true };
     } catch (error) {
-      lastError = error;
       if (!retryOn(error) || attempt >= TRANSIENT_FS_RETRY_ATTEMPTS) {
-        break;
+        return { ok: false, error };
       }
       await sleep(TRANSIENT_FS_RETRY_DELAY_MS);
     }
   }
-  return { ok: false, error: lastError };
 }
 
 /**

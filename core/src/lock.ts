@@ -146,6 +146,20 @@ function ownerFile(lockPath: string): string {
   return join(lockPath, "owner.json");
 }
 
+/**
+ * Null-safe message formatter for a retry outcome's `error` (R3-null-error-
+ * message-cast): the outcome's error is `unknown` — an operation may throw
+ * exactly `null` (pinned in core/test/contract/fs-retry.test.ts) — so an
+ * `(outcome.error as Error).message` cast would surface a raw TypeError
+ * instead of the typed lock_error. Every lock_error message built from a
+ * retry outcome — or from a caught createLease failure the retry layer
+ * rethrew (a null outcome.error from the fence-sidecar or owner-record
+ * write) — goes through this formatter.
+ */
+function outcomeErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** The fencing counter sidecar file NEXT TO the lock directory. */
 function fenceFile(lockPath: string): string {
   return `${lockPath}.fence`;
@@ -397,7 +411,7 @@ function createLease(lockPath: string): LockLease {
       // ignore: a stale bare lock is stolen by the next writer
     }
     throw new FathomStoreError(
-      `cannot record lock owner for ${lockPath}: ${(writeOutcome.error as Error).message}`,
+      `cannot record lock owner for ${lockPath}: ${outcomeErrorMessage(writeOutcome.error)}`,
       "lock_error",
     );
   }
@@ -432,7 +446,7 @@ export function acquireLockSync(lockPath: string): LockLease {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EEXIST" && !isTransientFsError(error)) {
         throw new FathomStoreError(
-          `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
+          `cannot acquire lock ${lockPath}: ${outcomeErrorMessage(error)}`,
           "lock_error",
         );
       }
@@ -461,7 +475,7 @@ export function acquireLockSync(lockPath: string): LockLease {
         throw error; // already typed (the owner-record failure)
       }
       throw new FathomStoreError(
-        `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
+        `cannot acquire lock ${lockPath}: ${outcomeErrorMessage(error)}`,
         "lock_error",
       );
     }
@@ -480,7 +494,7 @@ export async function acquireLock(lockPath: string): Promise<LockLease> {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "EEXIST" && !isTransientFsError(error)) {
         throw new FathomStoreError(
-          `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
+          `cannot acquire lock ${lockPath}: ${outcomeErrorMessage(error)}`,
           "lock_error",
         );
       }
@@ -506,7 +520,7 @@ export async function acquireLock(lockPath: string): Promise<LockLease> {
         throw error; // already typed (the owner-record failure)
       }
       throw new FathomStoreError(
-        `cannot acquire lock ${lockPath}: ${(error as Error).message}`,
+        `cannot acquire lock ${lockPath}: ${outcomeErrorMessage(error)}`,
         "lock_error",
       );
     }
@@ -571,7 +585,7 @@ export function renewLockSync(lockPath: string, lease: LockLease): void {
   );
   if (!writeOutcome.ok) {
     throw new FathomStoreError(
-      `cannot renew lock ${lockPath}: ${(writeOutcome.error as Error).message}`,
+      `cannot renew lock ${lockPath}: ${outcomeErrorMessage(writeOutcome.error)}`,
       "lock_error",
     );
   }
@@ -775,7 +789,7 @@ export function releaseLockSync(lockPath: string, lease: LockLease): void {
       if (removalOutcome.ok) return;
     }
     throw new FathomStoreError(
-      `cannot release lock ${lockPath}: ${(renameOutcome.error as Error).message}`,
+      `cannot release lock ${lockPath}: ${outcomeErrorMessage(renameOutcome.error)}`,
       "lock_error",
     );
   }
@@ -851,7 +865,7 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
       if (removalOutcome.ok) return;
     }
     throw new FathomStoreError(
-      `cannot release lock ${lockPath}: ${(renameOutcome.error as Error).message}`,
+      `cannot release lock ${lockPath}: ${outcomeErrorMessage(renameOutcome.error)}`,
       "lock_error",
     );
   }
