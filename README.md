@@ -55,8 +55,8 @@ Three pillars:
   41-tool MCP surface, plus the end-to-end idea → diagram walkthrough),
   [`RELEASING.md`](RELEASING.md) (the `@fathom/core` release procedure), and
   [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (core install/test/typecheck/
-  build on `ubuntu-latest` + `macos-latest`, plus a non-blocking `windows-latest` job
-  collecting portability evidence).
+  build on the gating `ubuntu-latest` + `macos-latest` + `windows-latest` matrix —
+  Windows is a gating CI signal since the lock portability hardening).
 
 Local-only (gitignored): `docs/ai/` (the product blueprint), `odd/` (ODD task tracking),
 `design/` (design canvases), `.agents/` (agent skills).

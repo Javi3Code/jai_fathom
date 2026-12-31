@@ -36,14 +36,12 @@ This package is also usable as a plain library: import it, build and mutate scen
 pure functions, manage the board, persist them through the atomic locked stores, and
 expose them over MCP for external agents (see the Agent Card, `agent-card.json`).
 
-**Platform support.** The core store/lock is developed and CI-tested on Linux and
-macOS, and Windows is supported for the lock-based store: the rename/rmdir-based
-userspace lock is hardened against Windows transient errors (bounded EPERM/EBUSY/EACCES
-retries, delete-pending `mkdir` handling, and the v0.20 trash sweep), pinned by
-`core/test/contract/v020-lock-stress.test.ts`. CI collects Windows evidence through a
-non-blocking `windows-latest` job (`continue-on-error: true`, signal-only) pending full
-portability validation; until that validation completes, Windows is not a gating CI
-signal.
+**Platform support.** The core store/lock is developed and CI-tested on Linux, macOS
+and Windows: the rename/rmdir-based userspace lock is hardened against Windows
+transient errors (bounded EPERM/EBUSY/EACCES retries, delete-pending `mkdir` handling,
+and the v0.20 trash sweep), pinned by `core/test/contract/v020-lock-stress.test.ts`.
+`windows-latest` is a gating member of the core CI matrix (install/typecheck/build/test):
+Windows validation is no longer pending — a failure there fails CI.
 
 **External developer guide.** Integration examples (MCP deployment, library usage),
 the agent-creation tutorial, the extension guide, contract migrations and the
