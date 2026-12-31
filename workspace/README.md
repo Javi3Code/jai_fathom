@@ -152,12 +152,25 @@ The viewer's keyboard-first interaction contract
 - **Searchable `?` cheatsheet** (`cheatsheetEntries` + `searchCheatsheet`):
   `?` opens the cheatsheet, the search input filters the listing
   (case-insensitive substring over keys + label + group; empty/invalid
-  queries are total), Escape / ✕ close it.
+  queries are total), Escape / ✕ close it. Escape closes the modal from
+  **any focus** while it is open (a document-level listener — the search
+  input is not the only focusable surface), and opening it from the ⌘K
+  palette command runner focuses the search input too (the re-focus is
+  deferred past the palette component's opener-restore after `run()`).
 - **Inline→session promotion** (`createSessionDraft` / `promoteSessionDraft`):
   a submitted prompt lands as an **inline draft** (the chip above the prompt
   bar); **P** (or the palette's *promote* command) promotes it to the harness
   session panel. The session drafts are immutable pure state — deterministic
-  `sdraft:N` ids, new arrays on every transition.
+  `sdraft:N` ids, new arrays on every transition. The viewer bounds the
+  listing (`SESSION_DRAFTS_MAX = 20` in `app.js`): past the cap the oldest
+  drafts are evicted first and the ids are re-indexed by position, so a long
+  keyboard session grows neither the array nor the panel without bound and
+  the ids stay unique. The eviction is **announced, never silent**: the status
+  line carries the number of oldest drafts dropped plus the cap. The draft
+  `scope` keeps the baseline «sin alcance» text when there is no selection —
+  the structural `null` of the scope chip never leaks into the draft field —
+  and the harness row renders the draft scope directly (single source of
+  truth, no masking fallback).
 - **Design gates**: contrast — existing `--fg-*` tokens only (no new colors);
   visible focus — the shell's `:focus-visible` accent ring;
   focus restored on close — the cheatsheet records its opener and restores
