@@ -184,6 +184,52 @@
       white-space: nowrap; pointer-events: none;
     }
     .chip.scope { color: var(--fg-accent); border-color: var(--fg-accent); }
+    /* --- ADR 0015 (T4/S5): the two-keystroke interaction surfaces — the
+       inline draft chip, the searchable `?` cheatsheet and the harness
+       session panel. Existing tokens only (contrast gate: --fg-ink on
+       --fg-surface/--glass-tint, --fg-accent for the keys); the visible
+       focus ring comes from the shell's :focus-visible rules; motion is
+       opt-in under prefers-reduced-motion: no-preference (motion gate). */
+    #pb-draft {
+      position: absolute; left: 50%; transform: translateX(-50%); bottom: 118px;
+      z-index: 6;
+      max-width: calc(100% - 24px);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: var(--fg-accent); border-color: var(--fg-accent);
+    }
+    #pb-draft[hidden] { display: none; }
+    #cheatsheet {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      z-index: 9;
+      width: min(560px, calc(100% - 24px));
+      max-height: 70%;
+      overflow-y: auto;
+      padding: var(--space-3);
+      border-radius: var(--radius-md);
+      box-shadow: var(--elev-3);
+    }
+    #cheatsheet[hidden] { display: none; }
+    .cs-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+    #cs-input { flex: 1; min-width: 0; }
+    #cs-close { flex: none; }
+    #cs-list { list-style: none; margin: 0; padding: 0; }
+    .cs-entry {
+      display: flex; align-items: baseline; gap: var(--space-2);
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+    }
+    .cs-entry:nth-child(odd) { background: var(--glass-tint); }
+    .cs-keys {
+      font: 600 11px var(--font-mono);
+      color: var(--fg-accent);
+      border: 1px solid var(--fg-hairline);
+      border-radius: 4px;
+      padding: 1px 6px;
+      white-space: nowrap;
+    }
+    .cs-label { flex: 1; font: var(--type-meta); color: var(--fg-ink); }
+    .cs-group { font: 10px var(--font-mono); color: var(--fg-muted); white-space: nowrap; }
+    .cs-empty { font: var(--type-meta); color: var(--fg-muted); text-align: center; padding: var(--space-3); }
     #review-bar {
       position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px;
       z-index: 7;
@@ -294,6 +340,15 @@
         transition: border-color var(--motion-fast) var(--ease-standard),
           background-color var(--motion-fast) var(--ease-standard);
       }
+      /* ADR 0015: the cheatsheet appearance is motion-gated too — under
+         prefers-reduced-motion: reduce it simply appears (no animation). */
+      #cheatsheet {
+        animation: cs-fade var(--motion-fast) var(--ease-standard);
+      }
+      @keyframes cs-fade {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
     }
     @media (max-width: 860px) {
       main { flex-direction: column; }
@@ -338,7 +393,7 @@
   <main>
     <div id="stage-wrap">
       <canvas id="stage" tabindex="0" role="application"
-              aria-label="FATHOM scene canvas. Drag to pan, scroll to zoom, click a node to select it. Arrow keys move between nodes, Enter selects, Escape clears the selection, plus and minus zoom, Control or Command with Z undoes and with shift redoes."></canvas>
+              aria-label="FATHOM scene canvas. Drag to pan, scroll to zoom, click a node to select it. Arrow keys move between nodes, Enter selects (Enter on an already selected node launches the primary action — a harness session draft), Escape clears the selection, plus and minus zoom, Control or Command with Z undoes and with shift redoes. ⌘K opens the command palette, ? opens the searchable cheatsheet, P promotes the inline draft to a harness session."></canvas>
       <div id="status" class="fg-glass fg-glass--soft" role="status" aria-live="polite">Connecting to the workspace bridge…</div>
       <!-- UX increment 1 (fathom-ux-workspace T1): the DOM-only ghost overlay
            layer — pending ledger proposals (GET /api/proposals, read-only) as
@@ -370,6 +425,24 @@
           <svg viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2.5 8.5 L14 3 L10.5 14.5 L8.5 9.5 Z"/></svg>
         </button>
         <span class="pb-hint" aria-hidden="true">⏎ proponer · voz · mano · prompt — una sola entrada (ADR 0015)</span>
+      </div>
+      <!-- ADR 0015 (T4/S5): the inline draft chip — the quick draft of the
+           inline→session promotion. A submitted prompt lands here as an
+           inline draft; P (or the ⌘K palette) promotes it to the harness
+           session panel. View-only: nothing is written (ADR 0005). -->
+      <div id="pb-draft" class="chip" role="status" hidden></div>
+      <!-- ADR 0015 (T4/S5): the searchable `?` cheatsheet — the
+           discoverability surface of the keyboard-first UI. `?` opens it, the
+           search input filters the listing, Escape / ✕ close it and restore
+           focus to the opener (design gate). -->
+      <div id="cheatsheet" class="fg-glass" role="dialog" aria-modal="true"
+           aria-label="Cheatsheet de atajos (buscable)" hidden>
+        <div class="cs-head">
+          <input id="cs-input" type="search" class="fg-focus" autocomplete="off"
+                 placeholder="Buscar atajo…" aria-label="Buscar en el cheatsheet">
+          <button id="cs-close" type="button" aria-label="Cerrar el cheatsheet">✕</button>
+        </div>
+        <ul id="cs-list" role="list" aria-label="Atajos de teclado"></ul>
       </div>
       <!-- T3: the anchored review bar — the decision point of the proposal
            flow (ADR 0005). Reuses the fg-review-bar structure/classes/material
@@ -407,6 +480,14 @@
       <h2>Colaboración</h2>
       <div id="collab-body"><p class="hint">Carga un espacio para ver el estado de colaboración:
         sesiones de agentes y cola de decisión (solo lectura).</p></div>
+      <!-- ADR 0015 (T4/S5): the harness session panel — the session drafts of
+           the two-keystroke model (⏎ on a selection) and the inline→session
+           promotion (P). Client-side view-only state: nothing here writes the
+           scene or the store (ADR 0005). -->
+      <h2>Sesiones de harness</h2>
+      <div id="harness-body"><p class="hint">Sin sesiones de harness — ⏎ sobre
+        una selección lanza una sesión (borrador de prototipo, ADR 0015); nada
+        se escribe en la escena.</p></div>
     </aside>
   </main>
   <pre id="err"></pre>

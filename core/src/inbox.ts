@@ -169,12 +169,6 @@ export interface SceneScan {
   scenes: ScannedSceneProposals[];
 }
 
-/** The result of one scan + inbox aggregation (v0.36 additive export). */
-export interface InboxScanResult {
-  inbox: InboxListResult;
-  scan: SceneScan;
-}
-
 /** Resolve and validate the page limit (the frozen integer 1..500 grammar). */
 function validateLimit(input: InboxListInput): number {
   // Limit validation runs BEFORE any filesystem access, mirroring the frozen
@@ -359,24 +353,6 @@ export function listInbox(
   // semantics: unrelated scenes are never read/validated, O(1) reads).
   const scan = scanSceneProposals(scenesDir, input.space_id);
   return buildInboxResult(board, scan, input, limit, nowMs);
-}
-
-/**
- * Scan the scene files ONCE and aggregate the inbox in the same pass (v0.36
- * additive export): returns both the inbox result and the scene scan, so the
- * pulse derives decided counts and the unfiltered scheduling snapshot without
- * re-reading any scene file. Under a space_id filter only the matching
- * space's scene is scanned (baseline listInbox semantics).
- */
-export function scanAndListInbox(
-  scenesDir: string,
-  input: InboxListInput = {},
-  nowMs: number = Date.now(),
-): InboxScanResult {
-  const limit = validateLimit(input);
-  const board = getBoard(scenesDir);
-  const scan = scanSceneProposals(scenesDir, input.space_id);
-  return { inbox: buildInboxResult(board, scan, input, limit, nowMs), scan };
 }
 
 /**

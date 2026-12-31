@@ -58,6 +58,15 @@
   var rbUndo = document.getElementById("rb-undo");
   var rbReject = document.getElementById("rb-reject");
   var palette = document.getElementById("palette");
+  // ADR 0015 (T4/S5): the two-keystroke interaction surfaces — the inline
+  // draft chip above the prompt bar, the harness session panel in the aside,
+  // and the searchable `?` cheatsheet.
+  var pbDraft = document.getElementById("pb-draft");
+  var harnessBody = document.getElementById("harness-body");
+  var cheatsheet = document.getElementById("cheatsheet");
+  var csInput = document.getElementById("cs-input");
+  var csList = document.getElementById("cs-list");
+  var csClose = document.getElementById("cs-close");
   // UX increment 1 (fathom-ux-workspace T1): the DOM-only ghost overlay layer
   // over the canvas — pending ledger proposals rendered as ghosts (the
   // renderer contract is untouched; ghosts are shell DOM, not scene nodes).
@@ -125,6 +134,10 @@
   // ({ sessions, inbox } — null until fetched; the panel degrades to a hint
   // on error or when empty). Read-only: nothing here writes the board.
   var collabData = null;
+  // ADR 0015: the session drafts of the inline→session promotion — view-only
+  // state owned by the pure helpers in ui-view.mjs (createSessionDraft /
+  // promoteSessionDraft). Nothing here writes the scene or the store.
+  var sessionDrafts = [];
 
   function state() { return history.state; }
   function setStatus(text) { statusEl.textContent = text; }
@@ -467,6 +480,7 @@
     renderInspector();
     setStatus("Propuesta pendiente " + rec.proposal_id +
       " seleccionada — preview en el inspector; ⏎/⌘⏎ acepta, R rechaza, U descarta (ADR 0005).");
+    refreshPaletteCommands();
   }
 
   function renderGhosts() {
@@ -830,6 +844,7 @@
     renderInspector();
     renderButtons();
     updateScopeChip();
+    refreshPaletteCommands();
   }
 
   // --- pointer: pan (drag background) + click select ---------------------------
@@ -956,6 +971,19 @@
       var focused = focusNode();
       if (!focused) return;
       e.preventDefault();
+      // ADR 0015 two-keystroke model: Enter on an ALREADY-SELECTED element
+      // launches the primary action (a harness session draft); otherwise
+      // Enter selects (shift+Enter stays additive — the previous behavior).
+      var enterAction = UI.resolveEnterAction({
+        sceneReady: !!model,
+        hasSelection: s.selection.length > 0,
+        focusedSelected: s.selection.indexOf(focused.id) >= 0,
+        shiftKey: e.shiftKey,
+      });
+      if (enterAction.action === UI.ENTER_ACTION_PRIMARY) {
+        launchSessionDraft(focused);
+        return;
+      }
       commitState(I.selectNode(s, focused.id, { additive: e.shiftKey }));
       setStatus(history.state.selection.indexOf(focused.id) >= 0
         ? "Selected: " + describe(focused)
@@ -1238,6 +1266,7 @@
     ghostSelectedId = null;
     renderReviewBar();
     renderInspector();
+    refreshPaletteCommands();
   }
 
   // A scene load (success or failure) resets the proposal flow: the pending
@@ -1254,11 +1283,14 @@
     // fresh scene always starts in the default skeleton-only mode.
     uiScene = null;
     uiViewMode = UI.DEFAULT_MODE;
+    // ADR 0015: the session drafts belong to the previous scene.
+    sessionDrafts = [];
     // UX increment 4 slice 2: the collaboration listing belongs to the
     // previous space — clear it with the rest of the flow state.
     collabData = null;
     renderReviewBar();
     renderGhosts();
+    renderDrafts();
     renderCollaboration();
     setProposalBusy(false);
     updateScopeChip();
@@ -1298,6 +1330,15 @@
         pbInput.value = "";
         setProposalBusy(false);
         renderReviewBar();
+        // ADR 0015: the submitted prompt lands as an INLINE draft (the quick
+        // draft above the prompt bar); P (or the ⌘K palette) promotes it to
+        // the harness session panel. View-only — nothing is written.
+        sessionDrafts = UI.createSessionDraft(sessionDrafts, {
+          scope: scopeTitle(),
+          prompt: text,
+          source: "prompt",
+        }, UI.SESSION_STATE_INLINE);
+        renderDrafts();
         // UX increment 1: the new pending proposal appears as a ghost on the
         // canvas (the ledger listing is read-only; nothing is written). The
         // listing enriches the candidate with its record (the variant set the
@@ -1379,26 +1420,30 @@
     setStatus("Preview descartado — la propuesta sigue pendiente en el ledger del bridge; nada se ha escrito (ADR 0005).");
   }
 
+  // The prompt scope title (the hand-anchored node, the live selection, or
+  // "sin alcance") — the single source shared by the scope chip and the
+  // ADR 0015 session drafts.
+  function scopeTitle() {
+    if (scopePinned) return scopePinned.title;
+    var s = state();
+    if (!model || s.selection.length === 0) return "sin alcance";
+    return s.selection.length === 1
+      ? byIdSafe(s.selection[s.selection.length - 1]).title
+      : s.selection.length + " nodos";
+  }
+
   // The prompt scope chip: the hand-anchored node when pinned, otherwise the
   // live canvas selection (the canvas-to-agent context of the artboards).
   function updateScopeChip() {
-    if (scopePinned) {
-      pbScope.textContent = "→ " + scopePinned.title;
-      pbScope.className = "chip scope";
-      pbHand.setAttribute("aria-pressed", "true");
-      return;
-    }
-    pbHand.setAttribute("aria-pressed", "false");
-    var s = state();
-    if (!model || s.selection.length === 0) {
+    pbHand.setAttribute("aria-pressed", scopePinned ? "true" : "false");
+    var title = scopeTitle();
+    if (title === "sin alcance") {
       pbScope.textContent = "sin alcance";
       pbScope.className = "chip";
-      return;
+    } else {
+      pbScope.textContent = "→ " + title;
+      pbScope.className = "chip scope";
     }
-    pbScope.textContent = s.selection.length === 1
-      ? "→ " + byIdSafe(s.selection[s.selection.length - 1]).title
-      : "→ " + s.selection.length + " nodos";
-    pbScope.className = "chip scope";
   }
 
   pbInput.addEventListener("keydown", function (e) {
@@ -1469,67 +1514,285 @@
     }
   });
 
-  // The ⌘K command palette (fg-palette, ui/components.js): the single keyboard
-  // door of the flow — propose from the prompt bar, decide the pending
-  // candidate, plus the existing read-only view commands.
-  if (palette) {
-    palette.commands = [
-      {
-        id: "prompt", label: "Escribir un prompt (barra embebida)",
-        keywords: "prompt proponer agente voz mano",
-        run: function () {
-          if (!model) { setStatus("Carga un espacio primero — la paleta propone sobre la escena cargada."); return; }
-          pbInput.focus();
-        },
-      },
-      {
-        id: "accept", label: "Aceptar la propuesta pendiente", shortcut: "⌘⏎",
-        keywords: "aceptar decidir propuesta variante candidata",
-        run: function () {
-          if (!pendingCandidate) { setStatus("No hay propuesta pendiente que aceptar."); return; }
-          decidePending("accepted");
-        },
-      },
-      {
-        id: "modify", label: "Modificar la propuesta pendiente (patch JSON)", shortcut: "M",
-        keywords: "modificar patch decidir propuesta variante",
-        run: function () {
-          if (!pendingCandidate) { setStatus("No hay propuesta pendiente que modificar."); return; }
-          modifyPending();
-        },
-      },
-      {
-        id: "reject", label: "Rechazar la propuesta pendiente", shortcut: "R",
-        keywords: "rechazar decidir propuesta",
-        run: function () {
-          if (!pendingCandidate) { setStatus("No hay propuesta pendiente que rechazar."); return; }
-          decidePending("rejected");
-        },
-      },
-      {
-        id: "dismiss", label: "Deshacer el preview pendiente", shortcut: "U",
-        keywords: "deshacer preview descartar",
-        run: function () {
-          if (!pendingCandidate) { setStatus("No hay preview pendiente que deshacer."); return; }
-          dismissPending();
-        },
-      },
-      {
-        id: "fit", label: "Ajustar la escena a la vista",
-        keywords: "fit ajustar vista zoom",
-        run: function () { btnFit.click(); },
-      },
-      {
-        id: "semantic", label: "Alternar la capa semántica",
-        keywords: "semantic capa relaciones",
-        run: function () { btnSemantic.click(); },
-      },
-      {
-        id: "clear", label: "Limpiar la selección",
-        keywords: "clear limpiar selección",
-        run: function () { btnClear.click(); },
-      },
-    ];
+  // --- ADR 0015 (T4/S5): the two-keystroke interaction contract -------------
+  //
+  // The ⌘K palette (fg-palette, ui/components.js) is the front door: its
+  // command list comes from the pure commandCatalog (PRIMARY group first —
+  // Enter launches the harness session on the selection; the SECONDARY group
+  // is the ⌘K secondary-actions panel; then the read-only VIEW commands).
+  // The `?` cheatsheet is the searchable discoverability surface (focus is
+  // restored to the opener on close), and the session drafts carry the
+  // inline→session promotion (a submitted prompt lands inline; P promotes it
+  // to the harness session panel). All view-only: nothing here writes the
+  // scene or the store — the only write path stays the proposal flow
+  // (ADR 0005), and the harness sessions are client-side prototype drafts.
+
+  // The most recent inline draft (the quick draft shown above the prompt
+  // bar), or null when there is none.
+  function latestInlineDraft() {
+    for (var i = sessionDrafts.length - 1; i >= 0; i -= 1) {
+      if (sessionDrafts[i].state === UI.SESSION_STATE_INLINE) return sessionDrafts[i];
+    }
+    return null;
+  }
+
+  // The inline draft chip (the most recent inline draft) + the harness
+  // session panel (the launched/promoted drafts). View-only rendering.
+  function renderDrafts() {
+    var inline = latestInlineDraft();
+    if (pbDraft) {
+      if (inline) {
+        pbDraft.hidden = false;
+        pbDraft.textContent = "borrador inline · " +
+          (inline.prompt || inline.scope || inline.draft_id) +
+          " — P promociona a sesión";
+      } else {
+        pbDraft.hidden = true;
+        pbDraft.textContent = "";
+      }
+    }
+    if (harnessBody) {
+      harnessBody.textContent = "";
+      var sessions = sessionDrafts.filter(function (d) {
+        return d.state === UI.SESSION_STATE_SESSION;
+      });
+      if (sessions.length === 0) {
+        harnessBody.appendChild(el("p", "hint",
+          "Sin sesiones de harness — ⏎ sobre una selección lanza una sesión (borrador de prototipo, ADR 0015); nada se escribe en la escena."));
+      } else {
+        for (var i = 0; i < sessions.length; i += 1) {
+          var d = sessions[i];
+          var div = el("div", "rel");
+          div.appendChild(el("span", "kind",
+            d.draft_id + " · " + (d.source === "enter" ? "⏎ acción primaria"
+              : d.source === "prompt" ? "prompt promovible" : d.source)));
+          div.appendChild(document.createTextNode(
+            (d.scope || "sin alcance") + (d.prompt ? " — «" + d.prompt + "»" : "")));
+          harnessBody.appendChild(div);
+        }
+      }
+    }
+    refreshPaletteCommands();
+  }
+
+  // The PRIMARY action of the two-keystroke model (ADR 0015): Enter on a
+  // selected element launches a harness session. In this read-only viewer the
+  // session is a client-side DRAFT in the harness panel — a view-state
+  // operation, never a scene/store write (the only write path stays the
+  // proposal flow, ADR 0005).
+  function launchSessionDraft(node) {
+    sessionDrafts = UI.createSessionDraft(sessionDrafts, {
+      scope: describe(node),
+      source: "enter",
+    }, UI.SESSION_STATE_SESSION);
+    renderDrafts();
+    setStatus("Sesión de harness (borrador) lanzada sobre «" + describe(node) +
+      "» — prototipo de interacción (ADR 0015): nada se escribe en la escena.");
+  }
+
+  // The inline→session promotion (ADR 0015): P (or the palette) flips the
+  // most recent inline draft to the harness session panel.
+  function promoteInlineDraft() {
+    var inline = latestInlineDraft();
+    if (!inline) {
+      setStatus("No hay borrador inline que promocionar — envía un prompt o lanza una sesión primero.");
+      return;
+    }
+    sessionDrafts = UI.promoteSessionDraft(sessionDrafts, inline.draft_id);
+    renderDrafts();
+    setStatus("Borrador " + inline.draft_id + " promovido a sesión de harness — prototipo de interacción (ADR 0015); nada se escribe en la escena.");
+  }
+
+  // The secondary action "copiar contexto": the selection context as text —
+  // the clipboard when the browser exposes it, the status line otherwise
+  // (read-only either way; nothing is written).
+  function copySelectionContext() {
+    var s = state();
+    if (!model || s.selection.length === 0) {
+      setStatus("Selecciona un nodo para copiar su contexto.");
+      return;
+    }
+    var lines = ["escena: " + (model.sceneId || currentSpaceId || "?")];
+    for (var i = 0; i < s.selection.length; i += 1) {
+      lines.push(describe(byIdSafe(s.selection[i])));
+    }
+    var text = lines.join("\n");
+    var flat = text.replace(/\n/g, " · ");
+    if (typeof navigator !== "undefined" && navigator.clipboard &&
+        typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(function () {
+        setStatus("Contexto copiado al portapapeles (" + s.selection.length + " nodo(s)).");
+      }).catch(function () {
+        setStatus("Contexto: " + flat + " — el portapapeles no está disponible.");
+      });
+    } else {
+      setStatus("Contexto: " + flat + " — el portapapeles no está disponible en este entorno.");
+    }
+  }
+
+  // --- ADR 0015: the searchable `?` cheatsheet -------------------------------
+  //
+  // The discoverability surface of the keyboard-first UI: `?` opens it, the
+  // search input filters the pure cheatsheetEntries listing, Escape / the
+  // close button close it and RESTORE focus to the opener (design gate), and
+  // the visible focus ring comes from the shell's :focus-visible rules.
+
+  var cheatsheetOpener = null;
+
+  function cheatsheetOpen() {
+    return !!(cheatsheet && !cheatsheet.hidden);
+  }
+
+  function renderCheatsheet(query) {
+    if (!csList) return;
+    csList.textContent = "";
+    var entries = UI.searchCheatsheet(query);
+    if (entries.length === 0) {
+      csList.appendChild(el("li", "cs-empty", "Sin resultados"));
+      return;
+    }
+    for (var i = 0; i < entries.length; i += 1) {
+      var entry = entries[i];
+      var li = el("li", "cs-entry");
+      li.appendChild(el("kbd", "cs-keys", entry.keys));
+      li.appendChild(el("span", "cs-label", entry.label));
+      li.appendChild(el("span", "cs-group", entry.group));
+      csList.appendChild(li);
+    }
+  }
+
+  function openCheatsheet() {
+    if (!cheatsheet || cheatsheetOpen()) return;
+    cheatsheetOpener = document.activeElement;
+    cheatsheet.hidden = false;
+    if (csInput) {
+      csInput.value = "";
+      renderCheatsheet("");
+      csInput.focus();
+    }
+  }
+
+  function closeCheatsheet() {
+    if (!cheatsheet || !cheatsheetOpen()) return;
+    cheatsheet.hidden = true;
+    // Design gate: focus is restored to the element that opened the cheatsheet.
+    if (cheatsheetOpener && typeof cheatsheetOpener.focus === "function") {
+      cheatsheetOpener.focus();
+    }
+    cheatsheetOpener = null;
+  }
+
+  if (csInput) {
+    csInput.addEventListener("input", function () { renderCheatsheet(csInput.value); });
+    csInput.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeCheatsheet();
+      }
+    });
+  }
+  if (csClose) {
+    csClose.addEventListener("click", function () { closeCheatsheet(); });
+  }
+
+  // `?` toggles the searchable cheatsheet (outside text fields and while the
+  // palette owns the keyboard).
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== "?") return;
+    if (shortcutTargetIsField(e)) return;
+    e.preventDefault();
+    if (cheatsheetOpen()) closeCheatsheet();
+    else openCheatsheet();
+  });
+
+  // P promotes the inline draft to the harness session panel — the promotion
+  // shortcut of the inline→session contract (ADR 0015).
+  document.addEventListener("keydown", function (e) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== "p" && e.key !== "P") return;
+    if (shortcutTargetIsField(e)) return;
+    if (cheatsheetOpen()) return;
+    e.preventDefault();
+    promoteInlineDraft();
+  });
+
+  // --- ADR 0015: the ⌘K palette front door (catalog-driven) ------------------
+  //
+  // The palette commands come from the pure commandCatalog (primary first —
+  // the front door), refreshed on every state change; the runners guard the
+  // context-disabled commands with a guiding status (the palette component
+  // has no disabled state).
+
+  function runPaletteCommand(id) {
+    var s = state();
+    switch (id) {
+      case "session":
+        if (!model || s.selection.length === 0) {
+          setStatus("Selecciona un nodo primero — la acción primaria (⏎) lanza la sesión sobre la selección.");
+          return;
+        }
+        launchSessionDraft(byIdSafe(s.selection[s.selection.length - 1]));
+        break;
+      case "promote":
+        promoteInlineDraft();
+        break;
+      case "prompt":
+        if (!model) { setStatus("Carga un espacio primero — la paleta propone sobre la escena cargada."); return; }
+        pbInput.focus();
+        break;
+      case "context":
+        copySelectionContext();
+        break;
+      case "accept":
+        if (!pendingCandidate) { setStatus("No hay propuesta pendiente que aceptar."); return; }
+        decidePending("accepted");
+        break;
+      case "modify":
+        if (!pendingCandidate) { setStatus("No hay propuesta pendiente que modificar."); return; }
+        modifyPending();
+        break;
+      case "reject":
+        if (!pendingCandidate) { setStatus("No hay propuesta pendiente que rechazar."); return; }
+        decidePending("rejected");
+        break;
+      case "dismiss":
+        if (!pendingCandidate) { setStatus("No hay preview pendiente que deshacer."); return; }
+        dismissPending();
+        break;
+      case "fit":
+        btnFit.click();
+        break;
+      case "semantic":
+        btnSemantic.click();
+        break;
+      case "clear":
+        btnClear.click();
+        break;
+      case "cheatsheet":
+        openCheatsheet();
+        break;
+    }
+  }
+
+  function refreshPaletteCommands() {
+    if (!palette) return;
+    var s = state();
+    var catalog = UI.commandCatalog({
+      sceneReady: !!model,
+      hasSelection: s.selection.length > 0,
+      pendingCandidate: !!pendingCandidate,
+      inlineDraft: !!latestInlineDraft(),
+    });
+    palette.commands = catalog.map(function (cmd) {
+      return {
+        id: cmd.id,
+        label: cmd.label,
+        shortcut: cmd.shortcut,
+        keywords: cmd.keywords,
+        run: function () { runPaletteCommand(cmd.id); },
+      };
+    });
   }
 
   // --- UX increment 4 slice 2: the read-only collaboration panel ---------------
@@ -1762,6 +2025,12 @@
     ephemeralState(I.panState(state(), 0, 0, model, viewSize));
   });
 
+  // ADR 0015: the interaction surfaces start closed/empty (the real DOM
+  // carries the hidden attributes; this normalizes the boot state), and the
+  // palette gets its catalog-driven commands before the first scene.
+  if (cheatsheet) cheatsheet.hidden = true;
+  if (pbDraft) pbDraft.hidden = true;
+  refreshPaletteCommands();
   setControlsEnabled(false);
   loadSpaces();
 })();

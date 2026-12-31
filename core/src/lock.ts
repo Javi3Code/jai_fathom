@@ -103,6 +103,15 @@ import { mkdir, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { FathomStoreError } from "./errors.js";
+import {
+  isTransientFsError,
+  retryBounded,
+  retryBoundedSync,
+  retryTransient,
+  retryTransientSync,
+  sleep,
+  sleepSync,
+} from "./fs-retry.js";
 
 /**
  * Lease duration: a lock whose owner record `expires` has passed is dead and
@@ -114,81 +123,6 @@ export const LOCK_STALE_MS = 30_000;
 export const LOCK_TIMEOUT_MS = 10_000;
 /** Retry interval while waiting for a lock. */
 export const LOCK_RETRY_MS = 25;
-
-/**
- * Bounded retry for the release path's rename-to-trash and its direct-removal
- * fallback (Windows resilience): Windows cannot rename or remove a directory
- * while another handle is open on it (an antivirus scanner, a concurrent
- * writer's temp file inside the directory) and fails transiently with
- * EPERM/EBUSY instead. The handle closes in milliseconds, so a short bounded
- * retry keeps the release clean instead of surfacing a typed error. A POSIX
- * rename of a free path succeeds on the first attempt, so the retry never
- * fires there and the linux/macos guarantees are unchanged.
- */
-const RELEASE_RETRY_ATTEMPTS = 3;
-/** Delay between release retries (the transient handle closes in ms). */
-const RELEASE_RETRY_DELAY_MS = 25;
-
-/**
- * True when an fs error is one of the transient Windows-style failures:
- * EPERM/EBUSY/EACCES — a handle is still open on the directory (an antivirus
- * scanner, a concurrent writer's temp file), or the directory is in
- * delete-pending state (removed, but a handle keeps it alive: Windows then
- * fails mkdir/rm with EPERM/EACCES instead of EEXIST/ENOENT). ENOENT is
- * NEVER transient here: a vanished path is a real state, not a retryable
- * condition. POSIX operations on free paths succeed on the first attempt,
- * so the bounded retry below never fires there.
- */
-function isTransientFsError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
-  return code === "EPERM" || code === "EBUSY" || code === "EACCES";
-}
-
-/**
- * Run `operation` with the SAME bounded retry as the release path
- * (RELEASE_RETRY_ATTEMPTS / RELEASE_RETRY_DELAY_MS), retrying ONLY on the
- * transient EPERM/EBUSY/EACCES. Returns null on success, or the LAST error
- * when the operation ultimately failed (transient retries exhausted, or a
- * non-transient error): callers treat a non-null result as "the lock is
- * still held / the cleanup is best-effort failed" and NEVER surface the raw
- * fs error. The acquire path routes every removal through this helper, so a
- * Windows transient failure ends in the typed lock_timeout (the wait loop
- * keeps the lock treated as held) instead of a raw error.
- */
-function retryTransientSync(operation: () => void): unknown {
-  let lastError: unknown = null;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      operation();
-      return null;
-    } catch (error) {
-      if (!isTransientFsError(error) || attempt >= RELEASE_RETRY_ATTEMPTS) {
-        lastError = error;
-        break;
-      }
-      sleepSync(RELEASE_RETRY_DELAY_MS);
-    }
-  }
-  return lastError;
-}
-
-/** Async mirror of retryTransientSync (same bounded retry, awaitable op). */
-async function retryTransient(operation: () => Promise<void>): Promise<unknown> {
-  let lastError: unknown = null;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await operation();
-      return null;
-    } catch (error) {
-      if (!isTransientFsError(error) || attempt >= RELEASE_RETRY_ATTEMPTS) {
-        lastError = error;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, RELEASE_RETRY_DELAY_MS));
-    }
-  }
-  return lastError;
-}
 
 /** The lease handle returned by acquire: owner identity + fencing token + expiry. */
 export interface LockLease {
@@ -215,10 +149,6 @@ function ownerFile(lockPath: string): string {
 /** The fencing counter sidecar file NEXT TO the lock directory. */
 function fenceFile(lockPath: string): string {
   return `${lockPath}.fence`;
-}
-
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 /** Atomic small-file write (temp + rename): readers never see a partial file. */
@@ -563,7 +493,7 @@ export async function acquireLock(lockPath: string): Promise<LockLease> {
       if (Date.now() >= deadline) {
         throw new FathomStoreError(`timed out acquiring lock ${lockPath}`, "lock_timeout");
       }
-      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+      await sleep(LOCK_RETRY_MS);
       continue;
     }
     // mkdir won: record the owner lease. A failure here is NOT a contention
@@ -803,6 +733,8 @@ async function reclaimStaleTrash(lockPath: string): Promise<void> {
  * still in place, so the release re-verifies ownership and falls back to a
  * direct removal (same bounded retry); if that also fails it throws the typed
  * `lock_error` and leaves the lock held (the lease expires on its own).
+ * The bounded retry budget lives in the shared transient-fs retry policy
+ * (core/src/fs-retry.ts).
  */
 export function releaseLockSync(lockPath: string, lease: LockLease): void {
   const current = readLease(lockPath);
@@ -814,28 +746,19 @@ export function releaseLockSync(lockPath: string, lease: LockLease): void {
   }
   // Ownership confirmed: move the lock to the trash (atomic) and re-verify
   // inside the moved directory. A transient non-ENOENT failure (Windows
-  // EPERM/EBUSY while a handle is open on the directory) is retried a bounded
-  // number of times before the direct-removal fallback — see
-  // RELEASE_RETRY_ATTEMPTS.
+  // EPERM/EBUSY while a handle is open on the directory) is retried with the
+  // shared bounded budget before the direct-removal fallback; ENOENT means
+  // the lock vanished between the ownership check and the rename.
   const trash = trashPathFor(lockPath);
-  let renamed = false;
-  let renameError: unknown = null;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      renameSync(lockPath, trash);
-      renamed = true;
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return; // vanished between the check and the rename: nothing to remove
-      }
-      renameError = error;
-      if (attempt >= RELEASE_RETRY_ATTEMPTS) break; // exhausted: fall back below
-      sleepSync(RELEASE_RETRY_DELAY_MS);
-    }
-  }
+  const renameError = retryBoundedSync(
+    () => renameSync(lockPath, trash),
+    (error) => (error as NodeJS.ErrnoException).code !== "ENOENT",
+  );
 
-  if (!renamed) {
+  if (renameError !== null) {
+    if ((renameError as NodeJS.ErrnoException).code === "ENOENT") {
+      return; // vanished between the check and the rename: nothing to remove
+    }
     // Non-ENOENT failure exhausted (EACCES/EPERM/EIO/EMFILE...): the lock
     // directory is STILL IN PLACE — never report success. Best effort:
     // re-verify ownership (a steal may have landed in the window) and remove
@@ -845,15 +768,11 @@ export function releaseLockSync(lockPath: string, lease: LockLease): void {
     // expires on its own.
     const recheck = readLease(lockPath);
     if (recheck !== null && recheck.owner === lease.owner) {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          rmSync(lockPath, { recursive: true, force: true });
-          return;
-        } catch {
-          if (attempt >= RELEASE_RETRY_ATTEMPTS) break;
-          sleepSync(RELEASE_RETRY_DELAY_MS);
-        }
-      }
+      const removalError = retryBoundedSync(
+        () => rmSync(lockPath, { recursive: true, force: true }),
+        () => true,
+      );
+      if (removalError === null) return;
     }
     throw new FathomStoreError(
       `cannot release lock ${lockPath}: ${(renameError as Error).message}`,
@@ -907,26 +826,17 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
   }
   const trash = trashPathFor(lockPath);
   // Bounded retry of the transient-failure path (Windows EPERM/EBUSY while a
-  // handle is open on the directory): see releaseLockSync and
-  // RELEASE_RETRY_ATTEMPTS.
-  let renamed = false;
-  let renameError: unknown = null;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rename(lockPath, trash);
-      renamed = true;
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return; // vanished between the check and the rename: nothing to remove
-      }
-      renameError = error;
-      if (attempt >= RELEASE_RETRY_ATTEMPTS) break; // exhausted: fall back below
-      await new Promise((resolve) => setTimeout(resolve, RELEASE_RETRY_DELAY_MS));
-    }
-  }
+  // handle is open on the directory): see releaseLockSync and the shared
+  // transient-fs retry policy (core/src/fs-retry.ts).
+  const renameError = await retryBounded(
+    () => rename(lockPath, trash),
+    (error) => (error as NodeJS.ErrnoException).code !== "ENOENT",
+  );
 
-  if (!renamed) {
+  if (renameError !== null) {
+    if ((renameError as NodeJS.ErrnoException).code === "ENOENT") {
+      return; // vanished between the check and the rename: nothing to remove
+    }
     // Non-ENOENT failure exhausted: the lock directory is STILL IN PLACE —
     // never report success. Best effort: re-verify ownership and remove the
     // lock directly (same bounded retry); if that fails too, surface the
@@ -934,15 +844,11 @@ export async function releaseLock(lockPath: string, lease: LockLease): Promise<v
     // See releaseLockSync.
     const recheck = readLease(lockPath);
     if (recheck !== null && recheck.owner === lease.owner) {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await rm(lockPath, { recursive: true, force: true });
-          return;
-        } catch {
-          if (attempt >= RELEASE_RETRY_ATTEMPTS) break;
-          await new Promise((resolve) => setTimeout(resolve, RELEASE_RETRY_DELAY_MS));
-        }
-      }
+      const removalError = await retryBounded(
+        () => rm(lockPath, { recursive: true, force: true }),
+        () => true,
+      );
+      if (removalError === null) return;
     }
     throw new FathomStoreError(
       `cannot release lock ${lockPath}: ${(renameError as Error).message}`,

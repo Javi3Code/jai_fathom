@@ -168,6 +168,16 @@ tests and design records can cite the iteration that introduced a change.
   keeps its exact input property sets — only the `change_kind` enum values widen
   by the four additive UI skeleton kinds — and `_scene_validate` validates 0.7.0.
   Existing tests pinning the current contract version updated to `0.7.0`.
+- **Windows lock-portability closeout — gating CI matrix**
+  (`.github/workflows/ci.yml`, `README.md`, `core/README.md`): `windows-latest` is
+  promoted into the gating `core` matrix (install/typecheck/build/test) and the
+  signal-only non-blocking `windows` job (`continue-on-error: true`) is removed — the
+  rename/rmdir-based userspace lock is hardened against Windows transient errors
+  (bounded EPERM/EBUSY/EACCES retries, delete-pending `mkdir` handling, v0.20 trash
+  sweep), pinned by `core/test/contract/v020-lock-stress.test.ts`. The stale
+  «not yet Windows-compatible» exclusion comment is replaced with the accurate
+  hardened-lock statement; README and `core/README.md` now document Windows as a
+  gating CI signal, no longer pending full validation.
 - **Single-scan board pulse** (`core/src/pulse.ts`, `core/src/inbox.ts`):
   `_board_pulse` derives the decided-proposal counts and the scheduling snapshot
   from the same scene scan `listInbox` performs — each scene file is read and
