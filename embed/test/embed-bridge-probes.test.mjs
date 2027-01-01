@@ -220,9 +220,12 @@ function freePort() {
 /**
  * Stop a spawned child with a deadline: SIGTERM first, then SIGKILL if the
  * child ignores it — a hung child can never hang the suite
- * (R4-probe1-sigterm-hang).
+ * (R4-probe1-sigterm-hang). The post-SIGKILL await is BOUNDED too
+ * (R4-stopchild-kill-await-unbounded): a second deadline after the SIGKILL —
+ * a child stuck past SIGKILL is reported with its pid instead of hanging the
+ * suite forever.
  */
-async function stopChild(child, graceMs = 5_000) {
+async function stopChild(child, graceMs = 5_000, killGraceMs = 5_000) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise((res) => child.once("exit", res));
   child.kill("SIGTERM");
@@ -232,10 +235,20 @@ async function stopChild(child, graceMs = 5_000) {
   });
   const outcome = await Promise.race([exited.then(() => "exited"), deadline]);
   clearTimeout(timer);
-  if (outcome === "deadline" && child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
+  if (outcome === "exited") return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGKILL");
+  let killTimer;
+  const killDeadline = new Promise((res) => {
+    killTimer = setTimeout(() => res("kill-deadline"), killGraceMs);
+  });
+  const killOutcome = await Promise.race([exited.then(() => "exited"), killDeadline]);
+  clearTimeout(killTimer);
+  if (killOutcome !== "exited") {
+    throw new Error(
+      `the embed bridge child (pid ${child.pid}) did not exit within ${killGraceMs}ms after SIGKILL`,
+    );
   }
-  await exited;
 }
 
 /**
@@ -288,21 +301,38 @@ async function spawnMainEntry(dir, attempts = 3) {
     });
     try {
       // Wait for the main entry to report it is listening (tsx cold start).
+      // The poll chain is CANCELLED on every failure path
+      // (R4-probe1-poll-chain-uncancelled): a failed probe leaves no live
+      // timers hanging the suite at exit.
       const listenLine = await new Promise((res, rej) => {
-        const timer = setTimeout(() => {
+        let pollTimer = null;
+        let settled = false;
+        const cancel = () => {
+          settled = true;
+          clearTimeout(deadlineTimer);
+          if (pollTimer !== null) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+          }
+        };
+        const deadlineTimer = setTimeout(() => {
+          if (settled) return;
+          cancel();
           rej(new Error(`the embed bridge did not start within 30s (stdout: ${stdout})`));
         }, 30_000);
         const check = () => {
+          if (settled) return;
           const line = stdout.split("\n").find((l) => l.includes("FATHOM embed bridge on"));
           if (line) {
-            clearTimeout(timer);
+            cancel();
             res(line);
-          } else {
-            setTimeout(check, 100);
+            return;
           }
+          pollTimer = setTimeout(check, 100);
         };
         child.once("exit", (code) => {
-          clearTimeout(timer);
+          if (settled) return;
+          cancel();
           rej(new Error(`the embed bridge exited early (code ${code}): ${stdout}${stderr}`));
         });
         check();
@@ -359,10 +389,15 @@ test("probe 1: the main entry binds 127.0.0.1 only and serves the handshake", as
       );
     } else {
       // lsof absent: self-reported fallback (R4-probe1-lsof-dependency).
+      // DEGRADED CHECK — labeled loudly in the assertion message: the child's
+      // self-reported listen address (the ACTUAL bound address from
+      // server.address(), R1-lsof-absent-bind-probe-degrades /
+      // R3-probe1-selfreport-fallback) is weaker than an OS-level lsof check,
+      // but the probe still runs instead of hard-requiring lsof.
       assert.match(
         listenLine,
         new RegExp(`FATHOM embed bridge on http://127\\.0\\.0\\.1:${port}\\b`),
-        `self-reported listen address must be loopback on the requested port (lsof unavailable), got: ${listenLine}`,
+        `DEGRADED CHECK (lsof absent — self-reported listen address, weaker than an OS-level check): the self-reported bind must be loopback on the requested port, got: ${listenLine}`,
       );
     }
 

@@ -50,11 +50,18 @@ are rejected with `405 method_not_allowed`; unknown `/embed` routes `404`.
 
 Feed teardown is accounted, not silent: an orderly client close and a
 socket-level feed failure (e.g. a client RST) run the same cleanup but bump
-distinct counters (`server.feedTeardownStats.closed` / `.errored`), and the
-errored path logs one sanitized line. Ledger load diagnostics are bounded and
-sanitized: hostile `proposal_id`s are escaped (they can never forge a log
-line) and per-entry warnings are capped with a single summary line, so a
-corrupt ledger cannot flood stderr.
+distinct counters (`server.feedTeardownStats.closed` / `.errored`, with
+lifetime totals `.closedTotal` / `.erroredTotal`), and the errored path logs
+one sanitized line. The accounting is bounded: the live counters roll over at
+`feedTeardownStatsCap` (default 1000) while the totals keep counting, the
+socket-level teardown listener attaches guaranteed (even when `res.socket` is
+null at setup or replaced later), and the errored-path log line is capped per
+server with a single summary line — a feed storm cannot flood stderr. Ledger
+load diagnostics are bounded and sanitized: hostile `proposal_id`s are escaped
+(they can never forge a log line) and per-entry warnings are capped with a
+single summary line, so a corrupt ledger cannot flood stderr. Log-value
+truncation is surrogate-safe (astral-plane characters are never cut in half)
+and its suffix reports the emitted (escaped) length.
 
 ## Polling cost (the feed trade-off)
 
@@ -95,7 +102,8 @@ ledger durable across a restart), scene reads, and the loopback Host/Origin
 guard.
 
 Durable verifier probes (`embed-bridge-probes.test.mjs`, adopted from the
-review handoff): the main-entry loopback bind (lsof when available, the
-child's self-reported listen address otherwise), malformed-body 400s with a
+review handoff): the main-entry loopback bind (lsof when available; otherwise
+the child's self-reported listen address — the ACTUAL bound address from
+`server.address()`, labeled as a degraded check), malformed-body 400s with a
 byte-identical scene (sha256), exactly-once feed emission, and ledger
 durability across a restart with a rejected decision.

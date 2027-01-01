@@ -197,20 +197,40 @@ export function resolveEmbedPort(env = process.env) {
 const LOG_ID_MAX_LEN = 80;
 
 /**
+ * Rollover cap for the live feed-teardown counters (R1-feed-teardown-stats-
+ * unbounded): a live counter never reaches the cap — it rolls over to zero
+ * and the lifetime total keeps counting, so the exposed shape stays fixed.
+ */
+const FEED_TEARDOWN_STATS_CAP = 1_000;
+
+/** Cap on per-server errored-teardown detail warnings (R4-feed-error-log-unbounded). */
+const FEED_ERROR_WARN_DETAIL_CAP = 5;
+
+/**
  * Sanitize an untrusted value interpolated into a console warning: escape
  * control characters (newlines, CR, NUL, ESC, ...) so a corrupted/hostile
  * value can never forge a log line, and truncate to a sane length so it
- * cannot flood the log.
+ * cannot flood the log. Truncation is SURROGATE-SAFE (R3-sanitize-
+ * truncation-surrogate): the cut never splits a surrogate pair — a dangling
+ * high surrogate at the cut is dropped. The truncation suffix reports the
+ * EMITTED (escaped) length, not the raw input's length (escapes expand the
+ * value, so the raw length would understate it). Exported for the contract
+ * tests (additive surface).
  */
-function sanitizeLogValue(value, maxLen = LOG_ID_MAX_LEN) {
+export function sanitizeLogValue(value, maxLen = LOG_ID_MAX_LEN) {
   const raw = String(value);
-  let out = raw.replace(/[\u0000-\u001F\u007F-\u009F]/g, (ch) =>
+  const escaped = raw.replace(/[\u0000-\u001F\u007F-\u009F]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
-  if (out.length > maxLen) {
-    out = `${out.slice(0, maxLen)}...(truncated, ${raw.length} chars)`;
+  if (escaped.length <= maxLen) {
+    return escaped;
   }
-  return out;
+  let cut = escaped.slice(0, maxLen);
+  const lastCodeUnit = cut.charCodeAt(cut.length - 1);
+  if (lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
+    cut = cut.slice(0, -1); // never leave a dangling high surrogate
+  }
+  return `${cut}...(truncated, ${escaped.length} chars)`;
 }
 
 // --- JSON helpers -------------------------------------------------------------
@@ -353,9 +373,16 @@ function handleHandshake(res, core) {
  * close and a socket-level feed failure run the SAME cleanup, but they are
  * distinguished for observability — the errored path bumps
  * `server.feedTeardownStats.errored` and logs one sanitized line; the closed
- * path bumps `server.feedTeardownStats.closed`.
+ * path bumps `server.feedTeardownStats.closed`. The counters are BOUNDED
+ * (R1-feed-teardown-stats-unbounded): live counters roll over at
+ * `feedTeardownStatsCap` while the lifetime totals (`closedTotal` /
+ * `erroredTotal`) keep counting, and the errored-path log line is capped per
+ * server with a single summary line (R4-feed-error-log-unbounded). The
+ * socket-level listener attaches GUARANTEED (R4-socket-listener-attach-gap):
+ * ServerResponse emits 'socket' on every assign/reassign, so the listener is
+ * attached even when res.socket is null at setup or replaced later.
  */
-function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients, feedTeardownStats) {
+function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients, feedTeardown) {
   if (!negotiateEmbedVersion(req, res)) return;
   const spaceId = searchParams.get("space_id");
   if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
@@ -396,18 +423,23 @@ function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients
     clearInterval(pollTimer);
     clearInterval(heartbeatTimer);
     sseClients.delete(res);
-    res.socket?.off("error", onSocketError);
+    if (attachedSocket) {
+      attachedSocket.off("error", onSocketError);
+      attachedSocket = null;
+    }
   };
   const noteTeardown = (kind, error) => {
     if (teardownKind !== null) return;
     teardownKind = kind;
     if (kind === "errored") {
-      feedTeardownStats.errored += 1;
-      console.warn(
+      feedTeardown.note("errored");
+      // BOUNDED (R4-feed-error-log-unbounded): the same detail-cap + summary
+      // pattern as the ledger load warnings — a feed storm cannot flood stderr.
+      feedTeardown.warnError(
         `embed: SSE feed torn down by a socket-level error (space_id=${sanitizeLogValue(spaceId)}): ${sanitizeLogValue(error?.message ?? error)}`,
       );
     } else {
-      feedTeardownStats.closed += 1;
+      feedTeardown.note("closed");
     }
     cleanup();
   };
@@ -417,7 +449,19 @@ function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients
   // Node surfaces socket-level failures (e.g. ECONNRESET when the client RSTs
   // the connection) on the SOCKET, not on res — listen there too so a
   // socket-level feed failure is distinguished from an orderly client close.
-  res.socket?.on("error", onSocketError);
+  // GUARANTEED attach (R4-socket-listener-attach-gap): ServerResponse emits
+  // 'socket' whenever a socket is assigned or replaced (assignSocket), so the
+  // listener attaches even when res.socket is null at setup or the socket is
+  // replaced later — the .errored accounting is guaranteed, not best-effort.
+  let attachedSocket = null;
+  const attachSocketError = (socket) => {
+    if (teardownKind !== null || !socket || socket === attachedSocket) return;
+    if (attachedSocket) attachedSocket.off("error", onSocketError);
+    attachedSocket = socket;
+    socket.on("error", onSocketError);
+  };
+  attachSocketError(res.socket);
+  res.on("socket", attachSocketError);
 
   const sendEvent = (event, data) => {
     if (!canWrite()) return;
@@ -1017,7 +1061,9 @@ function isLoopbackOrigin(value) {
  * against temp scenes dirs. `core` is the loaded core module (loadCore);
  * `scenesDir` is the resolved scenes directory; `ledgerPath` is the resolved
  * embed ledger file (resolveLedgerPath); `feedPollMs` / `heartbeatMs` tune
- * the SSE feed (defaults 1000 / 15000 ms).
+ * the SSE feed (defaults 1000 / 15000 ms); `feedTeardownStatsCap` bounds the
+ * live feed-teardown counters (default 1000 — R1-feed-teardown-stats-
+ * unbounded; the lifetime totals keep counting past the rollover).
  */
 export function createServer({
   scenesDir,
@@ -1025,6 +1071,7 @@ export function createServer({
   ledgerPath = resolveLedgerPath(),
   feedPollMs = 1000,
   heartbeatMs = 15_000,
+  feedTeardownStatsCap = FEED_TEARDOWN_STATS_CAP,
 }) {
   // The bridge's proposal ledger (ADR 0005 write path): pending proposals and
   // their recorded human decisions, keyed by proposal_id. DURABLE: loaded
@@ -1037,8 +1084,36 @@ export function createServer({
   const sseClients = new Set();
   // Feed teardown accounting (R4-feed-teardown-silent): orderly client closes
   // vs socket-level feed failures — exposed on the server for observability
-  // and pinned by the contract tests.
-  const feedTeardownStats = { closed: 0, errored: 0 };
+  // and pinned by the contract tests. BOUNDED (R1-feed-teardown-stats-
+  // unbounded): the live counters roll over at the cap (they never reach it)
+  // while the lifetime totals keep counting — the exposed shape is fixed, so
+  // a future serialization can never leak an unbounded per-client record.
+  const feedTeardownStats = { closed: 0, errored: 0, closedTotal: 0, erroredTotal: 0 };
+  const noteFeedTeardown = (kind) => {
+    const key = kind === "errored" ? "errored" : "closed";
+    feedTeardownStats[key] = (feedTeardownStats[key] + 1) % Math.max(1, feedTeardownStatsCap);
+    feedTeardownStats[`${key}Total`] += 1;
+  };
+  // Errored-teardown warnings are BOUNDED with the same pattern as the ledger
+  // load warnings (R4-feed-error-log-unbounded): at most
+  // FEED_ERROR_WARN_DETAIL_CAP detail lines per server, then ONE summary line
+  // — a feed storm cannot flood stderr.
+  let feedErrorWarnDetailEmitted = 0;
+  let feedErrorWarnSummaryEmitted = false;
+  const warnFeedTeardownError = (message) => {
+    if (feedErrorWarnDetailEmitted < FEED_ERROR_WARN_DETAIL_CAP) {
+      feedErrorWarnDetailEmitted += 1;
+      console.warn(message);
+      return;
+    }
+    if (!feedErrorWarnSummaryEmitted) {
+      feedErrorWarnSummaryEmitted = true;
+      console.warn(
+        `embed: suppressing further SSE feed errored-teardown warnings (per-server detail capped at ${FEED_ERROR_WARN_DETAIL_CAP}; the errored counter keeps counting)`,
+      );
+    }
+  };
+  const feedTeardown = { note: noteFeedTeardown, warnError: warnFeedTeardownError };
 
   const server = createHttpServer(async (req, res) => {
     // DNS-rebinding guard (the workspace bridge discipline): the bridge binds
@@ -1106,7 +1181,7 @@ export function createServer({
       return;
     }
     if (pathname === "/embed/feed") {
-      handleFeed(req, res, scenesDir, core, url.searchParams, { feedPollMs, heartbeatMs }, sseClients, feedTeardownStats);
+      handleFeed(req, res, scenesDir, core, url.searchParams, { feedPollMs, heartbeatMs }, sseClients, feedTeardown);
       return;
     }
     if (pathname.startsWith("/embed/scenes/")) {
@@ -1157,8 +1232,14 @@ if (isMain) {
   const server = createServer({ scenesDir, core, ledgerPath });
   // 127.0.0.1 only: the bridge is a local-first surface, never a network service.
   server.listen(port, "127.0.0.1", () => {
+    // Truthful self-report (R1-lsof-absent-bind-probe-degrades /
+    // R3-probe1-selfreport-fallback): log the ACTUAL bound address from
+    // server.address(), not the requested host — the lsof-absent probe
+    // fallback then verifies the real bind.
+    const bound = server.address();
+    const boundAddress = bound !== null && typeof bound === "object" ? bound.address : "127.0.0.1";
     console.log(
-      `FATHOM embed bridge on http://127.0.0.1:${port} — scenes dir: ${scenesDir} — ledger: ${ledgerPath}`,
+      `FATHOM embed bridge on http://${boundAddress}:${port} — scenes dir: ${scenesDir} — ledger: ${ledgerPath}`,
     );
   });
   server.on("error", (error) => {

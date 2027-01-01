@@ -33,6 +33,7 @@ import {
   resolveScenesDir,
   resolveLedgerPath,
   resolveEmbedPort,
+  sanitizeLogValue,
   EMBED_PROTOCOL_VERSION,
   SUPPORTED_EMBED_VERSIONS,
 } from "../server.mjs";
@@ -224,6 +225,56 @@ function storeScene(core, scenesDir, spaceId, title = "node") {
   });
   core.saveScene(scenesDir, scene);
   return scene;
+}
+
+/**
+ * RST one SSE feed connection mid-stream (the socket-level failure dance):
+ * connect, wait for the first byte, then resetAndDestroy the socket. Resolves
+ * once the RST has been sent — synchronization with the server-side teardown
+ * is the caller's job (waitForFeedTeardown), never a fixed wall-clock settle
+ * (R3-feed-teardown-reset-timing / R4-rst-probe-timing-assert).
+ */
+function resetFeedConnection(port, spaceId = "page%3Aalpha") {
+  return new Promise((resolve) => {
+    const req = nodeHttpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path: `/embed/feed?space_id=${spaceId}`,
+        method: "GET",
+        headers: { accept: "text/event-stream", "x-fathom-embed": EMBED_PROTOCOL_VERSION },
+      },
+      (res) => {
+        res.once("data", () => {
+          req.socket.resetAndDestroy();
+          resolve();
+        });
+      },
+    );
+    req.on("error", () => {}); // the RST surfaces as a client-side error; expected
+    req.end();
+  });
+}
+
+/**
+ * Wait until a feed-teardown LIFETIME TOTAL changes from its captured
+ * baseline, or the deadline expires (R3-feed-teardown-reset-timing /
+ * R4-rst-probe-timing-assert): the teardown tests synchronize on the stats
+ * delta instead of a fixed 250ms wall-clock settle, so they are neither
+ * flaky nor slow. The totals are watched (not the live counters) because the
+ * live counters roll over at the stats cap (R1-feed-teardown-stats-unbounded).
+ */
+async function waitForFeedTeardown(stats, key, fromTotal, { timeoutMs = 5_000, pollMs = 10 } = {}) {
+  const totalKey = `${key}Total`;
+  const deadline = Date.now() + timeoutMs;
+  while (stats[totalKey] === fromTotal) {
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `feed teardown '${key}' did not register within ${timeoutMs}ms (stats: ${JSON.stringify(stats)})`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
 }
 
 let core;
@@ -1269,7 +1320,12 @@ test("feed teardown distinguishes a socket-level failure from an orderly client 
   try {
     const stats = bridge.server.feedTeardownStats;
     assert.ok(stats, "the server must expose feed teardown stats");
-    const before = { closed: stats.closed, errored: stats.errored };
+    const before = {
+      closed: stats.closed,
+      errored: stats.errored,
+      closedTotal: stats.closedTotal,
+      erroredTotal: stats.erroredTotal,
+    };
 
     // SOCKET-LEVEL FAILURE: the client RSTs the connection mid-stream. The
     // feed must be cleaned up AND the teardown must be distinguished from an
@@ -1278,25 +1334,11 @@ test("feed teardown distinguishes a socket-level failure from an orderly client 
     const originalWarn = console.warn;
     console.warn = (...args) => warnings.push(args.join(" "));
     try {
-      await new Promise((resolve) => {
-        const req = nodeHttpRequest(
-          {
-            host: "127.0.0.1",
-            port: bridge.port,
-            path: "/embed/feed?space_id=page%3Aalpha",
-            method: "GET",
-            headers: { accept: "text/event-stream", "x-fathom-embed": EMBED_PROTOCOL_VERSION },
-          },
-          (res) => {
-            res.once("data", () => {
-              req.socket.resetAndDestroy();
-              setTimeout(resolve, 250);
-            });
-          },
-        );
-        req.on("error", () => {});
-        req.end();
-      });
+      await resetFeedConnection(bridge.port);
+      // EVENT-DRIVEN synchronization (R3-feed-teardown-reset-timing /
+      // R4-rst-probe-timing-assert): wait until the errored teardown registers
+      // in the stats instead of a fixed 250ms wall-clock settle.
+      await waitForFeedTeardown(stats, "errored", before.erroredTotal);
     } finally {
       console.warn = originalWarn;
     }
@@ -1320,7 +1362,8 @@ test("feed teardown distinguishes a socket-level failure from an orderly client 
     });
     await feed.waitFor(() => feed.events.some((event) => event.event === "ready"));
     feed.close();
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // EVENT-DRIVEN: the orderly-close counter registers without a fixed settle.
+    await waitForFeedTeardown(stats, "closed", before.closedTotal);
     assert.equal(stats.closed, before.closed + 1, "the orderly close must bump the closed counter");
     assert.equal(stats.errored, before.errored + 1, "the orderly close must not bump the errored counter");
 
@@ -1333,6 +1376,125 @@ test("feed teardown distinguishes a socket-level failure from an orderly client 
   } finally {
     await bridge.close();
   }
+});
+
+// --- R1-feed-teardown-stats-unbounded: bounded teardown stats -------------------------
+
+test("feedTeardownStats stays bounded: live counters roll over at the cap while the lifetime totals keep counting", async () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  const cap = 3;
+  const bridge = await startBridge(dir, core, {
+    feedPollMs: 25,
+    heartbeatMs: 10_000,
+    feedTeardownStatsCap: cap,
+  });
+  try {
+    const stats = bridge.server.feedTeardownStats;
+    assert.ok(stats, "the server must expose feed teardown stats");
+    // Five socket-level failures with a cap of 3: every live counter stays
+    // below the cap (rollover), while the lifetime total counts all five —
+    // a future serialization can never leak an unbounded per-client record.
+    for (let i = 0; i < 5; i++) {
+      await resetFeedConnection(bridge.port);
+      await waitForFeedTeardown(stats, "errored", i);
+    }
+    assert.ok(
+      stats.errored < cap,
+      `the live errored counter must stay below the cap (${cap}), got ${stats.errored}`,
+    );
+    assert.equal(stats.erroredTotal, 5, "the lifetime errored total must count every teardown");
+    assert.equal(stats.closed, 0);
+    assert.equal(stats.closedTotal, 0);
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- R4-feed-error-log-unbounded: bounded errored-teardown warnings -------------------
+
+test("errored-teardown warnings are bounded: detail cap + one summary line (a feed storm cannot flood stderr)", async () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  const bridge = await startBridge(dir, core, { feedPollMs: 25, heartbeatMs: 10_000 });
+  try {
+    const stats = bridge.server.feedTeardownStats;
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    try {
+      // Eight socket-level failures against the per-server detail cap: at
+      // most the detail-cap lines plus ONE summary line — the same bounded
+      // pattern as the ledger load warnings.
+      for (let i = 0; i < 8; i++) {
+        await resetFeedConnection(bridge.port);
+        await waitForFeedTeardown(stats, "errored", i);
+      }
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.ok(
+      warnings.length <= 6,
+      `expected at most 6 warning lines (detail cap + one summary), got ${warnings.length}: ${warnings.join(" | ")}`,
+    );
+    assert.ok(
+      warnings.some((warning) => /SSE feed/.test(warning)),
+      `the detail lines must describe the teardowns, got: ${warnings.join(" | ")}`,
+    );
+    assert.ok(
+      warnings.some((warning) => /suppress/i.test(warning)),
+      `one summary line must signal the suppression, got: ${warnings.join(" | ")}`,
+    );
+    for (const warning of warnings) {
+      assert.ok(!/[\n\r]/.test(warning), `warning must be single-line: ${JSON.stringify(warning)}`);
+    }
+    // The counters kept counting through the suppression.
+    assert.equal(stats.erroredTotal, 8);
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- R3-sanitize-truncation-surrogate: surrogate-safe truncation ----------------------
+
+test("sanitizeLogValue truncation never cuts a surrogate pair and the suffix reports the emitted length", () => {
+  const astral = "\u{1D49C}"; // 𝒜 — an astral-plane character (two UTF-16 code units)
+
+  // Case 1: the pair STRADDLES the default cap (80) — a naive slice(0, 80)
+  // would cut it in half (a dangling high surrogate). The trailing NUL makes
+  // the raw length differ from the escaped (emitted) length, pinning which
+  // length the suffix reports.
+  const value = "a".repeat(79) + astral + "x".repeat(50) + "\u0000";
+  const out = sanitizeLogValue(value);
+  assert.ok(out.includes("...(truncated,"), `the value must be truncated at the cap, got: ${out}`);
+  // No lone surrogates in either direction: the cut never splits a pair.
+  assert.doesNotMatch(out, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/, "no dangling high surrogate");
+  assert.doesNotMatch(out, /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, "no dangling low surrogate");
+  // The suffix reports the EMITTED (escaped) length, not the raw length.
+  const escaped = value.replace(/[\u0000-\u001F\u007F-\u009F]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  assert.notEqual(escaped.length, value.length, "fixture: escapes must expand the value (raw != emitted)");
+  const match = /\.\.\.\(truncated, (\d+) chars\)$/.exec(out);
+  assert.ok(match, `the truncation suffix is missing or malformed: ${out}`);
+  assert.equal(Number(match[1]), escaped.length, "the suffix must report the emitted length, not the raw length");
+  // The dangling high surrogate was dropped: the 79 ASCII chars before the
+  // pair survive and the pair itself is not emitted half-way.
+  assert.ok(out.startsWith("a".repeat(79)), "the 79 ASCII chars before the pair must survive");
+
+  // Case 2: the pair fits ENTIRELY before the cut — it survives intact (the
+  // surrogate-safe truncation never over-truncates).
+  const value2 = "a".repeat(78) + astral + "x".repeat(50);
+  const out2 = sanitizeLogValue(value2);
+  assert.ok(
+    out2.startsWith("a".repeat(78) + astral),
+    `a whole pair before the cut must survive, got: ${out2}`,
+  );
+  assert.doesNotMatch(out2, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/, "no dangling high surrogate");
+  assert.doesNotMatch(out2, /(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/, "no dangling low surrogate");
+
+  // Case 3: a value within the cap is returned escaped and untouched.
+  assert.equal(sanitizeLogValue("plain\nvalue"), "plain\\u000avalue");
 });
 
 test("loadLedger logs a per-entry warning when skipping a malformed entry (the well-formed rest load)", async () => {
