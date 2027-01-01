@@ -29,7 +29,7 @@ node embed/server.mjs
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FATHOM_EMBED_PORT` | `4174` | Listen port (bind is `127.0.0.1` only — local-first, spec §5). |
+| `FATHOM_EMBED_PORT` | `4174` | Listen port (bind is `127.0.0.1` only — local-first, spec §5). An explicitly empty value falls back to the default, like the sibling vars. |
 | `FATHOM_SCENES_DIR` | `./scenes` | Scenes directory (same resolution as the workspace bridge). |
 | `FATHOM_EMBED_LEDGER_PATH` | `./embed/embed-ledger.json` | Proposal ledger file — the only document written from HTTP. |
 
@@ -48,6 +48,22 @@ non-loopback Origin) is rejected with `403 forbidden_host` — the DNS-rebinding
 guard of the workspace bridge. Non-GET methods outside the two proposal POSTs
 are rejected with `405 method_not_allowed`; unknown `/embed` routes `404`.
 
+## Polling cost (the feed trade-off)
+
+The SSE feed detects changes by **polling**: every tick (`feedPollMs`, default
+1000 ms) and for **every subscriber**, the bridge re-reads the stored scene
+through the core `getScene` and re-serializes it (`JSON.stringify`) to compare
+against the last emitted baseline. The cost is therefore
+`O(subscribers × scene size)` per poll interval — reads and serialization,
+never writes. For the local-first, single-user target this is cheap and keeps
+the feed trivially correct (the validated upgrade-on-read path is the single
+source of truth; a degraded tick — deleted or mid-write scene — degrades
+silently). A file-watcher upgrade (push-based change detection) would remove
+the per-tick cost but is a later **additive** contract change: the feed
+payload is a notification either way, and hosts that prefer explicit control
+may use the polling fallback (`capabilities.feed: ["sse", "poll"]`) instead
+of subscribing.
+
 ## Relation to the workspace bridge and ADR 0017
 
 The workspace bridge (`workspace/server.mjs`) serves the browser viewer; this
@@ -61,7 +77,7 @@ versioned handshake and the SSE feed (ADR 0017 decision 1/4).
 ## Tests
 
 ```sh
-core/node_modules/.bin/tsx --test embed/test/embed-bridge.test.mjs
+core/node_modules/.bin/tsx --test embed/test/embed-bridge.test.mjs embed/test/embed-bridge-probes.test.mjs
 ```
 
 Contract tests (S3): handshake negotiation (match/mismatch/missing), SSE feed
@@ -69,3 +85,8 @@ emission on a scene change (isolated temp scenes dir), heartbeat + clean
 teardown, proposal create→decide record-only semantics (scene byte-identical,
 ledger durable across a restart), scene reads, and the loopback Host/Origin
 guard.
+
+Durable verifier probes (`embed-bridge-probes.test.mjs`, adopted from the
+review handoff): the main-entry loopback bind (lsof), malformed-body 400s
+with a byte-identical scene (sha256), exactly-once feed emission, and ledger
+durability across a restart with a rejected decision.

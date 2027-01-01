@@ -100,7 +100,7 @@
  *   FATHOM_SCENES_DIR=/path/to/scenes core/node_modules/.bin/tsx embed/server.mjs
  */
 import { createServer as createHttpServer } from "node:http";
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -171,6 +171,16 @@ export function resolveScenesDir(env = process.env) {
 /** Resolve the embed ledger path: FATHOM_EMBED_LEDGER_PATH env, then ./embed/embed-ledger.json (the scenesDir resolution order — an explicitly empty env value falls back to the default). */
 export function resolveLedgerPath(env = process.env) {
   return env.FATHOM_EMBED_LEDGER_PATH || "./embed/embed-ledger.json";
+}
+
+/**
+ * Resolve the listen port: FATHOM_EMBED_PORT env, then 4174 (the sibling env
+ * vars' resolution order — an explicitly empty env value falls back to the
+ * default instead of aborting startup). Garbage/out-of-range values still
+ * resolve to numbers the main entry rejects (NaN / <=0 / >65535 -> exit 2).
+ */
+export function resolveEmbedPort(env = process.env) {
+  return Number(env.FATHOM_EMBED_PORT || 4174);
 }
 
 // --- JSON helpers -------------------------------------------------------------
@@ -304,8 +314,12 @@ function handleHandshake(res, core) {
  * validated, upgrade-on-read path) and emits a `scene-updated` notification
  * whenever the validated scene changes. A tick whose read fails (the scene
  * was deleted, or the file is mid-write) degrades silently — the feed never
- * crashes and never emits an invalid scene. Heartbeat comments keep the
- * stream alive; the timers are cleared on client disconnect (clean teardown).
+ * crashes and never emits an invalid scene. Writes to a closed response are
+ * guarded (a destroyed/ended response is never written, and a res 'error'
+ * tears the feed down like a disconnect): a write to a closed response would
+ * emit an unhandled 'error' event and crash the process. Heartbeat comments
+ * keep the stream alive; the timers are cleared on client disconnect (clean
+ * teardown).
  */
 function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients) {
   if (!negotiateEmbedVersion(req, res)) return;
@@ -333,7 +347,24 @@ function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients
     "connection": "keep-alive",
   });
   res.flushHeaders();
+
+  // Write-after-close guard: a write to a closed/ended response emits an
+  // unhandled 'error' event (which crashes the process), so every write goes
+  // through the canWrite() check, and a res 'error' tears the feed down
+  // exactly like a disconnect (clean teardown).
+  let pollTimer;
+  let heartbeatTimer;
+  const canWrite = () => !res.destroyed && !res.writableEnded;
+  const cleanup = () => {
+    clearInterval(pollTimer);
+    clearInterval(heartbeatTimer);
+    sseClients.delete(res);
+  };
+  res.on("close", cleanup);
+  res.on("error", cleanup);
+
   const sendEvent = (event, data) => {
+    if (!canWrite()) return;
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   sendEvent("ready", {
@@ -346,7 +377,7 @@ function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients
   // the baseline; a tick that cannot read (deleted scene, mid-write file)
   // degrades silently instead of emitting or crashing.
   let lastSerialized = JSON.stringify(baseline);
-  const pollTimer = setInterval(() => {
+  pollTimer = setInterval(() => {
     let current;
     try {
       current = core.getScene(scenesDir, spaceId);
@@ -362,17 +393,11 @@ function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients
       changed_at: new Date().toISOString(),
     });
   }, options.feedPollMs);
-  const heartbeatTimer = setInterval(() => {
+  heartbeatTimer = setInterval(() => {
+    if (!canWrite()) return;
     res.write(": heartbeat\n\n");
   }, options.heartbeatMs);
 
-  // Clean teardown: client disconnect clears both timers and untracks the feed.
-  const cleanup = () => {
-    clearInterval(pollTimer);
-    clearInterval(heartbeatTimer);
-    sseClients.delete(res);
-  };
-  res.on("close", cleanup);
   sseClients.add(res);
 }
 
@@ -639,6 +664,16 @@ function handleDecide(res, scenesDir, core, ledger, rawId, body) {
     return;
   }
 
+  // Bridge-side actor validation (mirrors the propose route and the
+  // documented contract): a missing/empty/non-string actor is a typed
+  // invalid_input failure BEFORE any scene I/O — the core would reject it
+  // too, but the bridge never forwards an invalid decision body to the core.
+  const actor = body.actor;
+  if (typeof actor !== "string" || actor.trim() === "") {
+    sendError(res, 400, "invalid_input", "actor must be a non-empty string");
+    return;
+  }
+
   let scene;
   try {
     scene = core.getScene(scenesDir, entry.space_id);
@@ -663,7 +698,7 @@ function handleDecide(res, scenesDir, core, ledger, rawId, body) {
   const decision = {
     proposal_id: proposalId,
     outcome: body.outcome,
-    actor: body.actor,
+    actor,
   };
   if (body.selected_variant !== undefined) {
     if (typeof body.selected_variant !== "string" || body.selected_variant.trim() === "") {
@@ -782,12 +817,27 @@ function loadLedger(ledgerPath) {
     return new Map();
   }
   const entries = new Map();
-  for (const item of raw) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+  for (const [index, item] of raw.entries()) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      console.warn(`embed: skipping malformed ledger entry #${index}: not an object`);
+      continue;
+    }
     const { proposal_id, space_id, record } = item;
-    if (typeof proposal_id !== "string" || typeof space_id !== "string") continue;
-    if (record === null || typeof record !== "object" || Array.isArray(record)) continue;
-    if (record.proposal_id !== proposal_id) continue; // key/record mismatch: skip
+    if (typeof proposal_id !== "string" || typeof space_id !== "string") {
+      console.warn(`embed: skipping malformed ledger entry #${index}: proposal_id/space_id must be strings`);
+      continue;
+    }
+    if (record === null || typeof record !== "object" || Array.isArray(record)) {
+      console.warn(`embed: skipping malformed ledger entry #${index} ('${proposal_id}'): record must be an object`);
+      continue;
+    }
+    if (record.proposal_id !== proposal_id) {
+      // key/record mismatch: skip
+      console.warn(
+        `embed: skipping malformed ledger entry #${index} ('${proposal_id}'): record.proposal_id does not match the entry key`,
+      );
+      continue;
+    }
     entries.set(proposal_id, { space_id, record });
   }
   return entries;
@@ -797,16 +847,25 @@ function loadLedger(ledgerPath) {
  * Persist the ledger ATOMICALLY (write a temp file in the same directory, then
  * rename over the target — a reader never sees a half-written ledger). A
  * persistence failure degrades to a warning: the in-memory ledger stays the
- * working set and the bridge keeps serving.
+ * working set and the bridge keeps serving. The temp file is removed on BOTH
+ * failure paths (the write and the rename) so a failed persist never leaves
+ * an orphaned temp file behind.
  */
 function persistLedger(ledgerPath, entries) {
+  const dir = dirname(ledgerPath);
+  const tmp = join(dir, `.${basename(ledgerPath)}.${process.pid}.tmp`);
   try {
-    const dir = dirname(ledgerPath);
     mkdirSync(dir, { recursive: true });
-    const tmp = join(dir, `.${basename(ledgerPath)}.${process.pid}.tmp`);
     writeFileSync(tmp, JSON.stringify(ledgerToDisk(entries), null, 2) + "\n", "utf8");
     renameSync(tmp, ledgerPath);
   } catch (error) {
+    // Best-effort cleanup of the temp file (it may not exist if the write
+    // itself failed before creating it); the warning stays the only signal.
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // nothing to remove
+    }
     console.warn(`embed: could not persist the proposal ledger: ${error?.message ?? error}`);
   }
 }
@@ -1007,7 +1066,7 @@ if (isMain) {
   const core = await loadCore();
   const scenesDir = resolveScenesDir();
   const ledgerPath = resolveLedgerPath();
-  const port = Number(process.env.FATHOM_EMBED_PORT ?? 4174);
+  const port = resolveEmbedPort();
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     console.error(`embed: invalid FATHOM_EMBED_PORT '${process.env.FATHOM_EMBED_PORT}'`);
     process.exit(2);
