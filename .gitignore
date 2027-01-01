@@ -16,3 +16,8 @@ build/
 # workspace/server.mjs (UX increment 4 — the default ledger path; running the
 # bridge from the repo root must not create an untracked file).
 workspace/proposal-ledger.json
+
+# Runtime scene data (default scenes dir): board, scenes, command log and lock
+# fences are runtime artifacts, not source — running the bridge from the repo
+# root must not create untracked files.
+scenes/
