@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 | Release | Date | One-liner |
 | --- | --- | --- |
-| [Unreleased](#unreleased) | — | merged, not yet released |
+| [0.2.0](#020--2027-01-01) | 2027-01-01 | Embed Protocol bridge, UI skeleton 0.7.0, Rhizoma adapter and hardening since 0.1.2 |
 | [0.1.2](#012--2026-12-25) | 2026-12-25 | Backlog sweep (T1–T4): product improvements and backlog liquidation |
 | [0.1.1](#011--2026-12-22) | 2026-12-22 | Hardening and design iteration after the first public release |
 | [0.1.0](#010--2026-12-22) | 2026-12-22 | First public release |
@@ -23,10 +23,15 @@ complexity pins, interaction-matrix suites, and the rest) ship in 0.1.1. The pub
 version sequence is 0.1.0 → 0.1.1 → 0.1.2; the internal labels exist so code comments,
 tests and design records can cite the iteration that introduced a change.
 
-## [Unreleased]
+## [0.2.0] — 2027-01-01
+
+Embed Protocol bridge, UI skeleton 0.7.0, Rhizoma memory adapter, crash-recovery contracts and hardening since 0.1.2.
+
+> **Highlight** — the Embed Protocol bridge (`embed/`): any host app (desktop, web, agent app) can embed FATHOM through a versioned handshake, a live SSE scene feed and the record-only proposal → human-decision flow, or redesign its own UI over the scene JSON.
 
 ### Added
 
+- **Embed Protocol bridge** (`embed/`, ADR 0017): dependency-free HTTP bridge for host apps — versioned handshake (`embed_protocol_version` via `X-Fathom-Embed`), live SSE scene-change feed, record-only proposal → preview → human-decision flow (ADR 0005), loopback-only bind with Host/Origin guard; docs `docs/ai/design/embed-protocol.md` + `docs/ai/integration-hosts.md` (routes for Jai full agent, agentOs, PiP); 45 contract tests.
 - **Optional Rhizoma memory-provider adapter (increment 1)**
   (`core/src/integrations/`): a generic `MemoryProvider` abstraction with
   `RhizomaMcpAdapter` (search/related via MCP stdio — the product-facing primary
@@ -539,6 +544,7 @@ diagrams, and ends as a designed system.
   door, orbital composition, custom relation-glyph system, and flocking agent motes.
 - Apache 2.0-NC license and third-party notices.
 
+[0.2.0]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.2.0
 [0.1.2]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.2
 [0.1.1]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.1
 [0.1.0]: https://github.com/Javi3Code/jai_fathom/releases/tag/v0.1.0
