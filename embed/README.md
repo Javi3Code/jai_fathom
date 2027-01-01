@@ -29,7 +29,7 @@ node embed/server.mjs
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FATHOM_EMBED_PORT` | `4174` | Listen port (bind is `127.0.0.1` only — local-first, spec §5). An explicitly empty value falls back to the default, like the sibling vars. |
+| `FATHOM_EMBED_PORT` | `4174` | Listen port (bind is `127.0.0.1` only — local-first, spec §5). An explicitly empty value falls back to the default with a warning, like the sibling vars. |
 | `FATHOM_SCENES_DIR` | `./scenes` | Scenes directory (same resolution as the workspace bridge). |
 | `FATHOM_EMBED_LEDGER_PATH` | `./embed/embed-ledger.json` | Proposal ledger file — the only document written from HTTP. |
 
@@ -47,6 +47,14 @@ Every request is Host/Origin-checked before routing: a non-loopback Host (or
 non-loopback Origin) is rejected with `403 forbidden_host` — the DNS-rebinding
 guard of the workspace bridge. Non-GET methods outside the two proposal POSTs
 are rejected with `405 method_not_allowed`; unknown `/embed` routes `404`.
+
+Feed teardown is accounted, not silent: an orderly client close and a
+socket-level feed failure (e.g. a client RST) run the same cleanup but bump
+distinct counters (`server.feedTeardownStats.closed` / `.errored`), and the
+errored path logs one sanitized line. Ledger load diagnostics are bounded and
+sanitized: hostile `proposal_id`s are escaped (they can never forge a log
+line) and per-entry warnings are capped with a single summary line, so a
+corrupt ledger cannot flood stderr.
 
 ## Polling cost (the feed trade-off)
 
@@ -87,6 +95,7 @@ ledger durable across a restart), scene reads, and the loopback Host/Origin
 guard.
 
 Durable verifier probes (`embed-bridge-probes.test.mjs`, adopted from the
-review handoff): the main-entry loopback bind (lsof), malformed-body 400s
-with a byte-identical scene (sha256), exactly-once feed emission, and ledger
+review handoff): the main-entry loopback bind (lsof when available, the
+child's self-reported listen address otherwise), malformed-body 400s with a
+byte-identical scene (sha256), exactly-once feed emission, and ledger
 durability across a restart with a rejected decision.

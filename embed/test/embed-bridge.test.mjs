@@ -9,8 +9,12 @@
  * proposal flow (create -> decide leaves the scene byte-identical and the
  * ledger durable, bridge-side actor validation, selected_variant validation),
  * the scene read route, the loopback Host/Origin guard (403 forbidden_host),
- * and the ledger hardening (per-entry malformed warnings, no orphaned temp
- * files on a failed persist).
+ * the ledger hardening (per-entry malformed warnings, no orphaned temp
+ * files on a failed persist), the hygiene slice (sanitized + bounded ledger
+ * load warnings, feed teardown accounting — socket-level failure vs orderly
+ * close — the empty-port fallback warning, and the core-side pins: an
+ * actorless decision is rejected by the core itself, and 'modified' on a
+ * variants proposal requires selected_variant like 'accepted').
  *
  * Run under tsx (the bridge loads core/src through tsx, no build step):
  *
@@ -65,6 +69,7 @@ async function startBridge(scenesDir, core, options = {}) {
   return {
     base: `http://127.0.0.1:${port}`,
     port,
+    server,
     close: () =>
       new Promise((resolve) => {
         server.close(resolve);
@@ -1016,6 +1021,319 @@ test("GET /embed/feed survives mass client disconnects during active polling (wr
 });
 
 // --- R4-004: loadLedger warns per malformed entry --------------------------------------
+
+// --- R1-port-empty-fallback + R4-port-empty-fallback: the empty-value fallback stays, but it is no longer silent ---
+
+test("resolveEmbedPort warns when falling back from an explicitly empty FATHOM_EMBED_PORT (observability for the old loud abort)", () => {
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    // The fallback itself is unchanged: an explicitly empty value still resolves to 4174.
+    assert.equal(resolveEmbedPort({ FATHOM_EMBED_PORT: "" }), 4174);
+    assert.equal(
+      warnings.length,
+      1,
+      `expected exactly one warning for the empty-value fallback, got ${warnings.length}: ${warnings.join(" | ")}`,
+    );
+    assert.match(warnings[0], /FATHOM_EMBED_PORT/);
+    assert.match(warnings[0], /4174/);
+    // A missing value (the normal default case) and a valid value never warn.
+    warnings.length = 0;
+    assert.equal(resolveEmbedPort({}), 4174);
+    assert.equal(resolveEmbedPort({ FATHOM_EMBED_PORT: "5000" }), 5000);
+    assert.equal(
+      warnings.length,
+      0,
+      `no warning expected for missing/valid values, got: ${warnings.join(" | ")}`,
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+// --- R1-decide-actor-tightening: pin the core-side assumption the bridge tightening relies on ---
+
+test("core decideProposal itself rejects an actorless decision (the bridge's actor check mirrors a core contract)", () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  let scene = core.getScene(dir, "page:alpha");
+  scene = core.proposeAction(scene, {
+    change_kind: "create",
+    target: "page:alpha",
+    preview: "propose a node",
+    origin: "agent:test-harness",
+    payload: {
+      category: "nodes",
+      input: {
+        semantic_type: "concept",
+        title: "proposed node",
+        provenance: { kind: "human", origin: "test" },
+        key: "A2",
+      },
+    },
+  });
+  const proposalId = scene.semantic_layer.agent_actions.at(-1).proposal_id;
+
+  // The bridge's decide route validates the actor bridge-side BEFORE any
+  // scene I/O; this pin makes the safety assumption visible in the suite: the
+  // core would reject an actorless decision too (typed invalid_input), so the
+  // bridge tightening never lets an actorless decision through.
+  for (const badActor of [undefined, "", "   ", 42, null]) {
+    const decision = { proposal_id: proposalId, outcome: "accepted" };
+    if (badActor !== undefined) decision.actor = badActor;
+    assert.throws(
+      () => core.decideProposal(scene, decision),
+      (err) =>
+        err instanceof core.FathomError &&
+        err.code === "invalid_input" &&
+        /actor must be a non-empty string/.test(err.message),
+      `core decideProposal must reject actor ${JSON.stringify(badActor)}`,
+    );
+  }
+  // The rejected decisions touched nothing: the proposal is still pending.
+  const pending = scene.semantic_layer.agent_actions.find((action) => action.proposal_id === proposalId);
+  assert.equal(pending.state, "pending");
+});
+
+// --- R3-004 residual: the 'modified' outcome on a variants proposal behaves like accepted ---
+
+test("POST decide: outcome 'modified' on a variants proposal requires selected_variant like accepted (core-owned mapping)", async () => {
+  const dir = makeTempDir();
+  const ledgerPath = join(makeTempDir(), "embed-ledger.json");
+  storeScene(core, dir, "page:alpha", "node");
+  const sceneFile = join(dir, `${encodeURIComponent("page:alpha")}.json`);
+  const before = readFileSync(sceneFile, "utf8");
+  const bridge = await startBridge(dir, core, { ledgerPath });
+  try {
+    const variants = [
+      {
+        variant_id: "v1",
+        label: "First",
+        payload: {
+          category: "nodes",
+          input: {
+            semantic_type: "concept",
+            title: "variant one",
+            provenance: { kind: "human", origin: "test" },
+            key: "B1",
+          },
+        },
+      },
+      {
+        variant_id: "v2",
+        label: "Second",
+        payload: {
+          category: "nodes",
+          input: {
+            semantic_type: "concept",
+            title: "variant two",
+            provenance: { kind: "human", origin: "test" },
+            key: "B2",
+          },
+        },
+      },
+    ];
+    const created = await rawPost(bridge.port, "/embed/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      variants,
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    const proposalId = JSON.parse(created.body).proposal_id;
+    const decidePath = `/embed/proposals/${encodeURIComponent(proposalId)}/decide`;
+
+    // 'modified' WITHOUT selected_variant on a variants proposal: the core
+    // requires it exactly like 'accepted' (the core owns the mapping; the
+    // bridge maps the typed failure to 400 invalid_input).
+    const missing = await rawPost(bridge.port, decidePath, {
+      outcome: "modified",
+      actor: "human:operator",
+    });
+    assert.equal(missing.status, 400, `expected 400, got ${missing.status}: ${missing.body}`);
+    assert.equal(JSON.parse(missing.body).error.code, "invalid_input");
+    assert.match(JSON.parse(missing.body).error.message, /requires 'selected_variant'/);
+
+    // The failed decide left the ledger pending and the scene untouched.
+    const pending = JSON.parse(readFileSync(ledgerPath, "utf8"));
+    assert.equal(
+      pending.entries.find((item) => item.proposal_id === proposalId).record.state,
+      "pending",
+    );
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must be byte-identical");
+
+    // 'modified' WITH a valid selected_variant: recorded like accepted (the
+    // decision carries the selection and the rejected candidates as
+    // ids+labels); the scene stays byte-identical (record-only).
+    const decided = await rawPost(bridge.port, decidePath, {
+      outcome: "modified",
+      actor: "human:operator",
+      selected_variant: "v1",
+    });
+    assert.equal(decided.status, 200, `expected 200, got ${decided.status}: ${decided.body}`);
+    const decidedBody = JSON.parse(decided.body);
+    assert.equal(decidedBody.state, "modified");
+    assert.equal(decidedBody.decision.selected_variant, "v1");
+    assert.deepEqual(decidedBody.decision.rejected_variants, [{ variant_id: "v2", label: "Second" }]);
+    assert.equal(readFileSync(sceneFile, "utf8"), before, "scene file must stay byte-identical (record-only)");
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- R1-ledger-log-injection + R4-ledger-warning-unbounded: sanitized, bounded load warnings ---
+
+test("loadLedger sanitizes hostile proposal_ids and caps per-entry warnings (no log forgery, bounded stderr)", async () => {
+  const dir = makeTempDir();
+  const ledgerPath = join(makeTempDir(), "embed-ledger.json");
+  storeScene(core, dir, "page:alpha", "node");
+  // Seed a well-formed entry through the bridge so the ledger has a valid record.
+  const bridge = await startBridge(dir, core, { ledgerPath });
+  let proposalId;
+  try {
+    const created = await rawPost(bridge.port, "/embed/proposals", {
+      space_id: "page:alpha",
+      actor: "agent:test-harness",
+      change_kind: "create",
+      payload: {
+        category: "nodes",
+        input: {
+          semantic_type: "concept",
+          title: "proposed node",
+          provenance: { kind: "human", origin: "test" },
+          key: "A2",
+        },
+      },
+    });
+    assert.equal(created.status, 201, `expected 201, got ${created.status}: ${created.body}`);
+    proposalId = JSON.parse(created.body).proposal_id;
+  } finally {
+    await bridge.close();
+  }
+
+  // Inject twelve malformed entries whose proposal_id is hostile: an embedded
+  // newline + a forged log prefix, NUL/ESC control characters, and an
+  // oversized tail. A corrupted/hostile ledger must not be able to forge log
+  // lines or flood stderr.
+  const hostileId = `prp:evil\nembed: FAKE LOG LINE\u0000\u001b[31m${"x".repeat(500)}`;
+  const onDisk = JSON.parse(readFileSync(ledgerPath, "utf8"));
+  for (let i = 0; i < 12; i++) {
+    onDisk.entries.push({ proposal_id: hostileId, space_id: "page:alpha", record: "nope" });
+  }
+  writeFileSync(ledgerPath, JSON.stringify(onDisk, null, 2) + "\n", "utf8");
+
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  let restarted;
+  try {
+    restarted = await startBridge(dir, core, { ledgerPath });
+  } finally {
+    console.warn = originalWarn;
+  }
+  try {
+    // BOUNDED: at most the per-entry detail cap plus one summary line.
+    assert.ok(
+      warnings.length <= 6,
+      `expected at most 6 warning lines (detail cap + summary), got ${warnings.length}`,
+    );
+    // SINGLE-LINE + SANITIZED: no warning may contain a raw newline or any
+    // control character — a forged log line can never appear.
+    for (const warning of warnings) {
+      assert.ok(!/[\n\r]/.test(warning), `warning must be single-line: ${JSON.stringify(warning)}`);
+      assert.ok(
+        !/[\u0000-\u001F\u007F]/.test(warning),
+        `warning must not contain control characters: ${JSON.stringify(warning)}`,
+      );
+    }
+    // The well-formed entry still loaded: the pending proposal is decidable.
+    const decided = await rawPost(
+      restarted.port,
+      `/embed/proposals/${encodeURIComponent(proposalId)}/decide`,
+      { outcome: "rejected", actor: "human:operator" },
+    );
+    assert.equal(decided.status, 200, `expected 200, got ${decided.status}: ${decided.body}`);
+    assert.equal(JSON.parse(decided.body).state, "rejected");
+  } finally {
+    await restarted.close();
+  }
+});
+
+// --- R4-feed-teardown-silent: socket-level feed failure vs orderly client close ---
+
+test("feed teardown distinguishes a socket-level failure from an orderly client close (counter + log line, cleanup unchanged)", async () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  const bridge = await startBridge(dir, core, { feedPollMs: 25, heartbeatMs: 10_000 });
+  try {
+    const stats = bridge.server.feedTeardownStats;
+    assert.ok(stats, "the server must expose feed teardown stats");
+    const before = { closed: stats.closed, errored: stats.errored };
+
+    // SOCKET-LEVEL FAILURE: the client RSTs the connection mid-stream. The
+    // feed must be cleaned up AND the teardown must be distinguished from an
+    // orderly close (counter + a single sanitized log line).
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    try {
+      await new Promise((resolve) => {
+        const req = nodeHttpRequest(
+          {
+            host: "127.0.0.1",
+            port: bridge.port,
+            path: "/embed/feed?space_id=page%3Aalpha",
+            method: "GET",
+            headers: { accept: "text/event-stream", "x-fathom-embed": EMBED_PROTOCOL_VERSION },
+          },
+          (res) => {
+            res.once("data", () => {
+              req.socket.resetAndDestroy();
+              setTimeout(resolve, 250);
+            });
+          },
+        );
+        req.on("error", () => {});
+        req.end();
+      });
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.equal(
+      stats.errored,
+      before.errored + 1,
+      "the socket-level failure must bump the errored counter",
+    );
+    assert.equal(stats.closed, before.closed, "an errored teardown must not count as an orderly close");
+    assert.ok(
+      warnings.some((warning) => /SSE feed/.test(warning)),
+      `the errored teardown must log a distinguishing line, got: ${warnings.join(" | ")}`,
+    );
+    for (const warning of warnings) {
+      assert.ok(!/[\n\r]/.test(warning), `the teardown log line must be single-line: ${JSON.stringify(warning)}`);
+    }
+
+    // ORDERLY CLIENT CLOSE: a graceful disconnect counts as closed, not errored.
+    const feed = await openSse(bridge.port, "/embed/feed?space_id=page%3Aalpha", {
+      "x-fathom-embed": EMBED_PROTOCOL_VERSION,
+    });
+    await feed.waitFor(() => feed.events.some((event) => event.event === "ready"));
+    feed.close();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(stats.closed, before.closed + 1, "the orderly close must bump the closed counter");
+    assert.equal(stats.errored, before.errored + 1, "the orderly close must not bump the errored counter");
+
+    // CLEANUP SEMANTICS UNCHANGED: the bridge stays healthy and closes cleanly
+    // (the feed timers are cleared; server.close() does not hang).
+    const healthy = await rawGet(bridge.port, "/embed/handshake", {
+      "x-fathom-embed": EMBED_PROTOCOL_VERSION,
+    });
+    assert.equal(healthy.status, 200, "the bridge must stay healthy after feed teardowns");
+  } finally {
+    await bridge.close();
+  }
+});
 
 test("loadLedger logs a per-entry warning when skipping a malformed entry (the well-formed rest load)", async () => {
   const dir = makeTempDir();

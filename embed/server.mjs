@@ -178,9 +178,39 @@ export function resolveLedgerPath(env = process.env) {
  * vars' resolution order — an explicitly empty env value falls back to the
  * default instead of aborting startup). Garbage/out-of-range values still
  * resolve to numbers the main entry rejects (NaN / <=0 / >65535 -> exit 2).
+ * An EXPLICITLY empty value falls back with a warning (R1/R4-port-empty-
+ * fallback): the fallback stays, but operators who relied on the old loud
+ * abort keep an observable signal.
  */
 export function resolveEmbedPort(env = process.env) {
+  if (env.FATHOM_EMBED_PORT === "") {
+    console.warn(
+      "embed: FATHOM_EMBED_PORT is explicitly empty; falling back to the default port 4174",
+    );
+  }
   return Number(env.FATHOM_EMBED_PORT || 4174);
+}
+
+// --- log hygiene (R1-ledger-log-injection / R4-feed-teardown-silent) ----------------
+
+/** Max length of a sanitized value interpolated into a log line (chars). */
+const LOG_ID_MAX_LEN = 80;
+
+/**
+ * Sanitize an untrusted value interpolated into a console warning: escape
+ * control characters (newlines, CR, NUL, ESC, ...) so a corrupted/hostile
+ * value can never forge a log line, and truncate to a sane length so it
+ * cannot flood the log.
+ */
+function sanitizeLogValue(value, maxLen = LOG_ID_MAX_LEN) {
+  const raw = String(value);
+  let out = raw.replace(/[\u0000-\u001F\u007F-\u009F]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  if (out.length > maxLen) {
+    out = `${out.slice(0, maxLen)}...(truncated, ${raw.length} chars)`;
+  }
+  return out;
 }
 
 // --- JSON helpers -------------------------------------------------------------
@@ -319,9 +349,13 @@ function handleHandshake(res, core) {
  * tears the feed down like a disconnect): a write to a closed response would
  * emit an unhandled 'error' event and crash the process. Heartbeat comments
  * keep the stream alive; the timers are cleared on client disconnect (clean
- * teardown).
+ * teardown). Teardown accounting (R4-feed-teardown-silent): an orderly client
+ * close and a socket-level feed failure run the SAME cleanup, but they are
+ * distinguished for observability — the errored path bumps
+ * `server.feedTeardownStats.errored` and logs one sanitized line; the closed
+ * path bumps `server.feedTeardownStats.closed`.
  */
-function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients) {
+function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients, feedTeardownStats) {
   if (!negotiateEmbedVersion(req, res)) return;
   const spaceId = searchParams.get("space_id");
   if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
@@ -355,13 +389,35 @@ function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients
   let pollTimer;
   let heartbeatTimer;
   const canWrite = () => !res.destroyed && !res.writableEnded;
+  // Teardown accounting (R4-feed-teardown-silent): the first teardown signal
+  // wins; cleanup stays idempotent (timers cleared, client unregistered).
+  let teardownKind = null;
   const cleanup = () => {
     clearInterval(pollTimer);
     clearInterval(heartbeatTimer);
     sseClients.delete(res);
+    res.socket?.off("error", onSocketError);
   };
-  res.on("close", cleanup);
-  res.on("error", cleanup);
+  const noteTeardown = (kind, error) => {
+    if (teardownKind !== null) return;
+    teardownKind = kind;
+    if (kind === "errored") {
+      feedTeardownStats.errored += 1;
+      console.warn(
+        `embed: SSE feed torn down by a socket-level error (space_id=${sanitizeLogValue(spaceId)}): ${sanitizeLogValue(error?.message ?? error)}`,
+      );
+    } else {
+      feedTeardownStats.closed += 1;
+    }
+    cleanup();
+  };
+  const onSocketError = (error) => noteTeardown("errored", error);
+  res.on("close", () => noteTeardown("closed"));
+  res.on("error", (error) => noteTeardown("errored", error));
+  // Node surfaces socket-level failures (e.g. ECONNRESET when the client RSTs
+  // the connection) on the SOCKET, not on res — listen there too so a
+  // socket-level feed failure is distinguished from an orderly client close.
+  res.socket?.on("error", onSocketError);
 
   const sendEvent = (event, data) => {
     if (!canWrite()) return;
@@ -786,12 +842,19 @@ function ledgerToDisk(entries) {
   };
 }
 
+/** Cap on per-entry malformed-ledger warnings at load (R4-ledger-warning-unbounded). */
+const LEDGER_WARN_DETAIL_CAP = 5;
+
 /**
  * Load the ledger from disk. A missing (or unreadable) file starts EMPTY —
  * never a crash; corrupt JSON, a wrong top-level shape or malformed entries
  * degrade the same way (malformed entries are skipped, the well-formed rest
  * load). The in-memory Map stays the working set; this is only the startup
- * load.
+ * load. Diagnostics are bounded and sanitized (R1-ledger-log-injection /
+ * R4-ledger-warning-unbounded): at most LEDGER_WARN_DETAIL_CAP per-entry
+ * lines (interpolated ids escaped so a hostile ledger cannot forge log
+ * lines), then ONE summary line — stderr stays bounded however corrupt the
+ * file is.
  */
 function loadLedger(ledgerPath) {
   let text;
@@ -817,28 +880,43 @@ function loadLedger(ledgerPath) {
     return new Map();
   }
   const entries = new Map();
+  let malformedCount = 0;
+  let detailEmitted = 0;
+  const warnMalformed = (message) => {
+    malformedCount += 1;
+    if (detailEmitted >= LEDGER_WARN_DETAIL_CAP) return;
+    detailEmitted += 1;
+    console.warn(message);
+  };
   for (const [index, item] of raw.entries()) {
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
-      console.warn(`embed: skipping malformed ledger entry #${index}: not an object`);
+      warnMalformed(`embed: skipping malformed ledger entry #${index}: not an object`);
       continue;
     }
     const { proposal_id, space_id, record } = item;
     if (typeof proposal_id !== "string" || typeof space_id !== "string") {
-      console.warn(`embed: skipping malformed ledger entry #${index}: proposal_id/space_id must be strings`);
+      warnMalformed(`embed: skipping malformed ledger entry #${index}: proposal_id/space_id must be strings`);
       continue;
     }
     if (record === null || typeof record !== "object" || Array.isArray(record)) {
-      console.warn(`embed: skipping malformed ledger entry #${index} ('${proposal_id}'): record must be an object`);
+      warnMalformed(
+        `embed: skipping malformed ledger entry #${index} ('${sanitizeLogValue(proposal_id)}'): record must be an object`,
+      );
       continue;
     }
     if (record.proposal_id !== proposal_id) {
       // key/record mismatch: skip
-      console.warn(
-        `embed: skipping malformed ledger entry #${index} ('${proposal_id}'): record.proposal_id does not match the entry key`,
+      warnMalformed(
+        `embed: skipping malformed ledger entry #${index} ('${sanitizeLogValue(proposal_id)}'): record.proposal_id does not match the entry key`,
       );
       continue;
     }
     entries.set(proposal_id, { space_id, record });
+  }
+  if (malformedCount > LEDGER_WARN_DETAIL_CAP) {
+    console.warn(
+      `embed: the proposal ledger load skipped ${malformedCount} malformed entries in total (per-entry detail capped at ${LEDGER_WARN_DETAIL_CAP})`,
+    );
   }
   return entries;
 }
@@ -957,6 +1035,10 @@ export function createServer({
   const proposalLedger = createProposalLedger(ledgerPath);
   // Open SSE feeds: server.close() ends every one of them (clean teardown).
   const sseClients = new Set();
+  // Feed teardown accounting (R4-feed-teardown-silent): orderly client closes
+  // vs socket-level feed failures — exposed on the server for observability
+  // and pinned by the contract tests.
+  const feedTeardownStats = { closed: 0, errored: 0 };
 
   const server = createHttpServer(async (req, res) => {
     // DNS-rebinding guard (the workspace bridge discipline): the bridge binds
@@ -1024,7 +1106,7 @@ export function createServer({
       return;
     }
     if (pathname === "/embed/feed") {
-      handleFeed(req, res, scenesDir, core, url.searchParams, { feedPollMs, heartbeatMs }, sseClients);
+      handleFeed(req, res, scenesDir, core, url.searchParams, { feedPollMs, heartbeatMs }, sseClients, feedTeardownStats);
       return;
     }
     if (pathname.startsWith("/embed/scenes/")) {
@@ -1053,6 +1135,7 @@ export function createServer({
     sseClients.clear();
     return nativeClose(...args);
   };
+  server.feedTeardownStats = feedTeardownStats;
   return server;
 }
 

@@ -5,8 +5,9 @@
  * (review-0b50d8207af324a3, approved on 1ee5d26). Four probes pin the
  * bridge's load-bearing invariants end-to-end:
  *
- *   1. the MAIN ENTRY binds 127.0.0.1 only (lsof) — the loopback-only bind
- *      is a contract, not an implementation detail;
+ *   1. the MAIN ENTRY binds 127.0.0.1 only (lsof when available; the
+ *      child's self-reported listen address otherwise) — the loopback-only
+ *      bind is a contract, not an implementation detail;
  *   2. malformed request bodies are 400 invalid_input and the scene stays
  *      BYTE-IDENTICAL (sha256) — the record-only discipline holds even on
  *      the failure paths;
@@ -216,6 +217,109 @@ function freePort() {
   });
 }
 
+/**
+ * Stop a spawned child with a deadline: SIGTERM first, then SIGKILL if the
+ * child ignores it — a hung child can never hang the suite
+ * (R4-probe1-sigterm-hang).
+ */
+async function stopChild(child, graceMs = 5_000) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((res) => child.once("exit", res));
+  child.kill("SIGTERM");
+  let timer;
+  const deadline = new Promise((res) => {
+    timer = setTimeout(() => res("deadline"), graceMs);
+  });
+  const outcome = await Promise.race([exited.then(() => "exited"), deadline]);
+  clearTimeout(timer);
+  if (outcome === "deadline" && child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGKILL");
+  }
+  await exited;
+}
+
+/**
+ * Ask lsof for the LISTEN sockets on a port. Returns { status: "ok", out },
+ * or { status: "absent" } when lsof is not installed
+ * (R4-probe1-lsof-dependency: probe 1 must not hard-require lsof). Any other
+ * lsof failure is a real error.
+ */
+function tryLsof(port) {
+  return new Promise((res, rej) => {
+    execFile("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"], { timeout: 10_000 }, (err, out, stderr) => {
+      if (err) {
+        if (err.code === "ENOENT") res({ status: "absent" });
+        else rej(new Error(`lsof failed: ${err.message} ${stderr}`));
+      } else {
+        res({ status: "ok", out });
+      }
+    });
+  });
+}
+
+/**
+ * Spawn the main entry on a fresh free port and wait for it to report its
+ * listen address. On a bind failure (EADDRINUSE — the freePort release-before-
+ * bind race, R4-probe1-port-reuse-race) retry with a fresh port, up to
+ * `attempts` times. Returns { child, port, stdout, stderr, listenLine }.
+ */
+async function spawnMainEntry(dir, attempts = 3) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const port = await freePort();
+    const child = spawn(tsxBin, [join(repoRoot, "embed", "server.mjs")], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        FATHOM_EMBED_PORT: String(port),
+        FATHOM_SCENES_DIR: dir,
+        FATHOM_EMBED_LEDGER_PATH: join(dir, "embed-ledger.json"),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    try {
+      // Wait for the main entry to report it is listening (tsx cold start).
+      const listenLine = await new Promise((res, rej) => {
+        const timer = setTimeout(() => {
+          rej(new Error(`the embed bridge did not start within 30s (stdout: ${stdout})`));
+        }, 30_000);
+        const check = () => {
+          const line = stdout.split("\n").find((l) => l.includes("FATHOM embed bridge on"));
+          if (line) {
+            clearTimeout(timer);
+            res(line);
+          } else {
+            setTimeout(check, 100);
+          }
+        };
+        child.once("exit", (code) => {
+          clearTimeout(timer);
+          rej(new Error(`the embed bridge exited early (code ${code}): ${stdout}${stderr}`));
+        });
+        check();
+      });
+      return { child, port, stdout, stderr, listenLine };
+    } catch (error) {
+      await stopChild(child);
+      // Bind race: the freePort probe released the port before the child
+      // bound it and something else took it in between — retry with a fresh
+      // port. Any other early exit is a real failure.
+      const combined = `${stdout}${stderr}`;
+      if (!/EADDRINUSE|server error/.test(combined) || attempt === attempts) throw error;
+    }
+  }
+  throw new Error("spawnMainEntry: unreachable");
+}
+
 let core;
 
 before(async () => {
@@ -228,66 +332,39 @@ after(() => {
   }
 });
 
-// --- probe 1: the main entry binds 127.0.0.1 only (lsof) ---------------------------
+// --- probe 1: the main entry binds 127.0.0.1 only and serves the handshake ------------
 
-test("probe 1: the main entry binds 127.0.0.1 only (lsof) and serves the handshake", async () => {
+test("probe 1: the main entry binds 127.0.0.1 only and serves the handshake", async () => {
   const dir = makeTempDir();
-  const port = await freePort();
-  const child = spawn(tsxBin, [join(repoRoot, "embed", "server.mjs")], {
-    cwd: repoRoot,
-    env: {
-      ...process.env,
-      FATHOM_EMBED_PORT: String(port),
-      FATHOM_SCENES_DIR: dir,
-      FATHOM_EMBED_LEDGER_PATH: join(dir, "embed-ledger.json"),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let stdout = "";
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => {
-    stdout += chunk;
-  });
+  const { child, port, listenLine } = await spawnMainEntry(dir);
   try {
-    // Wait for the main entry to report it is listening (tsx cold start).
-    await new Promise((res, rej) => {
-      const timer = setTimeout(() => {
-        rej(new Error(`the embed bridge did not start within 30s (stdout: ${stdout})`));
-      }, 30_000);
-      const check = () => {
-        if (stdout.includes("FATHOM embed bridge on")) {
-          clearTimeout(timer);
-          res();
-        } else {
-          setTimeout(check, 100);
-        }
-      };
-      child.once("exit", (code) => {
-        clearTimeout(timer);
-        rej(new Error(`the embed bridge exited early (code ${code}): ${stdout}`));
-      });
-      check();
-    });
-
-    // lsof: the LISTEN socket must be 127.0.0.1:<port> — never a wildcard
+    // Bind-address verification: lsof when available (the OS-level check —
+    // the LISTEN socket must be 127.0.0.1:<port>, never a wildcard
     // (0.0.0.0 / * / [::1]): the loopback-only bind is the local-first
-    // contract (spec §5), not an implementation detail.
-    const lsofOut = await new Promise((res, rej) => {
-      execFile("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"], (err, out, stderr) => {
-        if (err) rej(new Error(`lsof failed: ${err.message} ${stderr}`));
-        else res(out);
-      });
-    });
-    assert.match(
-      lsofOut,
-      new RegExp(`127\\.0\\.0\\.1:${port}\\b`),
-      `expected a 127.0.0.1:${port} LISTEN socket, got:\n${lsofOut}`,
-    );
-    assert.doesNotMatch(
-      lsofOut,
-      /(\*|0\.0\.0\.0|\[::1\]):/,
-      `the bridge must not bind a wildcard address, got:\n${lsofOut}`,
-    );
+    // contract (spec §5), not an implementation detail). When lsof is ABSENT,
+    // fall back to the child's OWN logged listen address — clearly labeled
+    // self-reported (weaker than an OS-level check, but the probe still runs
+    // instead of hard-requiring lsof).
+    const lsof = await tryLsof(port);
+    if (lsof.status === "ok") {
+      assert.match(
+        lsof.out,
+        new RegExp(`127\\.0\\.0\\.1:${port}\\b`),
+        `expected a 127.0.0.1:${port} LISTEN socket, got:\n${lsof.out}`,
+      );
+      assert.doesNotMatch(
+        lsof.out,
+        /(\*|0\.0\.0\.0|\[::1\]):/,
+        `the bridge must not bind a wildcard address, got:\n${lsof.out}`,
+      );
+    } else {
+      // lsof absent: self-reported fallback (R4-probe1-lsof-dependency).
+      assert.match(
+        listenLine,
+        new RegExp(`FATHOM embed bridge on http://127\\.0\\.0\\.1:${port}\\b`),
+        `self-reported listen address must be loopback on the requested port (lsof unavailable), got: ${listenLine}`,
+      );
+    }
 
     // And it actually serves the negotiated handshake over loopback.
     const res = await rawGet(port, "/embed/handshake", {
@@ -296,10 +373,9 @@ test("probe 1: the main entry binds 127.0.0.1 only (lsof) and serves the handsha
     assert.equal(res.status, 200, `expected 200, got ${res.status}: ${res.body}`);
     assert.equal(JSON.parse(res.body).embed_protocol_version, EMBED_PROTOCOL_VERSION);
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-      await new Promise((res) => child.once("exit", res));
-    }
+    // Deadline + SIGKILL escalation: a hung child cannot hang the suite
+    // (R4-probe1-sigterm-hang).
+    await stopChild(child);
   }
 });
 
