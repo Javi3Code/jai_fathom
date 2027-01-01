@@ -207,6 +207,15 @@ const FEED_TEARDOWN_STATS_CAP = 1_000;
 const FEED_ERROR_WARN_DETAIL_CAP = 5;
 
 /**
+ * Quiet period after which the errored-teardown warn budget RE-ARMS
+ * (R1-feed-error-warn-permanent-mute / R4-feed-error-warn-cap-forever): the
+ * detail budget latches only WITHIN a storm — a feed that stays quiet for
+ * this long and fails again later gets a fresh budget, so a permanent mute
+ * is impossible.
+ */
+const FEED_ERROR_WARN_QUIET_MS = 60_000;
+
+/**
  * Sanitize an untrusted value interpolated into a console warning: escape
  * control characters (newlines, CR, NUL, ESC, ...) so a corrupted/hostile
  * value can never forge a log line, and truncate to a sane length so it
@@ -375,14 +384,17 @@ function handleHandshake(res, core) {
  * `server.feedTeardownStats.errored` and logs one sanitized line; the closed
  * path bumps `server.feedTeardownStats.closed`. The counters are BOUNDED
  * (R1-feed-teardown-stats-unbounded): live counters roll over at
- * `feedTeardownStatsCap` while the lifetime totals (`closedTotal` /
- * `erroredTotal`) keep counting, and the errored-path log line is capped per
- * server with a single summary line (R4-feed-error-log-unbounded). The
+ * `feedTeardownStatsCap` (validated: finite and >= 1, else the default 1000)
+ * while the lifetime totals (`closedTotal` / `erroredTotal`) keep counting —
+ * the totals are the MONOTONIC source, the live counters wrap — and the
+ * errored-path log line is capped per server with a single summary line that
+ * carries the window's rate and RE-ARMS after a quiet period
+ * (R4-feed-error-log-unbounded / R1-feed-error-warn-permanent-mute). The
  * socket-level listener attaches GUARANTEED (R4-socket-listener-attach-gap):
  * ServerResponse emits 'socket' on every assign/reassign, so the listener is
  * attached even when res.socket is null at setup or replaced later.
  */
-function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients, feedTeardown) {
+export function handleFeed(req, res, scenesDir, core, searchParams, options, sseClients, feedTeardown) {
   if (!negotiateEmbedVersion(req, res)) return;
   const spaceId = searchParams.get("space_id");
   if (typeof spaceId !== "string" || !core.SPACE_ID_PATTERN.test(spaceId)) {
@@ -1063,7 +1075,11 @@ function isLoopbackOrigin(value) {
  * embed ledger file (resolveLedgerPath); `feedPollMs` / `heartbeatMs` tune
  * the SSE feed (defaults 1000 / 15000 ms); `feedTeardownStatsCap` bounds the
  * live feed-teardown counters (default 1000 — R1-feed-teardown-stats-
- * unbounded; the lifetime totals keep counting past the rollover).
+ * unbounded; the lifetime totals keep counting past the rollover; a
+ * non-finite or < 1 value falls back to the default —
+ * R3-feed-teardown-stats-cap-validation); `feedErrorWarnQuietMs` is the
+ * quiet period after which the errored-teardown warn budget re-arms
+ * (default 60000 ms — R1-feed-error-warn-permanent-mute).
  */
 export function createServer({
   scenesDir,
@@ -1072,6 +1088,7 @@ export function createServer({
   feedPollMs = 1000,
   heartbeatMs = 15_000,
   feedTeardownStatsCap = FEED_TEARDOWN_STATS_CAP,
+  feedErrorWarnQuietMs = FEED_ERROR_WARN_QUIET_MS,
 }) {
   // The bridge's proposal ledger (ADR 0005 write path): pending proposals and
   // their recorded human decisions, keyed by proposal_id. DURABLE: loaded
@@ -1089,18 +1106,50 @@ export function createServer({
   // while the lifetime totals keep counting — the exposed shape is fixed, so
   // a future serialization can never leak an unbounded per-client record.
   const feedTeardownStats = { closed: 0, errored: 0, closedTotal: 0, erroredTotal: 0 };
+  // VALIDATED cap (R1-feed-teardown-stats-cap-unvalidated /
+  // R3-feed-teardown-stats-cap-validation): a non-finite or < 1 cap (NaN,
+  // Infinity, 0, a negative) would poison the modulo and corrupt the live
+  // counters — it falls back to the default instead.
+  const statsCap =
+    Number.isFinite(feedTeardownStatsCap) && feedTeardownStatsCap >= 1
+      ? feedTeardownStatsCap
+      : FEED_TEARDOWN_STATS_CAP;
   const noteFeedTeardown = (kind) => {
     const key = kind === "errored" ? "errored" : "closed";
-    feedTeardownStats[key] = (feedTeardownStats[key] + 1) % Math.max(1, feedTeardownStatsCap);
+    feedTeardownStats[key] = (feedTeardownStats[key] + 1) % statsCap;
     feedTeardownStats[`${key}Total`] += 1;
   };
   // Errored-teardown warnings are BOUNDED with the same pattern as the ledger
   // load warnings (R4-feed-error-log-unbounded): at most
-  // FEED_ERROR_WARN_DETAIL_CAP detail lines per server, then ONE summary line
-  // — a feed storm cannot flood stderr.
+  // FEED_ERROR_WARN_DETAIL_CAP detail lines per window, then ONE summary line
+  // carrying the window's RATE (count + duration) — a feed storm cannot flood
+  // stderr. The budget RE-ARMS after a quiet period
+  // (R1-feed-error-warn-permanent-mute / R4-feed-error-warn-cap-forever): a
+  // storm mutes itself, but a feed that recovers and fails again later is
+  // never permanently silenced.
+  const warnQuietMs =
+    Number.isFinite(feedErrorWarnQuietMs) && feedErrorWarnQuietMs >= 0
+      ? feedErrorWarnQuietMs
+      : FEED_ERROR_WARN_QUIET_MS;
   let feedErrorWarnDetailEmitted = 0;
   let feedErrorWarnSummaryEmitted = false;
+  let feedErrorWarnWindowStart = null;
+  let feedErrorWarnWindowCount = 0;
+  let lastErroredWarnAt = null;
   const warnFeedTeardownError = (message) => {
+    const now = Date.now();
+    if (lastErroredWarnAt === null) {
+      feedErrorWarnWindowStart = now;
+      feedErrorWarnWindowCount = 0;
+    } else if (now - lastErroredWarnAt > warnQuietMs) {
+      // QUIET PERIOD: re-arm the detail budget and start a fresh window.
+      feedErrorWarnDetailEmitted = 0;
+      feedErrorWarnSummaryEmitted = false;
+      feedErrorWarnWindowStart = now;
+      feedErrorWarnWindowCount = 0;
+    }
+    lastErroredWarnAt = now;
+    feedErrorWarnWindowCount += 1;
     if (feedErrorWarnDetailEmitted < FEED_ERROR_WARN_DETAIL_CAP) {
       feedErrorWarnDetailEmitted += 1;
       console.warn(message);
@@ -1108,8 +1157,15 @@ export function createServer({
     }
     if (!feedErrorWarnSummaryEmitted) {
       feedErrorWarnSummaryEmitted = true;
+      // RATE/TIMESTAMP (R4-suppression-summary-not-rate-limited): the summary
+      // carries the window's error count and its duration so an operator can
+      // tell a storm from a quiet feed.
+      const windowSeconds = Math.max(
+        1,
+        Math.round((now - (feedErrorWarnWindowStart ?? now)) / 1000),
+      );
       console.warn(
-        `embed: suppressing further SSE feed errored-teardown warnings (per-server detail capped at ${FEED_ERROR_WARN_DETAIL_CAP}; the errored counter keeps counting)`,
+        `embed: suppressing further SSE feed errored-teardown warnings (${feedErrorWarnWindowCount} errored teardowns in the last ~${windowSeconds}s; per-server detail capped at ${FEED_ERROR_WARN_DETAIL_CAP}; the errored counter keeps counting; the budget re-arms after ${warnQuietMs}ms of quiet)`,
       );
     }
   };
@@ -1214,6 +1270,24 @@ export function createServer({
   return server;
 }
 
+/**
+ * Honest bind self-report (R4-bind-selfreport-fallback-mislabels): describe
+ * the ACTUAL server.address() result without ever claiming a TCP URL the
+ * server is not bound to. A TCP address object becomes its http URL (IPv6
+ * literals keep their brackets); a string is a pipe/Unix socket path;
+ * a null/undefined address (not listening) is "unknown". Exported for the
+ * contract tests (additive surface).
+ */
+export function describeBindAddress(bound) {
+  if (bound === null || bound === undefined) return "unknown";
+  if (typeof bound === "string") return `unix pipe ${bound}`;
+  if (typeof bound !== "object" || typeof bound.address !== "string") return "unknown";
+  if (bound.family === "IPv6" || bound.address.includes(":")) {
+    return `http://[${bound.address}]:${bound.port}`;
+  }
+  return `http://${bound.address}:${bound.port}`;
+}
+
 // --- main ------------------------------------------------------------------------------
 
 const isMain =
@@ -1233,13 +1307,13 @@ if (isMain) {
   // 127.0.0.1 only: the bridge is a local-first surface, never a network service.
   server.listen(port, "127.0.0.1", () => {
     // Truthful self-report (R1-lsof-absent-bind-probe-degrades /
-    // R3-probe1-selfreport-fallback): log the ACTUAL bound address from
-    // server.address(), not the requested host — the lsof-absent probe
-    // fallback then verifies the real bind.
-    const bound = server.address();
-    const boundAddress = bound !== null && typeof bound === "object" ? bound.address : "127.0.0.1";
+    // R3-probe1-selfreport-fallback / R4-bind-selfreport-fallback-mislabels):
+    // describe the ACTUAL bound address from server.address() — never claim a
+    // TCP loopback URL the server is not bound to (a pipe/Unix address or a
+    // null address is reported as such). The lsof-absent probe fallback then
+    // verifies the real bind.
     console.log(
-      `FATHOM embed bridge on http://${boundAddress}:${port} — scenes dir: ${scenesDir} — ledger: ${ledgerPath}`,
+      `FATHOM embed bridge on ${describeBindAddress(server.address())} — scenes dir: ${scenesDir} — ledger: ${ledgerPath}`,
     );
   });
   server.on("error", (error) => {

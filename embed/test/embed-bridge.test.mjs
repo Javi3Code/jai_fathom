@@ -22,6 +22,7 @@
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1569,4 +1570,300 @@ test("loadLedger logs a per-entry warning when skipping a malformed entry (the w
   } finally {
     await bridge.close();
   }
+});
+
+// --- review-f6e3dbd8392ae9b4: the warn budget re-arms + the summary carries a rate ---
+
+test("errored-teardown warn budget RE-ARMS after a quiet period and the suppression summary carries a rate (R1-feed-error-warn-permanent-mute / R4-feed-error-warn-cap-forever / R4-suppression-summary-not-rate-limited)", async () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  const quietMs = 500;
+  const bridge = await startBridge(dir, core, {
+    feedPollMs: 25,
+    heartbeatMs: 10_000,
+    feedErrorWarnQuietMs: quietMs,
+  });
+  try {
+    const stats = bridge.server.feedTeardownStats;
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    try {
+      // A storm of eight socket-level failures: the detail cap (5) mutes the
+      // rest and ONE summary line signals the suppression.
+      for (let i = 0; i < 8; i++) {
+        await resetFeedConnection(bridge.port);
+        await waitForFeedTeardown(stats, "errored", i);
+      }
+      assert.equal(
+        warnings.length,
+        6,
+        `storm phase: expected 5 detail + 1 summary line, got ${warnings.length}: ${warnings.join(" | ")}`,
+      );
+      const summary = warnings.find((warning) => /suppress/i.test(warning));
+      assert.ok(summary, `the suppression summary must be present, got: ${warnings.join(" | ")}`);
+      // RATE/TIMESTAMP: the summary carries the window's error count and its
+      // duration so an operator can tell a storm from a quiet feed.
+      const rate = /(\d+) errored teardowns in the last ~(\d+)s/.exec(summary);
+      assert.ok(rate, `the summary must carry a rate (count + window duration), got: ${summary}`);
+      assert.ok(Number(rate[1]) >= 6, `the rate count must cover the storm, got: ${summary}`);
+      assert.ok(Number(rate[2]) >= 1, `the window duration must be at least 1s, got: ${summary}`);
+      // The budget re-arms after a quiet period: the summary names the quiet
+      // window it re-arms after.
+      assert.match(summary, new RegExp(`re-arms after ${quietMs}ms of quiet`));
+
+      // QUIET PERIOD: no errored teardown for longer than the quiet window.
+      await new Promise((resolve) => setTimeout(resolve, quietMs + 200));
+
+      // Two MORE socket-level failures: the detail budget re-armed, so these
+      // log fresh detail lines instead of staying permanently muted.
+      await resetFeedConnection(bridge.port);
+      await waitForFeedTeardown(stats, "errored", 8);
+      await resetFeedConnection(bridge.port);
+      await waitForFeedTeardown(stats, "errored", 9);
+      assert.equal(
+        warnings.length,
+        8,
+        `after re-arm: expected 2 fresh detail lines (5+1+2), got ${warnings.length}: ${warnings.join(" | ")}`,
+      );
+      assert.match(warnings[6], /SSE feed/);
+      assert.match(warnings[7], /SSE feed/);
+      // The counters kept counting through the mute + re-arm.
+      assert.equal(stats.erroredTotal, 10);
+    } finally {
+      console.warn = originalWarn;
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- review-f6e3dbd8392ae9b4: feedTeardownStatsCap is validated ----------------------
+
+test("feedTeardownStatsCap is validated: NaN/Infinity/0/negative fall back to the default 1000 and never corrupt the counters (R1-feed-teardown-stats-cap-unvalidated / R3-feed-teardown-stats-cap-validation)", async () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  for (const badCap of [Number.NaN, Number.POSITIVE_INFINITY, 0, -3]) {
+    const bridge = await startBridge(dir, core, {
+      feedPollMs: 25,
+      heartbeatMs: 10_000,
+      feedTeardownStatsCap: badCap,
+    });
+    try {
+      const stats = bridge.server.feedTeardownStats;
+      // Two socket-level failures against the (invalid) cap: the counters
+      // behave exactly like the default cap of 1000 — finite, incrementing,
+      // no rollover, no NaN poisoning.
+      await resetFeedConnection(bridge.port);
+      await waitForFeedTeardown(stats, "errored", 0);
+      await resetFeedConnection(bridge.port);
+      await waitForFeedTeardown(stats, "errored", 1);
+      assert.ok(
+        Number.isFinite(stats.errored) && Number.isFinite(stats.closed),
+        `cap ${String(badCap)}: the live counters must stay finite, got ${JSON.stringify(stats)}`,
+      );
+      assert.equal(stats.errored, 2, `cap ${String(badCap)}: the live errored counter must count (default cap), got ${stats.errored}`);
+      assert.equal(stats.erroredTotal, 2, `cap ${String(badCap)}: the lifetime total must count, got ${stats.erroredTotal}`);
+      assert.equal(stats.closed, 0);
+      assert.equal(stats.closedTotal, 0);
+    } finally {
+      await bridge.close();
+    }
+  }
+});
+
+// --- review-f6e3dbd8392ae9b4: the monotonicity contract across a rollover ------------
+
+test("feed teardown counters: the live counters WRAP at the cap while closedTotal/erroredTotal stay monotonic across the rollover (contract pin)", async () => {
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  const cap = 2;
+  const bridge = await startBridge(dir, core, {
+    feedPollMs: 25,
+    heartbeatMs: 10_000,
+    feedTeardownStatsCap: cap,
+  });
+  try {
+    const stats = bridge.server.feedTeardownStats;
+    let lastErroredTotal = stats.erroredTotal;
+    let lastClosedTotal = stats.closedTotal;
+    // Three socket-level failures with cap 2: the live counter wraps
+    // 1 -> 0 -> 1 while the lifetime total counts every teardown.
+    for (let i = 1; i <= 3; i++) {
+      await resetFeedConnection(bridge.port);
+      await waitForFeedTeardown(stats, "errored", i - 1);
+      assert.equal(
+        stats.errored,
+        i % cap,
+        `the live errored counter must wrap at the cap (expected ${i % cap}, got ${stats.errored})`,
+      );
+      assert.ok(
+        stats.erroredTotal > lastErroredTotal,
+        `erroredTotal must be monotonic across the rollover (expected > ${lastErroredTotal}, got ${stats.erroredTotal})`,
+      );
+      lastErroredTotal = stats.erroredTotal;
+    }
+    assert.equal(stats.erroredTotal, 3, "the lifetime total must count all three teardowns");
+    // Two orderly closes with cap 2: the live closed counter wraps 1 -> 0.
+    for (let i = 1; i <= 2; i++) {
+      const feed = await openSse(bridge.port, "/embed/feed?space_id=page%3Aalpha", {
+        "x-fathom-embed": EMBED_PROTOCOL_VERSION,
+      });
+      await feed.waitFor(() => feed.events.some((event) => event.event === "ready"));
+      feed.close();
+      await waitForFeedTeardown(stats, "closed", i - 1);
+      assert.equal(
+        stats.closed,
+        i % cap,
+        `the live closed counter must wrap at the cap (expected ${i % cap}, got ${stats.closed})`,
+      );
+      assert.ok(
+        stats.closedTotal > lastClosedTotal,
+        `closedTotal must be monotonic across the rollover (expected > ${lastClosedTotal}, got ${stats.closedTotal})`,
+      );
+      lastClosedTotal = stats.closedTotal;
+    }
+    assert.equal(stats.closedTotal, 2, "the lifetime closed total must count both closes");
+    // The contract: the live counters are NOT monotonic (they wrap) — the
+    // *Total fields are the monotonic source of truth.
+    assert.ok(stats.errored < cap && stats.closed < cap, "the live counters stay below the cap");
+  } finally {
+    await bridge.close();
+  }
+});
+
+// --- review-f6e3dbd8392ae9b4: the guaranteed socket attach is PROVED (late-attach) ----
+
+/**
+ * A minimal ServerResponse stand-in for the late-attach probe: an EventEmitter
+ * with the write/head surface handleFeed uses. `socket` starts NULL — the
+ * late-attach path the guaranteed-attach claim rests on.
+ */
+function fakeFeedResponse() {
+  const res = new EventEmitter();
+  res.destroyed = false;
+  res.writableEnded = false;
+  res.socket = null;
+  res.writeHead = () => {};
+  res.flushHeaders = () => {};
+  res.write = () => true;
+  return res;
+}
+
+test("the feed socket listener attaches GUARANTEED on the late-attach path: socket null at setup, assigned later, replaced later (R3-socket-event-attach-unproved)", async () => {
+  const { handleFeed } = await import("../server.mjs");
+  const dir = makeTempDir();
+  storeScene(core, dir, "page:alpha", "node");
+  const responses = [];
+  try {
+    // PHASE 1 — socket NULL at setup, assigned LATER via the 'socket' event
+    // (Node's assignSocket): the listener must attach on the event, and a
+    // socket-level error on the attached socket is an errored teardown.
+    const res = fakeFeedResponse();
+    responses.push(res);
+    const notes = [];
+    const warns = [];
+    const sseClients = new Set();
+    handleFeed(
+      { headers: { "x-fathom-embed": EMBED_PROTOCOL_VERSION } },
+      res,
+      dir,
+      core,
+      new URLSearchParams("space_id=page%3Aalpha"),
+      { feedPollMs: 50, heartbeatMs: 50 },
+      sseClients,
+      { note: (kind) => notes.push(kind), warnError: (message) => warns.push(message) },
+    );
+    assert.equal(res.socket, null, "fixture: the socket must be null at setup");
+    assert.equal(notes.length, 0, "no teardown before any socket activity");
+    const socketA = new EventEmitter();
+    res.emit("socket", socketA);
+    socketA.emit("error", new Error("ECONNRESET"));
+    assert.deepEqual(notes, ["errored"], "a socket-level error on the late-attached socket is an errored teardown");
+    assert.equal(warns.length, 1, "exactly one sanitized warn line");
+    assert.match(warns[0], /SSE feed/);
+    assert.equal(sseClients.size, 0, "cleanup unregistered the client");
+    // Idempotent: a later 'close' after the teardown changes nothing.
+    res.emit("close");
+    assert.deepEqual(notes, ["errored"], "the first teardown signal wins");
+
+    // PHASE 2 — the socket is REPLACED: only the CURRENT socket counts. An
+    // error on the replaced socket is ignored; the new socket's error is the
+    // (single) errored teardown.
+    const res2 = fakeFeedResponse();
+    responses.push(res2);
+    const notes2 = [];
+    const warns2 = [];
+    handleFeed(
+      { headers: { "x-fathom-embed": EMBED_PROTOCOL_VERSION } },
+      res2,
+      dir,
+      core,
+      new URLSearchParams("space_id=page%3Aalpha"),
+      { feedPollMs: 50, heartbeatMs: 50 },
+      new Set(),
+      { note: (kind) => notes2.push(kind), warnError: (message) => warns2.push(message) },
+    );
+    const socketOld = new EventEmitter();
+    const socketNew = new EventEmitter();
+    res2.emit("socket", socketOld);
+    res2.emit("socket", socketNew); // replacement
+    // The feed's listener was detached from the replaced socket; a stale
+    // socket error is handled elsewhere (sentinel), never by the feed.
+    const staleHandled = [];
+    socketOld.on("error", (error) => staleHandled.push(error.message));
+    socketOld.emit("error", new Error("stale socket"));
+    assert.deepEqual(staleHandled, ["stale socket"], "fixture: the stale error reached the sentinel, not the feed");
+    assert.deepEqual(notes2, [], "an error on the REPLACED socket must not count");
+    socketNew.emit("error", new Error("ECONNRESET"));
+    assert.deepEqual(notes2, ["errored"], "the current socket's error is the errored teardown");
+    assert.equal(warns2.length, 1, "exactly one warn line for the replacement case");
+
+    // PHASE 3 — the socket is present AT SETUP: it attaches immediately (the
+    // non-late path still works).
+    const res3 = fakeFeedResponse();
+    responses.push(res3);
+    const notes3 = [];
+    const socketAtSetup = new EventEmitter();
+    res3.socket = socketAtSetup;
+    handleFeed(
+      { headers: { "x-fathom-embed": EMBED_PROTOCOL_VERSION } },
+      res3,
+      dir,
+      core,
+      new URLSearchParams("space_id=page%3Aalpha"),
+      { feedPollMs: 50, heartbeatMs: 50 },
+      new Set(),
+      { note: (kind) => notes3.push(kind), warnError: () => {} },
+    );
+    socketAtSetup.emit("error", new Error("ECONNRESET"));
+    assert.deepEqual(notes3, ["errored"], "a socket present at setup attaches immediately");
+  } finally {
+    // Force teardown of every fixture response so no feed timer can outlive
+    // the test (cleanup is idempotent).
+    for (const res of responses) res.emit("close");
+  }
+});
+
+// --- review-f6e3dbd8392ae9b4: the bind self-report is honest --------------------------
+
+test("describeBindAddress reports the ACTUAL bind honestly: TCP loopback, IPv6, pipe/Unix and null never claim a false TCP URL (R4-bind-selfreport-fallback-mislabels)", async () => {
+  const { describeBindAddress } = await import("../server.mjs");
+  // The normal loopback bind: the http URL the probe's lsof-absent fallback
+  // verifies.
+  assert.equal(
+    describeBindAddress({ address: "127.0.0.1", family: "IPv4", port: 4174 }),
+    "http://127.0.0.1:4174",
+  );
+  // An IPv6 literal keeps its brackets.
+  assert.equal(
+    describeBindAddress({ address: "::1", family: "IPv6", port: 4174 }),
+    "http://[::1]:4174",
+  );
+  // A pipe/Unix address (server.address() returns the PATH string): reported
+  // as a pipe, never as a TCP URL.
+  assert.equal(describeBindAddress("/tmp/fathom-embed.sock"), "unix pipe /tmp/fathom-embed.sock");
+  // No address (not listening / closed): "unknown", never a loopback claim.
+  assert.equal(describeBindAddress(null), "unknown");
+  assert.equal(describeBindAddress(undefined), "unknown");
 });

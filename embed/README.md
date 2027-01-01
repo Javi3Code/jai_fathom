@@ -52,11 +52,16 @@ Feed teardown is accounted, not silent: an orderly client close and a
 socket-level feed failure (e.g. a client RST) run the same cleanup but bump
 distinct counters (`server.feedTeardownStats.closed` / `.errored`, with
 lifetime totals `.closedTotal` / `.erroredTotal`), and the errored path logs
-one sanitized line. The accounting is bounded: the live counters roll over at
-`feedTeardownStatsCap` (default 1000) while the totals keep counting, the
-socket-level teardown listener attaches guaranteed (even when `res.socket` is
-null at setup or replaced later), and the errored-path log line is capped per
-server with a single summary line — a feed storm cannot flood stderr. Ledger
+one sanitized line. The accounting is bounded: the live counters are NOT
+monotonic — they wrap at `feedTeardownStatsCap` (validated: finite and >= 1,
+else the default 1000) — while `.closedTotal` / `.erroredTotal` are the
+monotonic lifetime source of truth; the socket-level teardown listener
+attaches guaranteed (even when `res.socket` is null at setup or replaced
+later), and the errored-path log line is capped per server with a single
+summary line carrying the window's rate (error count + duration) — a feed
+storm cannot flood stderr, and the warn budget re-arms after a quiet period
+(`feedErrorWarnQuietMs`, default 60 s) so a recovering feed is never
+permanently muted. Ledger
 load diagnostics are bounded and sanitized: hostile `proposal_id`s are escaped
 (they can never forge a log line) and per-entry warnings are capped with a
 single summary line, so a corrupt ledger cannot flood stderr. Log-value
@@ -92,7 +97,7 @@ versioned handshake and the SSE feed (ADR 0017 decision 1/4).
 ## Tests
 
 ```sh
-core/node_modules/.bin/tsx --test embed/test/embed-bridge.test.mjs embed/test/embed-bridge-probes.test.mjs
+core/node_modules/.bin/tsx --test embed/test/embed-bridge.test.mjs embed/test/embed-bridge-probes.test.mjs embed/test/embed-bridge-hygiene2-boundaries.test.mjs
 ```
 
 Contract tests (S3): handshake negotiation (match/mismatch/missing), SSE feed
@@ -107,3 +112,9 @@ the child's self-reported listen address — the ACTUAL bound address from
 `server.address()`, labeled as a degraded check), malformed-body 400s with a
 byte-identical scene (sha256), exactly-once feed emission, and ledger
 durability across a restart with a rejected decision.
+
+Boundary probes (`embed-bridge-hygiene2-boundaries.test.mjs`, adopted from
+the review-f6e3dbd8392ae9b4 handoff): the `feedTeardownStatsCap = 1` boundary
+(the live counter wraps on every increment) plus the stats shape pin, the
+exact-cap no-summary boundary for the errored-warn budget, and the
+`sanitizeLogValue` empty-cut / exact-cap boundaries.

@@ -25,6 +25,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -245,8 +246,14 @@ async function stopChild(child, graceMs = 5_000, killGraceMs = 5_000) {
   const killOutcome = await Promise.race([exited.then(() => "exited"), killDeadline]);
   clearTimeout(killTimer);
   if (killOutcome !== "exited") {
+    // FORCE-RELEASE (R4-stopchild-throw-after-kill-deadline): the child is
+    // stuck past SIGKILL — detach it so no zombie keeps the suite's event
+    // loop alive (remove the exit listeners, unref the child handle), then
+    // report the stuck pid.
+    child.removeAllListeners("exit");
+    child.unref();
     throw new Error(
-      `the embed bridge child (pid ${child.pid}) did not exit within ${killGraceMs}ms after SIGKILL`,
+      `the embed bridge child (pid ${child.pid}) did not exit within ${killGraceMs}ms after SIGKILL; force-released (exit listeners removed, unref'd)`,
     );
   }
 }
@@ -547,4 +554,49 @@ test("probe 4: a rejected decision is durable across a bridge restart (duplicate
 
   // The record-only discipline held throughout: the scene never moved.
   assert.equal(sha(sceneFile), shaBefore, "the scene file must be byte-identical across the whole flow");
+});
+
+// --- review-f6e3dbd8392ae9b4: stopChild force-releases a child stuck past SIGKILL -----
+
+test("stopChild force-releases a child stuck past the SIGKILL deadline: exit listeners removed, unref'd, stuck pid reported (R4-stopchild-throw-after-kill-deadline)", async () => {
+  // A fake child that ignores every signal and never exits: the post-SIGKILL
+  // deadline fires, and the helper must FORCE-RELEASE the child (remove the
+  // exit listeners, unref it) so no zombie keeps the suite's event loop
+  // alive, then report the stuck pid.
+  class StuckChild extends EventEmitter {
+    constructor(pid) {
+      super();
+      this.pid = pid;
+      this.exitCode = null;
+      this.signalCode = null;
+      this.signals = [];
+      this.unrefCount = 0;
+    }
+    kill(signal) {
+      this.signals.push(signal);
+      return true;
+    }
+    unref() {
+      this.unrefCount += 1;
+    }
+  }
+  const child = new StuckChild(4242);
+  await assert.rejects(
+    () => stopChild(child, 10, 10),
+    (error) => {
+      assert.match(error.message, /pid 4242/, "the stuck pid must be reported");
+      return true;
+    },
+  );
+  assert.deepEqual(child.signals, ["SIGTERM", "SIGKILL"], "the escalation order is unchanged");
+  assert.equal(
+    child.unrefCount,
+    1,
+    "the stuck child must be unref'd so it cannot keep the event loop alive",
+  );
+  assert.equal(
+    child.listenerCount("exit"),
+    0,
+    "the exit listener must be removed (force-release), not left dangling",
+  );
 });
