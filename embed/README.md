@@ -1,0 +1,71 @@
+# FATHOM embed bridge
+
+The Embed Protocol transport for host apps (ADR
+[`0017-embed-protocol.md`](../docs/ai/adr/0017-embed-protocol.md), spec
+[`docs/ai/design/embed-protocol.md`](../docs/ai/design/embed-protocol.md)): a
+dedicated, dependency-free HTTP bridge (the `workspace/server.mjs` pattern —
+Node `http`, zero dependencies, tsx against `core/src` with a `core/dist`
+fallback) that lets host apps (Jai full agent, agentOs, PiP, …) embed FATHOM:
+negotiated handshake, live SSE scene feed, scene reads, and the record-only
+proposal flow. Additive only — it does not modify the workspace bridge, the
+core public exports, or the frozen 41-tool MCP surface.
+
+Two contracts coexist and never mix (spec §2.3): the **scene contract**
+(`schema_version`, semantics, owned by the core) and the **embed contract**
+(`embed_protocol_version` `0.1.0`, transport/feed/negotiation, negotiated in
+the handshake). Negotiation is explicit or nothing: a handshake without a
+declared `X-Fathom-Embed` version — or with a non-negotiable one — is rejected
+with a typed error; there is no silent best-effort mode.
+
+## Run
+
+```sh
+core/node_modules/.bin/tsx embed/server.mjs          # from the repo root (no build step)
+# or, after `pnpm --dir core build`:
+node embed/server.mjs
+```
+
+## Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FATHOM_EMBED_PORT` | `4174` | Listen port (bind is `127.0.0.1` only — local-first, spec §5). |
+| `FATHOM_SCENES_DIR` | `./scenes` | Scenes directory (same resolution as the workspace bridge). |
+| `FATHOM_EMBED_LEDGER_PATH` | `./embed/embed-ledger.json` | Proposal ledger file — the only document written from HTTP. |
+
+## Routes
+
+| Route | Method | What it does |
+| --- | --- | --- |
+| `/embed/handshake` | GET | Negotiates `embed_protocol_version` (request header `X-Fathom-Embed`; `400 embed_version_required` / `400 unsupported_embed_version`) and reports `scene_schema_version`, capabilities and `auth: "loopback-only"`. |
+| `/embed/feed` | GET | SSE scene change feed (spec §2.2). Requires `X-Fathom-Embed` and `?space_id=…`; emits `ready` on subscribe, then `scene-updated` notifications (`space_id`, `schema_version`, `changed_at`) whenever the stored scene changes, plus `: heartbeat` comments. Read-only: the payload is a notification, never a write channel. Reconnect = re-subscribe (no replay; polling is the explicit fallback). |
+| `/embed/scenes/:spaceId` | GET | The validated, upgrade-on-read scene via the core `getScene` (typed errors: `404 scene_not_found`, `400 invalid_input`, `422`/`500` otherwise). |
+| `/embed/proposals` | POST | Creates a `pending` proposal via the core `proposeAction` (record-only) → `201 { proposal_id, status: "pending" }`. |
+| `/embed/proposals/:id/decide` | POST | Records the human decision (`accepted`/`modified`/`rejected`, optional `selected_variant`/`patch`) via the core `decideProposal` → the decided proposal; `409 already_decided` on duplicates. |
+
+Every request is Host/Origin-checked before routing: a non-loopback Host (or
+non-loopback Origin) is rejected with `403 forbidden_host` — the DNS-rebinding
+guard of the workspace bridge. Non-GET methods outside the two proposal POSTs
+are rejected with `405 method_not_allowed`; unknown `/embed` routes `404`.
+
+## Relation to the workspace bridge and ADR 0017
+
+The workspace bridge (`workspace/server.mjs`) serves the browser viewer; this
+bridge serves **host apps** over the same semantic core. The action face
+mirrors the workspace write path exactly (ADR 0005): propose → preview →
+human decision, record-only — the scene file stays byte-identical and the
+embed ledger (`FATHOM_EMBED_LEDGER_PATH`, atomic writes, loaded on startup)
+is the only document written from HTTP. The embed-specific additions are the
+versioned handshake and the SSE feed (ADR 0017 decision 1/4).
+
+## Tests
+
+```sh
+core/node_modules/.bin/tsx --test embed/test/embed-bridge.test.mjs
+```
+
+Contract tests (S3): handshake negotiation (match/mismatch/missing), SSE feed
+emission on a scene change (isolated temp scenes dir), heartbeat + clean
+teardown, proposal create→decide record-only semantics (scene byte-identical,
+ledger durable across a restart), scene reads, and the loopback Host/Origin
+guard.
